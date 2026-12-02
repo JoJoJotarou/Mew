@@ -2,9 +2,9 @@
 // scripts/common.sh reads these lines as plain KEY = value: no quotes, no $(...)
 // references, and no "//" inside a value (xcconfig starts a comment there).
 
-APP_NAME = Pomelo
-APP_DISPLAY_NAME = Pomelo
-BUNDLE_ID = io.chengzi.Pomelo
+APP_NAME = Mew
+APP_DISPLAY_NAME = Mew
+BUNDLE_ID = io.github.jojojotarou.mew
 APP_CATEGORY = public.app-category.developer-tools
 
 // Developer ID team. Empty: ad-hoc signing, no notarization.
@@ -12,4 +12,4 @@ TEAM_ID =
 
 // owner/repo on GitHub. Releases, and Sparkle's appcast, are served from its
 // Releases page.
-GITHUB_REPOSITORY = chengzi-io/macos-swiftui-spm-template
+GITHUB_REPOSITORY = JoJoJotarou/Mew
