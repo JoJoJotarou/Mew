@@ -1,18 +1,33 @@
 #!/usr/bin/env bash
-# Creates the draft GitHub Release of a finished run: `make release` left the artifacts in
-# dist/, so this uploads them and prints where the developer reviews and publishes them.
-# While the release is a draft users see nothing, and releases/latest still serves the
-# previous version; publishing creates the tag vX.Y.Z, and with it the update.
+# Writes dist/SHA256SUMS for a finished release, then creates the draft GitHub Release of
+# those artifacts and prints its URL. While the release is a draft users see nothing, and
+# releases/latest still serves the previous version; publishing creates the tag vX.Y.Z
+# and ships the update.
 #
-#   scripts/release/create-draft-release.sh <tag>
+#   scripts/release/publish.sh <tag>
 #
-# Needs GH_TOKEN with contents: write. Prints the draft's HTML URL on stdout.
+# Needs GH_TOKEN with contents: write. Uses only git, shasum, gh and jq, so it runs on Linux.
 
 source "$(dirname "$0")/_common.sh"
 
-tag=${1:?usage: scripts/release/create-draft-release.sh <tag>}
+tag=${1:?usage: scripts/release/publish.sh <tag>}
 [[ $tag == "v$VERSION" ]] ||
     die "tag $tag does not match version $VERSION (RELEASE_VERSION); run the workflow again"
+
+files=()
+assets=()
+for arch in "${RELEASE_ARCHS[@]}"; do
+    use_arch "$arch"
+    for path in "$DMG" "$APPCAST" "$DSYM_ZIP"; do
+        [[ -f $path ]] || die "missing $path; run scripts/release/build.sh and appcast.sh for $ARCH first"
+        files+=("./${path#dist/}")
+        assets+=("$path")
+    done
+done
+assets+=(dist/SHA256SUMS)
+
+(cd dist && shasum -a 256 "${files[@]}" >SHA256SUMS)
+log "wrote dist/SHA256SUMS"
 
 # An earlier run of this workflow may have left a draft here: replace it. A published
 # release is final.
@@ -32,10 +47,7 @@ gh release create "$tag" \
     --target "$(git rev-parse HEAD)" \
     --title "$tag" \
     --notes-file .build/release-notes.md \
-    "$RELEASE_DMG" \
-    "dist/$APP_NAME-$VERSION.dSYM.zip" \
-    dist/appcast.xml \
-    dist/SHA256SUMS >/dev/null
+    "${assets[@]}" >/dev/null
 
 # gh falls back to an untagged draft when the tag it is given is unusable, and such a
 # release would never carry the update.

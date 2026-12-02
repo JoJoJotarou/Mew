@@ -19,7 +19,7 @@ flowchart LR
 | --- | --- |
 | All code in one Swift package | `swift test` builds it without the app, so the test loop takes seconds; editors other than Xcode understand it |
 | A thin Xcode project | only Xcode signs, embeds frameworks and compiles the icon; settings live in `App/Configs/*.xcconfig`, not the project |
-| `scripts/dev/build-debug-app.sh` | adds the version and the commit count; the release build adds a universal archive signed with the Developer ID |
+| `scripts/dev/build-debug-app.sh` | adds the version and the commit count; debug uses the machine's native `APPCAST_ARCH` for SUFeedURL, while `scripts/release/build.sh <arch>` builds one arch with its own `APPCAST_ARCH` and `scripts/release/appcast.sh <arch>` writes its feed; `make release` runs both for both arches into `dist/` |
 
 ## Layers
 

@@ -3,28 +3,33 @@
 How to ship a version of the app, for the person who runs a release and accepts the
 build. No code reading needed; every command runs from the repository root.
 
-A **release** is a DMG on the GitHub Releases page plus an update feed, the **appcast**,
-that installed copies read. A **draft** release is one only you can see: it has no tag
-yet, the Releases page still shows the previous version, and nobody is offered the update
-until you publish it.
+A **release** is two DMGs on the GitHub Releases page, one for Apple silicon (`arm64`) and
+one for Intel (`x86_64`), plus an update feed, the **appcast**, that installed copies read for
+their architecture. A **draft** release is one only you can see: it has no tag yet, the
+Releases page still shows the previous version, and nobody is offered the update until you
+publish it.
 
 ## How a release runs
 
 | Step | Who | Does what | What to check |
 | --- | --- | --- | --- |
 | 1 | you or your agent | writes the PR title, such as `feat: …` or `fix: …` | you understand the title, since users read it as a line of the notes; it follows Conventional Commits ([CONTRIBUTING](../.github/CONTRIBUTING.md)), and its type decides whether it ships ([Versions](#versions)) |
-| 2 | you | merges the PR; its title becomes the commit on `main` | CI is green |
+| 2 | you | merges the PR; its title becomes the commit on `main` | all five required checks are green |
 | 3 | you | Actions → **Release** → **Run workflow**, branch `main`, `version` empty | or from a terminal: `gh workflow run release.yml` |
-| 4 | CI | builds, signs and checks the app, then leaves a draft with the DMG, the dSYM zip, `appcast.xml` and `SHA256SUMS` | the run is green, and its summary links the draft |
-| 5 | you | downloads the DMG from the draft's assets and accepts it | the checklist below passes |
+| 4 | CI | `prepare` picks the version and notes and runs lint and tests; a `build` matrix builds, signs, notarizes and packages both arches in parallel on two runners; `publish` collects both and runs `scripts/release/publish.sh <tag>` to write `SHA256SUMS` and create the draft with both DMGs, both appcasts and both dSYM zips | the run is green, and its summary links the draft |
+| 5 | you | downloads both DMGs from the draft's assets and accepts them | the checklist below passes |
 | 6 | you | clicks **Publish release** | the tag `vX.Y.Z` appears, and installed copies are offered the update |
+
+`make release` builds both arches locally, one after the other, into `dist/`, running
+`scripts/release/build.sh <arch>` and `scripts/release/appcast.sh <arch>` for each; it does
+not write `SHA256SUMS`.
 
 A **rejected draft** — a bug found in step 5, or notes you would rather not ship — is
 fixed by a `fix:` PR and another run: the new run deletes the draft, builds the same
 version number again and leaves a new draft. A draft has no tag, so nothing blocks it.
 
 A run with only `refactor:`, `chore:`, `docs:`, `ci:` and similar commits since the last
-release fails in its first step with "nothing to release since vX.Y.Z". Nothing is wrong:
+release fails in `prepare` with "nothing to release since vX.Y.Z". Nothing is wrong:
 those commits ship nothing, so wait until a `feat`, `fix`, `perf` or `revert` is on `main`.
 
 ## Versions
@@ -51,7 +56,8 @@ The Releases page is the changelog: each release's notes are its section, and th
 `CHANGELOG.md` to edit. The notes list the titles under Breaking Changes, Features, Bug Fixes,
 Performance, Reverts and Refactoring. A `refactor` ships nothing by itself, but its title
 waits for the next release's notes, so the draft says where the code was restructured and
-what to try again; the other types stay out.
+what to try again; the other types stay out. Below the titles, every release's notes say
+which DMG to download for which Mac.
 
 ## Before the first release
 
@@ -59,7 +65,10 @@ Once per app. `make status` says what is left: a `todo releases` line names the 
 step, and `ok releases` means the first release can run.
 
 1. **`make github-settings`** creates the GitHub environment `release` and limits it to
-   protected branches, so only a run from `main` can read its secrets.
+   protected branches, so only a `build` job from `main` can read its secrets; `prepare` does
+   not use the environment. Run it again now to set the required checks: **Validate PR title**,
+   **Lint, test, build**, **Lint scripts and workflows**, **Release build (arm64)** and
+   **Release build (x86_64)**.
 2. **`make sparkle-key`** creates the Sparkle key — the key that signs every update, so an
    installed copy accepts an update from this app alone — in your login keychain, and
    writes its public half to `SUPublicEDKey` in `App/Configs/Info.plist`. Commit that file.
@@ -99,7 +108,7 @@ Security; a permission grant can also be asked again after an update.
 
 With an Apple Developer Program membership, set `TEAM_ID` in
 `App/Configs/Identity.xcconfig` and store these five secrets in the `release`
-environment; the build then signs with the Developer ID and notarizes the DMG.
+environment; the build matrix signs with the Developer ID and notarizes both DMGs.
 
 | Secret | Holds |
 | --- | --- |
@@ -113,51 +122,56 @@ environment; the build then signs with the Developer ID and notarizes the DMG.
 
 Do this on the draft, before you publish: publishing ships it to everyone.
 
-1. Download the DMG from the draft's assets on the Releases page (the run's summary links
-   the draft) and open it.
-2. Copy the app to a clean spot, `/Applications` or a fresh folder, and launch it. An
-   ad-hoc build needs **Open Anyway** the first time (System Settings → Privacy &
+1. Download both DMGs from the draft's assets on the Releases page (the run's summary links
+   the draft). Test `arm64` on Apple silicon and `x86_64` under Rosetta. The notes end with
+   a download line telling users to pick `arm64` for Apple silicon and `x86_64` for Intel:
+   the Intel DMG on Apple silicon runs under Rosetta, slower and with Intel updates, while
+   `arm64` on Intel does not launch.
+2. For each app, copy it to a clean spot, `/Applications` or a fresh folder, and launch it.
+   An ad-hoc build needs **Open Anyway** the first time (System Settings → Privacy &
    Security).
-3. Open the app's Settings: the window opens, and **Check for Updates…** in it answers.
+3. Open each app's Settings: the window opens, and **Check for Updates…** in it answers.
 4. Walk every line of the release notes: each change works as it says it does, and what
    a Refactoring line touched still works as before.
-5. Quit and launch it once more; nothing is asked a second time.
+5. Quit and launch each once more; nothing is asked a second time.
 6. Click **Publish release**: it creates the tag `vX.Y.Z` at the built commit, and the
    release becomes the latest one.
 
-Then test the update itself: install the previous version, open it, and **Check for
-Updates…** in Settings offers the new one and installs it in place.
+Then test the update itself for each architecture: install the previous version, open it, and
+**Check for Updates…** in Settings offers the new one and installs it in place.
 
 ## When something goes wrong
 
 | What you see | What to do |
 | --- | --- |
-| the run fails in its first step, on a secret or the key | the message names what is missing; add it ([before the first release](#before-the-first-release)) |
+| the `build` job reports a missing secret or key | the message names what is missing; add it ([before the first release](#before-the-first-release)) |
 | the run fails anywhere else | fix what it names, then **Re-run failed jobs**: an outside cause (network, runner, notary service) clears up, and a rerun replaces the draft |
-| the DMG fails the checklist | merge a `fix:` PR and run the workflow again |
+| either DMG fails the checklist | merge a `fix:` PR and run the workflow again |
 | a published release is broken | mark the previous release **Latest**, then ship a `fix:` |
 
 Marking the previous release **Latest** (edit the release, then **Set as the latest
-release**) makes `releases/latest/download/appcast.xml` serve the previous appcast, so
-Sparkle stops offering the broken update until the fix is out. A published tag never
-moves or goes away: installed copies and links point at it.
+release**) makes `releases/latest/download/appcast-arm64.xml` and
+`releases/latest/download/appcast-x86_64.xml` serve the previous appcasts, so Sparkle stops
+offering the broken update until the fix is out. A published tag never moves or goes away:
+installed copies and links point at it.
 
 ## Symbolicating crashes
 
-Each release carries its dSYM zip, `<App>-X.Y.Z.dSYM.zip`, and the run keeps it as the
-artifact `dsym-v<version>` for 90 days. A crash report lists addresses; the dSYM turns
-them back into function names:
+Each release carries one dSYM zip per arch, `<App>-X.Y.Z-arm64.dSYM.zip` and
+`<App>-X.Y.Z-x86_64.dSYM.zip`; the run keeps them as `dsym-v<version>-arm64` and
+`dsym-v<version>-x86_64` for 90 days. Use the dSYM for the package the crash came from;
+a crash report lists addresses and the dSYM turns them back into function names:
 
 ```bash
-atos -o <App>.app.dSYM/Contents/Resources/DWARF/<App> -arch arm64 -l <load address> <address>
+atos -o <App>.app.dSYM/Contents/Resources/DWARF/<App> -l <load address> <address>
 ```
 
 `<App>` is the app's name, `APP_NAME` in `App/Configs/Identity.xcconfig`. On an
-open-source repository the dSYM can stay public; for a closed-source app, remove it from
-the assets `scripts/release/create-draft-release.sh` uploads and read the artifact instead.
+open-source repository the dSYMs can stay public; for a closed-source app, remove them from
+the assets `scripts/release/publish.sh <tag>` uploads and read the artifacts instead.
 
 ## Beta channel
 
-Not wired: a beta needs an appcast channel of its own, as
+Not wired: a beta needs appcast channels of its own, as
 [Sparkle's channels](https://sparkle-project.org/documentation/publishing/#channels)
-describes, and the template ships the stable feed alone.
+describes, and the template ships the stable feeds alone.

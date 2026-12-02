@@ -107,6 +107,12 @@ github-settings: ## Merge rules, branch protection and security settings
 sparkle-key: ## Create or restore the update-signing key (once per app); RESTORE=<file>
 	scripts/setup/sparkle-key.sh $(if $(strip $(RESTORE)),restore '$(strip $(RESTORE))',create)
 
+# set -e in the loop: macOS's make 3.81 ignores .SHELLFLAGS, and a failed arm64 build
+# must not hide behind a passing x86_64 one.
 .PHONY: release
-release: ## Full release build into dist/ (the Release workflow runs it)
-	scripts/release/run-release.sh
+release: ## Build DMGs, appcasts and dSYMs into dist/ (publish writes SHA256SUMS)
+	rm -rf dist
+	set -e; for arch in arm64 x86_64; do \
+		scripts/release/build.sh "$$arch"; \
+		scripts/release/appcast.sh "$$arch"; \
+	done

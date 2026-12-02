@@ -19,7 +19,7 @@ flowchart LR
 | --- | --- |
 | 所有代码在一个 Swift 包里 | `swift test` 不用构建应用就能构建它，所以测试循环只要几秒；Xcode 以外的编辑器也看得懂 |
 | 一个很薄的 Xcode 工程 | 只有 Xcode 会签名、内嵌框架、编译图标；设置放在 `App/Configs/*.xcconfig` 里，不在工程里 |
-| `scripts/dev/build-debug-app.sh` | 加上版本号和 commit 数；发版构建再加上一个用 Developer ID 签名的通用归档 |
+| `scripts/dev/build-debug-app.sh` | 加上版本号和 commit 数；debug 用机器原生架构的 `APPCAST_ARCH` 设 SUFeedURL，`scripts/release/build.sh <arch>` 用对应的 `APPCAST_ARCH` 构建一个架构，`scripts/release/appcast.sh <arch>` 写出它的更新源；`make release` 为两个架构都跑这两个脚本，产物放进 `dist/` |
 
 ## 分层
 

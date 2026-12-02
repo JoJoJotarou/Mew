@@ -5,8 +5,9 @@
 #   - squash merge only, the PR title as the commit title (git-cliff reads it); merged
 #     branches are deleted
 #   - main protected, admins included: every change arrives by PR, with "Validate PR
-#     title", "Lint, test, build" and "Lint scripts and workflows" passed; no force push
-#     or deletion; an approving review once two or more people can push
+#     title", "Lint, test, build", "Release build (arm64)", "Release build (x86_64)"
+#     and "Lint scripts and workflows" passed; no force push or deletion; an approving
+#     review once two or more people can push
 #   - the `release` environment, holding the release secrets, reachable from protected
 #     branches only
 #   - the default workflow token read-only
@@ -61,6 +62,8 @@ plan_limited "branch protection" --method PUT "repos/$repo/branches/main/protect
     "checks": [
       { "context": "Validate PR title", "app_id": 15368 },
       { "context": "Lint, test, build", "app_id": 15368 },
+      { "context": "Release build (arm64)", "app_id": 15368 },
+      { "context": "Release build (x86_64)", "app_id": 15368 },
       { "context": "Lint scripts and workflows", "app_id": 15368 }
     ]
   },
