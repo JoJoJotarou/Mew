@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Checks SwiftPM module dependency boundaries and required swiftSettings across all targets.
+# shellcheck source=../_helpers.sh
+[[ -n ${LINT_HELPERS_LOADED:-} ]] || source "$(dirname "${BASH_SOURCE[0]}")/../_helpers.sh"
+
+# Build target -> path lookup via jq queries on the cached manifest.
+while read -r target target_path dependency dep_path; do
+    [[ -n $target ]] || continue
+    case $dependency in
+    *Live)
+        lint_error "$target depends on $dependency; only the app target builds Live services (App/Application/MainApp.swift)"
+        ;;
+    *Feature)
+        if [[ $target != AppRoot ]]; then
+            lint_error "$target depends on $dependency; features never depend on each other, and only AppRoot composes them"
+        fi
+        ;;
+    esac
+
+    if [[ $target == Platform && $dep_path == Sources/Domains/* ]]; then
+        lint_error "Platform depends on $dependency ($dep_path); Platform must not depend on any app domain"
+    fi
+    if [[ $target == DesignSystem && ($dep_path == Sources/Domains/* || $dep_path == Sources/Features/* || $dependency == AppRoot) ]]; then
+        lint_error "DesignSystem depends on $dependency; DesignSystem knows no domain or feature (only Kits)"
+    fi
+    if [[ $target_path == Sources/Kits/* && ($dep_path == Sources/Domains/* || $dep_path == Sources/Features/* || $dependency == AppRoot || $dependency == DesignSystem) ]]; then
+        lint_error "Kit $target depends on $dependency; a Kit must know nothing of this app"
+    fi
+done < <(jq -r '
+    (.targets | map({(.name): (.path // "")}) | add) as $paths
+    | .targets[]
+    | select(.type == "regular")
+    | .name as $t
+    | ($paths[$t] // "") as $tp
+    | .dependencies[]
+    | (.byName // .target // empty)[0] as $d
+    | "\($t) \($tp) \($d) \($paths[$d] // "")"
+' <<<"$PACKAGE_JSON")
+
+while read -r target; do
+    [[ -n $target ]] || continue
+    lint_error "$target has no swiftSettings in Package.swift; give it common, or ui for a target that draws views"
+done < <(jq -r '.targets[] | select(.type == "regular" or .type == "test")
+    | select([.settings[]? | .kind.treatAllWarnings._0] | index("error") | not) | .name' <<<"$PACKAGE_JSON")
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] && exit "$status"
+true

@@ -1,0 +1,20 @@
+import SwiftUI
+
+public struct {{NAME}}View: View {
+    private let model: {{NAME}}Model
+
+    public init(model: {{NAME}}Model) {
+        self.model = model
+    }
+
+    public var body: some View {
+        Text("{{NAME}}", bundle: .module)
+            .padding()
+    }
+}
+
+#if DEBUG
+    #Preview {
+        {{NAME}}View(model: {{NAME}}Model())
+    }
+#endif

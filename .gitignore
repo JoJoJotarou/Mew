@@ -1,0 +1,20 @@
+# Build output
+.build/
+.swiftpm/
+dist/
+
+# Xcode per-user state
+xcuserdata/
+
+# Signing keys and secrets; the one-time release setup exports some of them here
+*.p12
+*.p8
+*.pem
+*.cer
+*.provisionprofile
+sparkle-private-key
+.env
+.env.*
+
+# macOS
+.DS_Store

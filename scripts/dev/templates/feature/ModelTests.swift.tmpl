@@ -1,0 +1,10 @@
+import Testing
+
+@testable import {{NAME}}Feature
+
+@MainActor
+struct {{NAME}}ModelTests {
+    @Test func initializes() {
+        _ = {{NAME}}Model()
+    }
+}

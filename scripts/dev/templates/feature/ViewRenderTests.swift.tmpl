@@ -1,0 +1,16 @@
+import AppKit
+import RenderSupport
+import Testing
+
+@testable import {{NAME}}Feature
+
+@MainActor
+struct {{NAME}}ViewRenderTests {
+    @Test func view() throws {
+        try render({{NAME}}View(model: {{NAME}}Model()))
+    }
+
+    @Test func viewDark() throws {
+        try render({{NAME}}View(model: {{NAME}}Model()), appearance: .darkAqua)
+    }
+}
