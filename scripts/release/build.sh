@@ -44,8 +44,21 @@ built_feed=$(plutil -extract SUFeedURL raw "$archive_app/Contents/Info.plist") |
 
 tmp=$(mktemp -d)
 mount=""
+# detach_dmg: unmounts $mount. The app just smoke-tested from it can hold it busy for a
+# moment (seen on CI under Rosetta), so retry before forcing.
+detach_dmg() {
+    for _ in 1 2 3 4 5; do
+        hdiutil detach -quiet "$mount" 2>/dev/null && mount="" && return 0
+        sleep 2
+    done
+    hdiutil detach -quiet -force "$mount" && mount=""
+}
 cleanup() {
-    [[ -z $mount ]] || hdiutil detach -quiet "$mount" || echo "error: cannot detach $mount" >&2
+    # rm -rf into a still-mounted read-only image only buries the real error.
+    if [[ -n $mount ]] && ! detach_dmg; then
+        echo "error: cannot detach $mount; left $tmp in place" >&2
+        return
+    fi
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -144,6 +157,7 @@ if [[ -n ${TEAM_ID:-} ]]; then
     spctl --assess --type open --context context:primary-signature -v "$DMG"
     spctl --assess --type execute -v "$mounted_app"
 fi
+detach_dmg || die "cannot detach $mount after checking $DMG; run: hdiutil info"
 log "dmg ok: $DMG"
 
 log "archive dSYM for $ARCH"
