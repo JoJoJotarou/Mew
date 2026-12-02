@@ -22,5 +22,9 @@ else
     log "actionlint not installed locally (CI runs it); install with: brew install actionlint"
 fi
 
+# Standalone Swift scripts outside Package.swift are not built by `make test` or `make build`.
+swift format lint --strict scripts/release/verify-appcast.swift || status=1
+xcrun swiftc -typecheck scripts/release/verify-appcast.swift || status=1
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && exit "$status"
 true

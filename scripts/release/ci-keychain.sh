@@ -21,7 +21,7 @@ case ${1:-} in
             log "TEAM_ID empty: ad-hoc release, no signing credentials to import"
             exit 0
         fi
-        for secret in DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD NOTARY_API_KEY_P8_BASE64; do
+        for secret in DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD NOTARY_API_KEY_P8_BASE64 NOTARY_API_KEY_ID NOTARY_API_ISSUER_ID; do
             [[ -n ${!secret:-} ]] || die "TEAM_ID is set but secret $secret is empty"
         done
 

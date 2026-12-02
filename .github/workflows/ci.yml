@@ -34,17 +34,19 @@ jobs:
           echo "DEVELOPER_DIR=$developer_dir" >>"$GITHUB_ENV"
           sudo DEVELOPER_DIR="$developer_dir" xcodebuild -runFirstLaunch
       - run: make doctor
-      # Only the downloads: SwiftPM's clones and Sparkle's binary artifact. Build products
-      # stay out, so a stale .build cannot hide behind a green build, and the archives stay
-      # small enough to fetch faster than the work they save.
+      # Only the downloads: SwiftPM's and Xcode's clones plus Sparkle's binary artifact.
+      # Build products stay out, so a stale .build cannot hide behind a green build, and the
+      # archives stay small enough to fetch faster than the work they save.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .build/checkouts
             .build/repositories
             .build/artifacts
-          key: build-macos-26-xcode-spm-spm-${{ hashFiles('**/Package.resolved') }}
-          restore-keys: build-macos-26-xcode-spm-spm-
+            .build/workspace-state.json
+            .build/xcode/SourcePackages
+          key: spm-quality-macos-26-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: spm-quality-macos-26-
       - run: make ci
       # The views as this runner draws them, for the reviewer of a PR that changes one.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,16 +92,13 @@ jobs:
           echo "DEVELOPER_DIR=$developer_dir" >>"$GITHUB_ENV"
           sudo DEVELOPER_DIR="$developer_dir" xcodebuild -runFirstLaunch
       - run: make doctor
-      # Only the downloads: SwiftPM's clones and Sparkle's binary artifact. Build products
-      # stay out, so a stale .build cannot hide behind a green build.
+      # Only Xcode's resolved packages (clones and Sparkle's binary artifact), under its own
+      # key so this faster job never writes a half-filled cache over the quality job's.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            .build/checkouts
-            .build/repositories
-            .build/artifacts
-          key: build-macos-26-xcode-spm-spm-${{ hashFiles('**/Package.resolved') }}
-          restore-keys: build-macos-26-xcode-spm-spm-
+          path: .build/xcode/SourcePackages
+          key: spm-release-macos-26-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: spm-release-macos-26-
       # The release build without secrets: one ad-hoc app, DMG and dSYM per architecture.
       # A broken release script fails this PR rather than release day. A release build
       # refuses an empty SUPublicEDKey; the dummy key is what building ad-hoc needs, not a
