@@ -63,14 +63,53 @@ jobs:
           name: ui-tests-xcresult
           path: .build/UITests.xcresult
           if-no-files-found: warn
-      # The release build without secrets, so a broken release script fails this PR rather
-      # than release day. A release build refuses an empty SUPublicEDKey; the dummy key is
-      # what building ad-hoc needs, not a secret.
-      - name: Build the release ad-hoc
+
+  release-build:
+    name: Release build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    # Not macos-15: the same Xcode 26 Icon Composer crash as the quality job.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # Nothing here pushes, and a token left in .git/config can ride into an artifact.
+          persist-credentials: false
+      # .xcode-version is the one place the Xcode version is written; the quality job
+      # selects it the same way.
+      - name: Select Xcode from .xcode-version
+        run: |
+          xcode_version=$(tr -d '[:space:]' <.xcode-version)
+          developer_dir="/Applications/Xcode_$xcode_version.app/Contents/Developer"
+          [[ -d $developer_dir ]] || { echo "::error::Xcode $xcode_version (.xcode-version) is not installed on this runner"; exit 1; }
+          echo "XCODE_VERSION=$xcode_version" >>"$GITHUB_ENV"
+          echo "DEVELOPER_DIR=$developer_dir" >>"$GITHUB_ENV"
+          sudo DEVELOPER_DIR="$developer_dir" xcodebuild -runFirstLaunch
+      - run: make doctor
+      # Only the downloads: SwiftPM's clones and Sparkle's binary artifact. Build products
+      # stay out, so a stale .build cannot hide behind a green build.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/checkouts
+            .build/repositories
+            .build/artifacts
+          key: build-macos-26-xcode-spm-spm-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: build-macos-26-xcode-spm-spm-
+      # The release build without secrets: one ad-hoc app, DMG and dSYM per architecture.
+      # A broken release script fails this PR rather than release day. A release build
+      # refuses an empty SUPublicEDKey; the dummy key is what building ad-hoc needs, not a
+      # secret.
+      - name: Build and package the ad-hoc app
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           plutil -replace SUPublicEDKey -string AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= App/Configs/Info.plist
-          scripts/release/archive-and-sign-app.sh
-          scripts/release/package-dmg.sh
+          scripts/release/build.sh "$ARCH"
 
   scripts:
     name: Lint scripts and workflows

@@ -25,22 +25,6 @@ newest_tag() {
     git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' 2>/dev/null || true
 }
 
-# newer A B: true when the X.Y.Z version A is newer than B.
-newer() {
-    local i
-    local -a a b
-    local IFS=.
-    read -r -a a <<<"$1"
-    read -r -a b <<<"$2"
-    for i in 0 1 2; do
-        if ((10#${a[i]} != 10#${b[i]})); then
-            ((10#${a[i]} > 10#${b[i]}))
-            return
-        fi
-    done
-    return 1
-}
-
 # 1. Where this runs. A release builds main, in the repository the app names, so the
 # workflow's identity has to match App/Configs/Identity.xcconfig.
 if [[ -n $actions ]]; then
@@ -59,20 +43,7 @@ key=$(plutil -extract SUPublicEDKey raw App/Configs/Info.plist 2>/dev/null || tr
 [[ -n $key ]] ||
     die "SUPublicEDKey in App/Configs/Info.plist is empty; run make sparkle-key and commit App/Configs/Info.plist"
 
-# 3. The secrets the release signs and notarizes with arrive from the release
-# environment. A local run holds them in the keychain instead, so it skips this.
-secrets=(SPARKLE_ED_PRIVATE_KEY)
-if [[ -n ${TEAM_ID:-} ]]; then
-    secrets+=(DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD NOTARY_API_KEY_P8_BASE64 NOTARY_API_KEY_ID NOTARY_API_ISSUER_ID)
-fi
-if [[ -n $actions ]]; then
-    for secret in "${secrets[@]}"; do
-        [[ -n ${!secret:-} ]] ||
-            die "the release environment lacks the secret $secret; store it as docs/RELEASING.md describes"
-    done
-fi
-
-# 4. Something to release: a feat, a fix, a perf, a revert or a breaking change since the
+# 3. Something to release: a feat, a fix, a perf, a revert or a breaking change since the
 # last tag (cliff.toml's groups), which the checks below need too. A refactor is listed in
 # the notes but changes nothing a user sees, so it does not count. This runs before the
 # version, because a history without one leaves git-cliff's version at the last tag, whose
@@ -85,7 +56,7 @@ releasable=$(git cliff --unreleased --context |
 [[ $releasable -gt 0 ]] ||
     die "nothing to release since ${last_tag:-the first commit}: only refactor, chore, docs, ci, ... commits"
 
-# 5. The version: the argument when given, else git-cliff's bump of those commits. Either
+# 4. The version: the argument when given, else git-cliff's bump of those commits. Either
 # must be newer than the last tag, and its tag must not exist yet.
 version=${1:-}
 if [[ -n $version ]]; then
@@ -96,7 +67,7 @@ else
         die "git-cliff cannot compute the next version; run: git cliff --bumped-version"
     version=${version#v}
 fi
-if [[ -n $last_tag ]] && ! newer "$version" "${last_tag#v}"; then
+if [[ -n $last_tag ]] && version_lt "$version" "${last_tag#v}"; then
     die "version $version is not newer than the last release $last_tag; pass a higher version, or leave VERSION empty"
 fi
 if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
@@ -114,6 +85,16 @@ if [[ -n ${GITHUB_REPOSITORY:-} ]]; then
     cliff_args+=(--github-repo "$GITHUB_REPOSITORY")
 fi
 git cliff "${cliff_args[@]}"
+
+# Each architecture has its own DMG, and the wrong one runs slower or not at all.
+cat >>.build/release-notes.md <<EOF
+
+---
+
+**Download:** \`$APP_NAME-$version-arm64.dmg\` for Apple silicon Macs (M1 and later),
+\`$APP_NAME-$version-x86_64.dmg\` for Intel Macs. Not sure which you have? Apple menu →
+About This Mac: a "Chip" line starting with "Apple" means Apple silicon.
+EOF
 
 # An ad-hoc build is blocked by Gatekeeper on its first launch, and the note is the only
 # place the release says so.

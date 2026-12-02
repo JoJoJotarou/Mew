@@ -8,7 +8,7 @@ Conventions for bash scripts behind the Makefile, CI and releases. Supplements [
 - `setup/`: one-time setup (`doctor.sh`, `status.sh`, `github-settings.sh`, `sparkle-key.sh`).
 - `dev/`: daily loop (`lint.sh`, `lint-assets.sh`, `build-debug-app.sh`, `run.sh`, `smoke-test-app.sh`, `add-feature.sh`) + `templates/`.
 - `lint/`: `_helpers.sh` + one self-contained check file per rule domain in `lint/checks/NN-check-*.sh`.
-- `release/`: `_common.sh` (release paths & signing helpers) + verb-noun pipeline scripts (`run-release.sh`, `prepare.sh`, `archive-and-sign-app.sh`, `notarize.sh`, `package-dmg.sh`, `generate-appcast.sh`, `create-draft-release.sh`, `ci-keychain.sh`).
+- `release/`: `_common.sh` (paths, signing and notarization helpers), `prepare.sh`, `build.sh <arch>`, `appcast.sh <arch>`, `publish.sh <tag>`, `ci-keychain.sh`, `verify-appcast.swift`.
 
 ## Rules
 

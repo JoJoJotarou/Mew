@@ -29,7 +29,7 @@ follows Conventional Commits (CI checks it): `<type>(<scope>): <subject>`.
 
 1. Branch from `main`; one PR does one thing.
 2. `make ci` green locally, then push and open the PR; CI also runs the UI tests,
-   shellcheck and actionlint.
+   both ad-hoc release builds, shellcheck and actionlint.
 3. The PR is squash-merged once CI is green.
 
 `make github-settings` enforces this flow on GitHub, admins included: a direct push to
