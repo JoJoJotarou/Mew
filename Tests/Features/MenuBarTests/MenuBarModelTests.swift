@@ -22,7 +22,8 @@ struct MenuBarModelTests {
         #expect(abs(exits[1].share - 0.22) < 0.01)
         #expect(exits[2].isDirect)
         #expect(abs(exits[2].share - 0.10) < 0.01)
-        // US 01 is measured where its traffic reaches Cloudflare; its name stays in the tooltip.
+        // US 01's IP is American though it reaches Cloudflare in Singapore: websites see the US.
+        // Every raw name stays in the tooltip.
         #expect(
             HeroHeadline.resolve(for: model)
                 == .exits(
