@@ -22,6 +22,10 @@ public struct FlyoutView: View {
 
     /// How far it slides out from the main panel as it appears.
     public static let slideDistance: CGFloat = 4
+    /// A swap's lists, inside the gliding card: the old one fades out quickly, then the new
+    /// one fades in, both within the card's glide (`PanelMotion.expand`, 0.25 s).
+    static let listOut = Animation.easeIn(duration: 0.08)
+    static let listIn = Animation.easeOut(duration: 0.14).delay(0.08)
 
     /// `heightChanged` reports the open list's laid-out height; `dismiss` closes the panel,
     /// for a submenu action that hands over to another app.
@@ -88,8 +92,14 @@ public struct FlyoutView: View {
                 heightChanged(height)
             }
             .id(detail)
-            .transition(.opacity)
+            // Fade through, never a cross-fade: two lists of names on top of each other
+            // read as a muddle. The old list goes first, the new one comes in once it has.
+            .transition(
+                .asymmetric(
+                    insertion: .opacity.animation(Self.listIn),
+                    removal: .opacity.animation(Self.listOut)))
         }
+        .clipped()
         .frame(width: PanelMetrics.flyoutWidth, height: presentation.height, alignment: .top)
         .panelChrome(material: model.material, isDark: colorScheme == .dark)
         .offset(x: placement.panelFrame.minX - window.minX, y: window.maxY - placement.panelFrame.maxY)
