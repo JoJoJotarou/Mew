@@ -518,7 +518,11 @@ struct FlyoutLayoutTests {
         let flyoutVisibleY = rowTop - flyoutScroll.contentView.bounds.origin.y
         let flyoutViewport = flyoutScroll.contentView.bounds.height
         #expect(flyoutScroll.contentView.bounds.origin.y > 0)
-        #expect(abs(flyoutVisibleY - flyoutViewport * DetailList.selectionTopFraction) <= 1)
+        // The offset snaps to the nearest row boundary, so the capped list's last visible
+        // row is never cut: the selected row lands within half a row of the 30% line.
+        let rowHeight = PanelMetrics.twoLineRowHeight
+        #expect(flyoutScroll.contentView.bounds.origin.y.truncatingRemainder(dividingBy: rowHeight) == 0)
+        #expect(abs(flyoutVisibleY - flyoutViewport * DetailList.selectionTopFraction) <= rowHeight / 2)
 
         // 2. Item near the bottom of the list clamps to max scroll without overscrolling.
         let endModel = MenuBarModel(platform: .mock())
