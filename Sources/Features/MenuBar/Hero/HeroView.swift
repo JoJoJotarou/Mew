@@ -140,11 +140,12 @@ struct HeroView: View {
         }
     }
 
-    /// Download over upload, each led by its series' arrow so color is never the only cue.
+    /// Upload over download, as the charts grow them, each led by its series' arrow so
+    /// color is never the only cue.
     private func speeds(_ sample: TrafficSample) -> some View {
         VStack(alignment: .trailing, spacing: 3) {
-            speed(sample.download, systemImage: "arrow.down", color: PanelColor.download)
             speed(sample.upload, systemImage: "arrow.up", color: PanelColor.upload)
+            speed(sample.download, systemImage: "arrow.down", color: PanelColor.download)
         }
         .fixedSize()
     }

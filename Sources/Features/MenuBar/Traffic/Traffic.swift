@@ -40,7 +40,9 @@ enum TrafficScale {
 /// between busy seconds (around the mock's 1.3 MB/s) and quiet ones (around 90 KB/s).
 /// Seeded, so renders and tests see the same numbers on every run.
 struct TrafficSimulator {
-    static let historyLength = 60
+    /// Seconds of history: enough for the dot matrix's 5 pt columns across the 360 pt
+    /// panel, so no column is left without a sample.
+    static let historyLength = 72
 
     private var random: SplitMix64
     private var isBusy = true
