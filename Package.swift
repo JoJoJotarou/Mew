@@ -33,7 +33,6 @@ let package = Package(
         .target(
             name: "AppRoot",
             dependencies: ["NotesFeature", "SettingsFeature", "Notes", "Platform"],
-            resources: [.process("Resources")],
             swiftSettings: ui
         ),
         .target(
