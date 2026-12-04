@@ -90,8 +90,9 @@ struct PanelInlineButtonStyle: ButtonStyle {
     }
 }
 
-/// A compact segmented control with a sliding squircle thumb, 24pt tall to sit in a list
-/// row; no native menu. The caller sets its width; the segments share it equally.
+/// A compact segmented control with a sliding squircle thumb in the system accent, 24pt
+/// tall to sit in a list row; no native menu. The caller sets its width; the segments
+/// share it equally.
 struct PanelSegmentedControl<Value: Hashable>: View {
     let options: [Value]
     @Binding var selection: Value
@@ -108,13 +109,13 @@ struct PanelSegmentedControl<Value: Hashable>: View {
                 } label: {
                     label(option)
                         .font(.system(size: 12, weight: selection == option ? .semibold : .regular))
-                        .foregroundStyle(selection == option ? .primary : .secondary)
+                        .foregroundStyle(selection == option ? PanelColor.onAccent : Color.secondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 20)
                         .background {
                             if selection == option {
                                 RoundedRectangle(cornerRadius: PanelMetrics.controlCornerRadius - 2, style: .continuous)
-                                    .fill(PanelColor.elevated)
+                                    .fill(Color.accentColor)
                                     .shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5)
                                     .matchedGeometryEffect(id: "thumb", in: thumb)
                             }

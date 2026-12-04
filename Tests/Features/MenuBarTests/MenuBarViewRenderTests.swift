@@ -328,6 +328,61 @@ struct MenuBarViewRenderTests {
         #expect(inkPixels(in: bitmap, rect: CGRect(x: 0, y: 0, width: gutter - 1, height: memberSize.height)) == 0)
     }
 
+    /// 订阅's row, 代理组's, 节点's and every bottom menu row share the row grammar: each
+    /// title starts at `titleInset`, whatever the row. (The icons are centred on their own
+    /// glyph in the column, so their ink starts where the SF Symbol's width and bearings
+    /// put it; the frames are the same 20pt column on every row.)
+    @Test func everyRowStartsItsTitleAtTheTitleInset() throws {
+        let model = makeModel()
+        let leading = PanelMetrics.gutter + PanelMetrics.titleInset
+        let scanFrom = PanelMetrics.gutter + PanelMetrics.iconColumn + 4
+
+        /// The leftmost ink of a row's title, in points, past its icon column.
+        func titleStart(in bitmap: NSBitmapImageRep, from top: CGFloat, height: CGFloat) throws -> CGFloat {
+            var x = Int(scanFrom * 2)
+            while x < bitmap.pixelsWide {
+                let column = CGRect(x: CGFloat(x) / 2, y: top, width: 0.5, height: height)
+                if inkPixels(in: bitmap, rect: column) > 0 { return CGFloat(x) / 2 }
+                x += 1
+            }
+            throw ScanError.noInk
+        }
+        enum ScanError: Error { case noInk }
+
+        let rows: [(String, AnyView)] = [
+            ("subscription", AnyView(SubscriptionMenuRow(model: model, scroll: MiddleScrollState()))),
+            ("groups", AnyView(ProxyGroupsRow(model: model))),
+            ("node", AnyView(GlobalNodeRow(model: model, scroll: MiddleScrollState()))),
+            ("copy", AnyView(ActionRow(model: model, action: .copyProxyCommand, dismiss: {}, openSettings: {}))),
+        ]
+        let rowSize = CGSize(width: PanelMetrics.width, height: PanelMetrics.rowHeight)
+        for (name, row) in rows {
+            let bitmap = try rasterize(onWhite(row), size: rowSize, appearance: .aqua)
+            let start = try titleStart(in: bitmap, from: 0, height: PanelMetrics.rowHeight)
+            #expect(abs(start - leading) <= 0.5, "\(name): \(start)")
+        }
+
+        // The bottom menu's rows: 复制, 内核, 检查更新…, 设置…, 退出 Mew.
+        let menu = BottomMenu(model: model, checkForUpdates: {}, openSettings: {}, quit: {}, dismiss: {})
+            .frame(width: PanelMetrics.width, height: BottomMenu.height)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+        let menuSize = CGSize(width: PanelMetrics.width, height: BottomMenu.height)
+        let bitmap = try rasterize(menu, size: menuSize, appearance: .aqua)
+        let dividers = PanelMetrics.rowHeight * 2 + 1 + 2 * BottomMenu.dividerSpacing
+        let tops: [(String, CGFloat)] = [
+            ("copy", BottomMenu.verticalPadding),
+            ("core", BottomMenu.verticalPadding + PanelMetrics.rowHeight),
+            ("check", BottomMenu.verticalPadding + dividers),
+            ("settings", BottomMenu.verticalPadding + dividers + PanelMetrics.rowHeight),
+            ("quit", BottomMenu.verticalPadding + 2 * dividers),
+        ]
+        for (name, top) in tops {
+            let start = try titleStart(in: bitmap, from: top, height: PanelMetrics.rowHeight)
+            #expect(abs(start - leading) <= 0.5, "\(name): \(start)")
+        }
+    }
+
     /// A node row's second line is drawn from the data: its type, and UDP when it relays
     /// it (more ink, the first line unchanged); DIRECT draws no second line.
     @Test func aNodeRowDrawsItsTypeAndUDPOnTheSecondLine() throws {

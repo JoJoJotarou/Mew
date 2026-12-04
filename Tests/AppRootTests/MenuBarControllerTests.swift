@@ -206,8 +206,8 @@ struct MenuBarControllerTests {
         #expect(controller.window.frame == main)
     }
 
-    /// Another group's row swaps the flyout: the one flyout window moves level with the new
-    /// row and shows the new list. The same row again closes it.
+    /// Another group's row swaps the flyout: the old window leaves where it was, a new one
+    /// opens level with the new row. The same row again closes it.
     @Test func anotherGroupSwapsTheFlyout() throws {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
@@ -216,39 +216,73 @@ struct MenuBarControllerTests {
         let first = try openFlyout(model, controller, group: "🇭🇰 香港节点", anchor: 340)
         let firstFrame = first.frame
         let second = try openFlyout(model, controller, group: "🇯🇵 日本节点", anchor: 368)
-        #expect(second === first)
+        #expect(second !== first)
+        #expect(first.frame == firstFrame)
         let placement = try #require(controller.flyoutPlacement)
-        #expect(second.frame == placement.windowFrame)
         #expect(placement.panelFrame.maxY - DetailList.firstRowTop == main.maxY - insets.top - 368)
         #expect(placement.panelFrame.maxY == firstFrame.maxY - insets.top - 28)
         model.toggleDetail(.group("🇯🇵 日本节点"), anchor: 368)
         #expect(controller.flyoutWindow == nil)
         #expect(second.frame == placement.windowFrame)
         #expect(controller.window.frame == main)
+        #expect(first.contentView == nil)
     }
 
-    /// Every flyout opens in the same window, and whenever none shows that window's content
-    /// is empty: a closed flyout's rows never follow the model.
+    /// Every flyout gets a window of its own, and however it closes - on its own, by a swap
+    /// or with the panel - that window leaves the screen with no content view: a closed
+    /// flyout's rows never follow the model.
     @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)])
-    func everyFlyoutReusesOneWindowAndAClosedOneIsEmpty(_ detail: MenuBarModel.Detail) throws {
+    func everyFlyoutClosesToAWindowWithoutContent(_ detail: MenuBarModel.Detail) throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
-        let reused = controller.reusedFlyoutWindow
-        #expect(controller.flyoutContentIsEmpty)
+        var windows: [NSWindow] = []
         for _ in 0..<2 {
             model.toggleDetail(detail, anchor: 300)
             let window = try #require(controller.flyoutWindow)
             settle(controller.window, window)
-            #expect(window === reused)
-            #expect(!controller.flyoutContentIsEmpty)
+            #expect(!windows.contains { $0 === window })
+            #expect(window.contentView != nil)
             model.closeDetail()
             #expect(controller.flyoutWindow == nil)
-            #expect(controller.flyoutContentIsEmpty)
+            #expect(window.contentView == nil)
+            windows.append(window)
         }
-        _ = try openFlyout(model, controller)
+
+        model.toggleDetail(detail, anchor: 300)
+        let swapped = try #require(controller.flyoutWindow)
+        let other: MenuBarModel.Detail = detail == .global ? .subscriptions : .global
+        model.toggleDetail(other, anchor: 300)
+        let fresh = try #require(controller.flyoutWindow)
+        #expect(fresh !== swapped)
+        #expect(swapped.contentView == nil)
+        #expect(fresh.contentView != nil)
+
         controller.closePanel()
-        #expect(controller.flyoutContentIsEmpty)
-        #expect(!reused.isVisible)
+        #expect(controller.flyoutWindow == nil)
+        #expect(fresh.contentView == nil)
+    }
+
+    /// Every open, not just the first, gets a presentation of its own that starts hidden and
+    /// runs its fade and slide: no open inherits the last one's.
+    @Test func everyOpenStartsItsFlyoutHidden() throws {
+        let model = MenuBarModel(platform: .mock())
+        let (controller, _) = openController(model)
+        let details: [MenuBarModel.Detail] = [.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)]
+        var shown: [FlyoutPresentation] = []
+        for detail in details {
+            for _ in 0..<2 {
+                model.toggleDetail(detail, anchor: 300)
+                let presentation = try #require(controller.flyoutPresentation)
+                #expect(!shown.contains { $0 === presentation })
+                shown.append(presentation)
+                settle(controller.window, controller.flyoutWindow)
+                // The flyout's view appeared, so its fade-in from hidden ran this time.
+                #expect(presentation.isShown)
+                model.closeDetail()
+            }
+        }
+        // A flyout that has not appeared yet is invisible.
+        #expect(FlyoutPresentation().isShown == false)
     }
 
     /// Esc closes the open flyout first, then the panel: for every kind of flyout.

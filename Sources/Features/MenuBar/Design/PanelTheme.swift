@@ -165,8 +165,6 @@ enum PanelColor {
     /// Hover and pressed rows, the segmented track, unlit dots.
     static let fill = dynamic(light: 0x000000, lightAlpha: 0.05, dark: 0xFFFFFF, darkAlpha: 0.07)
     static let fillStrong = dynamic(light: 0x000000, lightAlpha: 0.09, dark: 0xFFFFFF, darkAlpha: 0.12)
-    /// The selected segment's thumb.
-    static let elevated = dynamic(light: 0xFFFFFF, dark: 0x5A5A60)
     /// The 1px light along the gradient material's top edge.
     static let topHighlight = dynamic(light: 0xFFFFFF, lightAlpha: 0.9, dark: 0xFFFFFF, darkAlpha: 0.14)
     /// Secondary text in the hero, strong enough to hold ≥ 4.5:1 over a faded chart.
