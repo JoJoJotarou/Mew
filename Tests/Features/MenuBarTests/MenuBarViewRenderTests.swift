@@ -1003,7 +1003,7 @@ struct MenuBarViewRenderTests {
         -> FlyoutView
     {
         FlyoutView(
-            model: model, detail: detail, placement: placement, presentation: FlyoutPresentation(isShown: true),
+            model: model, presentation: FlyoutPresentation(showing: detail, at: placement),
             hoveredEntryID: hovering, heightChanged: { _ in }, dismiss: {})
     }
 

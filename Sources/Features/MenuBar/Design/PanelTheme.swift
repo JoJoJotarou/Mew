@@ -21,7 +21,7 @@ public enum PanelMetrics {
         let room = max(panelTop - visibleFrame.minY - screenMargin, 0)
         return min((visibleFrame.height * heightFraction).rounded(.down), room)
     }
-    public static let cornerRadius: CGFloat = 22
+    static let cornerRadius: CGFloat = 22
     /// Leading and trailing padding of every row and header.
     static let gutter: CGFloat = 16
     /// Every divider stops this far short of both side edges.

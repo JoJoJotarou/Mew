@@ -11,10 +11,9 @@ import SwiftUI
 /// as the panel may get on this screen, and the panel sits at its top over transparent
 /// room: resizing a window from the top moves its content for a frame, which reads as the
 /// panel jumping; inside a fixed window, SwiftUI animates every expand and collapse
-/// smoothly. A flyout gets a new window, sized and placed before it shows; swapping one
-/// fades and slides the new window in above the old one, which fades out where it is but
-/// stays opaque under the new one until that has come in: the desktop never shows through
-/// two half-faded flyouts, and where they overlap the new one simply fades in over the old.
+/// smoothly. The flyouts work the same way: one window per panel session, the whole column
+/// beside the panel, in which SwiftUI draws one card (`FlyoutView`). Swapping lists glides
+/// that card to the new row and cross-fades its content, so it never turns see-through.
 @MainActor
 public final class MenuBarController: NSObject {
     private let model: MenuBarModel
@@ -32,17 +31,14 @@ public final class MenuBarController: NSObject {
     private var panelHeight: CGFloat = 0
     private var placement: PanelPlacement?
     private var isOpen = false
+    /// The flyout window, from the first flyout of a panel session until the panel closes.
     private var flyout: Flyout?
-    /// Flyouts fading out under the open one, bottom first.
-    private var leaving: [Flyout] = []
-    /// The flyout closed in this turn of the run loop: a click on another row closes the
-    /// open list, then opens its own, and the new flyout covers the old one as it fades.
-    private var justClosed: Flyout?
-    /// Runs a closed flyout's own fade out; tests settle them by hand.
+    /// The list the flyout shows; nil while none is open, even as the card fades out.
+    private var openDetail: MenuBarModel.Detail?
+    /// Runs the flyout card's changes with its motion; tests settle them by hand.
     var flyoutAnimator: FlyoutPresentation.Animator = FlyoutPresentation.panelMotion
-    /// Fades a layer of a held flyout's window mask (`hold(_:under:)`); tests settle by hand.
-    var fadeLayer: @MainActor (_ layer: CALayer, _ opacity: Float, _ settled: @escaping () -> Void) -> Void =
-        MenuBarController.springFade
+    /// Whether a swap drops the card's glide; tests turn it on.
+    var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// Off in tests: windows are placed and sized, never put on screen.
     var showsWindows = true
     #if DEBUG
@@ -53,44 +49,24 @@ public final class MenuBarController: NSObject {
     /// ⌘Q; tests replace it.
     var quit: () -> Void = { NSApp.terminate(nil) }
 
-    /// A flyout's window and what it shows.
+    /// The flyout window and what its card shows.
     private final class Flyout {
-        let detail: MenuBarModel.Detail
         let window = MenuBarPanel()
         let presentation: FlyoutPresentation
-        let placement: FlyoutPlacement
-        /// The flyout's laid-out height, without its shadow; less than its window's room
-        /// while a search narrows its list.
-        var height: CGFloat
-        /// While it fades out under the flyout replacing it: its content's mask, the whole
-        /// window fading and, above it, the new flyout's area staying opaque.
-        var mask: (whole: CALayer, held: CALayer)?
-        /// Mask fades that have not settled.
-        var runningFades = 0
 
-        init(detail: MenuBarModel.Detail, placement: FlyoutPlacement, animator: @escaping FlyoutPresentation.Animator) {
-            self.detail = detail
-            self.placement = placement
-            presentation = FlyoutPresentation(animator: animator)
-            height = placement.panelFrame.height
+        init(presentation: FlyoutPresentation) {
+            self.presentation = presentation
         }
 
-        /// Takes the window off screen and drops its SwiftUI content. AppKit may keep an
-        /// ordered-out window alive; without its content, a closed flyout's rows no longer
-        /// follow the model.
-        func tearDown() {
-            window.orderOut(nil)
-            window.contentView = nil
-        }
-
-        /// The flyout itself in window coordinates; the rest of the window is transparent.
-        var frameInWindow: NSRect {
-            let insets = placement.windowInsets
+        /// The card in window coordinates; the rest of the window is transparent.
+        var cardFrameInWindow: NSRect? {
+            guard let placement = presentation.placement else { return nil }
+            let frame = placement.panelFrame
             return NSRect(
-                x: insets.leading,
-                y: placement.windowFrame.height - insets.top - height,
-                width: placement.panelFrame.width,
-                height: height
+                x: frame.minX - window.frame.minX,
+                y: frame.maxY - window.frame.minY - presentation.height,
+                width: frame.width,
+                height: presentation.height
             )
         }
     }
@@ -234,22 +210,11 @@ public final class MenuBarController: NSObject {
 
     // MARK: Flyout
 
-    /// The flyout's window and where it sits, for tests.
+    /// The flyout window and where its card sits, for tests and benchmarks.
     var flyoutWindow: NSWindow? { flyout?.window }
-    var flyoutPlacement: FlyoutPlacement? { flyout?.placement }
-    var flyoutFrameInWindow: NSRect? { flyout?.frameInWindow }
-    /// Every flyout window still on screen, bottom first: the leaving ones, then the open one.
-    var flyoutWindows: [NSWindow] { (leaving + [flyout].compactMap { $0 }).map(\.window) }
-    /// A leaving flyout's mask, if the flyout above holds it: the area that stays opaque, on
-    /// screen, and the opacity of that area and of the rest of the window.
-    func heldMask(of window: NSWindow) -> (area: NSRect, held: Float, rest: Float)? {
-        guard let flyout = leaving.first(where: { $0.window === window }), let mask = flyout.mask,
-            let layer = window.contentView?.layer
-        else { return nil }
-        var area = mask.held.frame
-        if layer.contentsAreFlipped() { area.origin.y = layer.bounds.height - area.maxY }
-        return (area.offsetBy(dx: window.frame.minX, dy: window.frame.minY), mask.held.opacity, mask.whole.opacity)
-    }
+    var flyoutDetail: MenuBarModel.Detail? { openDetail }
+    var flyoutPlacement: FlyoutPlacement? { openDetail == nil ? nil : flyout?.presentation.placement }
+    var flyoutFrameInWindow: NSRect? { openDetail == nil ? nil : flyout?.cardFrameInWindow }
     #if DEBUG
         /// For `PanelBenchmark`, which hovers rows through it.
         var flyoutPresentation: FlyoutPresentation? { flyout?.presentation }
@@ -259,146 +224,77 @@ public final class MenuBarController: NSObject {
     /// it and hands the keyboard back to the panel.
     private func detailChanged() {
         let wanted = isOpen ? model.detail : nil
-        guard wanted != flyout?.detail else { return }
-        closeFlyout(animated: true)
+        guard wanted != openDetail else { return }
         if let wanted {
             showFlyout(wanted)
-        } else if isOpen, takesKeyboard {
-            panel.makeKey()
+        } else {
+            closeFlyout(animated: true)
+            if isOpen, takesKeyboard { panel.makeKey() }
         }
     }
 
-    /// Sizes and places a new window before it shows: its first item level with the row that
-    /// opened it, as tall as its list up to the cap. It takes the keyboard for its search.
+    /// Shows `detail`'s card, its first item level with the row that opened it, as tall as
+    /// its list up to the cap; the window takes the keyboard for its search.
     private func showFlyout(_ detail: MenuBarModel.Detail) {
         guard let placement else {
             Log.menuBar.error("cannot show a flyout: the panel was never laid out")
             return
         }
         let main = panelFrameOnScreen
+        let card = FlyoutPlacement(
+            mainPanelFrame: main,
+            rowTop: main.maxY - model.detailAnchor,
+            contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model, cappedAt: placement.maxPanelHeight),
+            maxHeight: placement.maxPanelHeight,
+            visibleFrame: placement.visibleFrame
+        )
+        let flyout = flyout ?? makeFlyout(beside: main, in: placement)
+        openDetail = detail
+        flyout.presentation.show(detail, at: card)
+        present(flyout.window)
+    }
+
+    /// The flyout window for this panel session: the whole column beside the panel, on
+    /// the side every card of this session takes.
+    private func makeFlyout(beside main: NSRect, in placement: PanelPlacement) -> Flyout {
+        let frame = FlyoutPlacement.columnFrame(
+            mainPanelFrame: main,
+            mainPanelTop: panel.frame.maxY - PanelMetrics.shadowInsets.top,
+            visibleFrame: placement.visibleFrame
+        )
         let flyout = Flyout(
-            detail: detail,
-            placement: FlyoutPlacement(
-                mainPanelFrame: main,
-                rowTop: main.maxY - model.detailAnchor,
-                contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model, cappedAt: placement.maxPanelHeight),
-                maxHeight: placement.maxPanelHeight,
-                visibleFrame: placement.visibleFrame
-            ),
-            animator: flyoutAnimator
+            presentation: FlyoutPresentation(windowFrame: frame, animator: flyoutAnimator, reduceMotion: reduceMotion)
         )
         let hosting = PanelHostingView(
             rootView: FlyoutView(
                 model: model,
-                detail: detail,
-                placement: flyout.placement,
                 presentation: flyout.presentation,
-                heightChanged: { [weak flyout] height in flyout?.height = height },
                 dismiss: { [weak self] in self?.closePanel() }
             )
         )
         hosting.sizingOptions = []
         flyout.window.contentView = hosting
-        flyout.window.setFrame(flyout.placement.windowFrame, display: false)
+        flyout.window.setFrame(frame, display: false)
         self.flyout = flyout
-        // Ordered front after the flyout this click just closed, the new window is above it.
-        if let replaced = justClosed, leaving.contains(where: { $0 === replaced }) {
-            hold(replaced, under: flyout)
-        }
-        present(flyout.window)
+        return flyout
     }
 
-    /// Fades `old` out with its window's layer mask instead of its view: the whole window
-    /// fades as a closing flyout does, except where `new` lies, which stays opaque until
-    /// `new` has come in and then fades under it. The view keeps still; it has not drawn a
-    /// frame of its own fade yet.
-    private func hold(_ old: Flyout, under new: Flyout) {
-        guard let content = old.window.contentView else { return }
-        content.wantsLayer = true
-        guard let layer = content.layer else { return }
-        old.presentation.hold()
-        var area = new.placement.panelFrame.offsetBy(dx: -old.window.frame.minX, dy: -old.window.frame.minY)
-        if layer.contentsAreFlipped() { area.origin.y = layer.bounds.height - area.maxY }
-        let whole = CALayer()
-        whole.frame = layer.bounds
-        whole.backgroundColor = .black
-        let held = CALayer()
-        held.frame = area
-        held.backgroundColor = .black
-        held.cornerRadius = PanelMetrics.cornerRadius
-        held.cornerCurve = .continuous
-        let mask = CALayer()
-        mask.frame = layer.bounds
-        mask.addSublayer(whole)
-        mask.addSublayer(held)
-        layer.mask = mask
-        old.mask = (whole, held)
-        // Then, under the new flyout, the held area fades too: the frosted material's
-        // blur in the new window shows what lies behind it, so the old one must leave
-        // it gradually, not in one frame.
-        fade(old, whole) { [weak self] in
-            if held.opacity > 0 { self?.fade(old, held) }
-        }
-    }
-
-    /// Fades one layer of `flyout`'s mask out; the flyout goes once its last fade settles.
-    private func fade(_ flyout: Flyout, _ layer: CALayer, then next: @escaping () -> Void = {}) {
-        flyout.runningFades += 1
-        fadeLayer(layer, 0) { [weak self] in
-            next()
-            flyout.runningFades -= 1
-            guard flyout.runningFades == 0 else { return }
-            self?.finishLeaving(flyout)
-        }
-    }
-
-    private func finishLeaving(_ flyout: Flyout) {
-        flyout.tearDown()
-        leaving.removeAll { $0 === flyout }
-    }
-
-    /// `PanelMotion.expand`'s curve, a 0.25s spring without bounce, in Core Animation.
-    private static func springFade(_ layer: CALayer, to opacity: Float, settled: @escaping () -> Void) {
-        let animation = CASpringAnimation(perceptualDuration: 0.25, bounce: 0)
-        animation.keyPath = "opacity"
-        animation.fromValue = layer.presentation()?.opacity ?? layer.opacity
-        animation.toValue = opacity
-        animation.duration = animation.settlingDuration
-        CATransaction.begin()
-        CATransaction.setCompletionBlock(settled)
-        layer.opacity = opacity
-        layer.add(animation, forKey: "fade")
-        CATransaction.commit()
-    }
-
-    /// Takes the flyout away: at once, with every flyout still fading, or after it fades
-    /// out where it is.
+    /// Takes the card away: after it fades out, leaving the window empty and off screen
+    /// until the next list opens; or at once, with the window, as the panel closes.
     private func closeFlyout(animated: Bool) {
+        openDetail = nil
+        guard let flyout else { return }
         guard animated else {
-            for gone in leaving + [flyout].compactMap({ $0 }) { gone.tearDown() }
-            leaving = []
-            flyout = nil
-            justClosed = nil
+            flyout.presentation.clear()
+            flyout.window.orderOut(nil)
+            // AppKit may keep an ordered-out window alive; without content, nothing in it
+            // follows the model.
+            flyout.window.contentView = nil
+            self.flyout = nil
             return
         }
-        guard let closing = flyout else { return }
-        flyout = nil
-        // What the closing flyout covered now shows through it: an older flyout's area held
-        // under it fades out too.
-        for older in leaving {
-            if let held = older.mask?.held, held.opacity > 0 { fade(older, held) }
-        }
-        leaving.append(closing)
-        justClosed = closing
-        RunLoop.main.perform { [weak self] in
-            MainActor.assumeIsolated { self?.justClosed = nil }
-        }
-        // Clicks pass through it while it fades.
-        closing.window.ignoresMouseEvents = true
-        closing.presentation.dismiss { [weak self] in
-            // A held flyout goes when its mask has faded.
-            guard closing.mask == nil else { return }
-            self?.finishLeaving(closing)
+        flyout.presentation.dismiss { [weak window = flyout.window] in
+            window?.orderOut(nil)
         }
     }
 
@@ -439,16 +335,19 @@ public final class MenuBarController: NSObject {
         }
     }
 
-    /// A mouse-down anywhere in the app while the panel is open. In the flyout it acts as
-    /// usual. In the main panel it closes the flyout first, then acts as usual (on the
+    /// A mouse-down anywhere in the app while the panel is open. On the flyout's card it
+    /// acts as usual. In the main panel it closes the flyout first, then acts as usual (on the
     /// flyout's own row that is all it does). In either window's transparent room, or in
     /// another of the app's windows, it closes both. Returns whether the click must not
     /// reach the window: it landed in transparent room.
     func handleClick(in window: NSWindow?, at point: NSPoint) -> Bool {
         if let flyout, window === flyout.window {
-            guard !flyout.frameInWindow.contains(point) else { return false }
-            closePanel()
-            return true
+            // A card fading out takes no clicks.
+            guard openDetail != nil, let card = flyout.cardFrameInWindow, card.contains(point) else {
+                closePanel()
+                return true
+            }
+            return false
         }
         if window === panel {
             guard panelFrameInWindow.contains(point) else {

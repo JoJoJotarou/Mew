@@ -70,12 +70,8 @@ struct MenuBarControllerTests {
         let controller = MenuBarController(model: model)
         controller.showsWindows = false
         // Off screen nothing animates: every fade settles at once.
-        controller.flyoutAnimator = { change, settled in
+        controller.flyoutAnimator = { _, change, settled in
             change()
-            settled()
-        }
-        controller.fadeLayer = { layer, opacity, settled in
-            layer.opacity = opacity
             settled()
         }
         let placement = placement(on: visible, statusItemX: statusItemX)
@@ -153,19 +149,31 @@ struct MenuBarControllerTests {
         return window
     }
 
+    /// The card on screen.
+    private func cardOnScreen(_ controller: MenuBarController) throws -> NSRect {
+        let window = try #require(controller.flyoutWindow)
+        return try #require(controller.flyoutFrameInWindow).offsetBy(dx: window.frame.minX, dy: window.frame.minY)
+    }
+
     /// Right of the panel where it fits, else left; its first item level with the clicked row,
-    /// its window no taller than its list up to the cap.
+    /// its card no taller than its list up to the cap. The window is the whole column on
+    /// that side, with the card inside it.
     @Test(arguments: [(600, FlyoutPlacement.Side.right), (1300, .left)] as [(CGFloat, FlyoutPlacement.Side)])
     func theFlyoutOpensBesideTheClickedRow(statusItemX: CGFloat, side: FlyoutPlacement.Side) throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, placement) = openController(model, statusItemX: statusItemX)
         model.toggleDetail(.subscriptions, anchor: 300)
         let window = try #require(controller.flyoutWindow)
+        settle(controller.window, window)
         let flyout = try #require(controller.flyoutPlacement)
         let main = controller.window.frame
         let mainTop = main.maxY - insets.top
         #expect(flyout.side == side)
-        #expect(window.frame == flyout.windowFrame)
+        #expect(window.frame.contains(flyout.windowFrame))
+        #expect(window.frame.minX == flyout.windowFrame.minX)
+        #expect(window.frame.width == flyout.windowFrame.width)
+        #expect(window.frame.minY == Self.thirteenInch.minY + PanelMetrics.screenMargin - insets.bottom)
+        #expect(try cardOnScreen(controller) == flyout.panelFrame)
         #expect(flyout.panelFrame.width == 320)
         if side == .right {
             #expect(flyout.panelFrame.minX == main.maxX - insets.right + PanelMetrics.flyoutGap)
@@ -180,7 +188,7 @@ struct MenuBarControllerTests {
     }
 
     /// Picking a member keeps the flyout where it is, moves its checkmark and changes the
-    /// group's pick in the panel. A search shortens the flyout inside its window. Neither
+    /// group's pick in the panel. A search shortens the card inside its window. Neither
     /// window ever changes size or moves.
     @Test func pickingAndSearchingNeverResizeAWindow() throws {
         let model = MenuBarModel(platform: .mock())
@@ -216,226 +224,222 @@ struct MenuBarControllerTests {
         #expect(controller.window.frame == main)
     }
 
-    /// Another group's row swaps the flyout: the old window leaves where it was, a new one
-    /// opens level with the new row. The same row again closes it.
-    @Test func anotherGroupSwapsTheFlyout() throws {
-        let model = MenuBarModel(platform: .mock())
-        model.scenario = .manyGroups
-        let (controller, _) = openController(model)
-        let main = controller.window.frame
-        let first = try openFlyout(model, controller, group: "🇭🇰 香港节点", anchor: 340)
-        let firstFrame = first.frame
-        let second = try openFlyout(model, controller, group: "🇯🇵 日本节点", anchor: 368)
-        #expect(second !== first)
-        #expect(first.frame == firstFrame)
-        let placement = try #require(controller.flyoutPlacement)
-        #expect(placement.panelFrame.maxY - DetailList.firstRowTop == main.maxY - insets.top - 368)
-        #expect(placement.panelFrame.maxY == firstFrame.maxY - insets.top - 28)
-        model.toggleDetail(.group("🇯🇵 日本节点"), anchor: 368)
-        #expect(controller.flyoutWindow == nil)
-        #expect(second.frame == placement.windowFrame)
-        #expect(controller.window.frame == main)
-        #expect(first.contentView == nil)
-    }
-
-    /// Fades a test runs by hand: each change lands at once, its end waits for `settleAll()`.
-    private final class ManualFades {
+    /// Changes a test runs by hand: each lands at once, its end waits for `settleAll()`;
+    /// every animation asked for is kept, nil for a change made at once.
+    private final class ManualMotion {
         private var pending: [() -> Void] = []
+        private(set) var animations: [Animation?] = []
 
         func install(on controller: MenuBarController) {
-            controller.flyoutAnimator = { [self] change, settled in
+            controller.flyoutAnimator = { [self] animation, change, settled in
+                animations.append(animation)
                 change()
                 pending.append(settled)
             }
-            controller.fadeLayer = { [self] layer, opacity, settled in
-                layer.opacity = opacity
-                pending.append(settled)
-            }
-        }
-
-        /// Ends the fades running now; those they start keep running.
-        func settleRunning() {
-            let running = pending
-            pending = []
-            for finish in running { finish() }
         }
 
         func settleAll() {
             while !pending.isEmpty { pending.removeFirst()() }
         }
+
+        func forget() { animations = [] }
     }
 
-    /// A click on another group's row swaps the flyout: the new window comes in above the
-    /// old one, whose view keeps still while its window's mask fades it out, all but where
-    /// the new one lies, which fades after; once the fades end it leaves with no content. A flyout closed
-    /// earlier (Esc, then a row) fades on its own and holds nothing.
-    @Test func aSwapFadesTheOldFlyoutUnderTheNewOne() throws {
-        let model = MenuBarModel(platform: .mock())
-        let (controller, _) = openController(model)
-        let fades = ManualFades()
-        fades.install(on: controller)
-        let old = try openFlyout(model, controller, group: "🔯 故障转移", anchor: 250)
-        let oldPresentation = try #require(controller.flyoutPresentation)
-
-        // A click closes the open list, then its row opens its own, in one turn.
+    /// A click on a row: it closes the open list, then the row opens its own, in one turn.
+    private func click(
+        _ model: MenuBarModel, _ controller: MenuBarController, group: String, anchor: CGFloat
+    ) {
         model.panelClickBegan()
-        model.toggleDetail(.group("🤖 AI 服务"), anchor: 362)
-        let new = try #require(controller.flyoutWindow)
-        let newFrame = try #require(controller.flyoutPlacement).panelFrame
-        settle(controller.window, old, new)
-        #expect(controller.flyoutWindows == [old, new])
-        #expect(old.contentView != nil)
-        #expect(old.ignoresMouseEvents)
-        #expect(oldPresentation.isHeld)
-        let mask = try #require(controller.heldMask(of: old))
-        #expect(mask.area == newFrame)
-        #expect(mask.held == 1)
-        #expect(mask.rest == 0)
-
-        // Once the rest has faded (the new flyout is in), the held area fades under it.
-        fades.settleRunning()
-        #expect(controller.flyoutWindows == [old, new])
-        #expect(controller.heldMask(of: old)?.held == 0)
-        fades.settleAll()
-        #expect(controller.flyoutWindows == [new])
-        #expect(old.contentView == nil)
-        #expect(new.contentView != nil)
-
-        model.closeDetail()
-        settle(controller.window)
-        model.toggleDetail(.group("🔯 故障转移"), anchor: 250)
-        #expect(controller.flyoutWindows == [new, try #require(controller.flyoutWindow)])
-        #expect(controller.heldMask(of: new) == nil)
-        fades.settleAll()
-        #expect(new.contentView == nil)
-        #expect(controller.flyoutWindows.count == 1)
+        model.toggleDetail(.group(group), anchor: anchor)
+        settle(controller.window, controller.flyoutWindow)
     }
 
-    /// Quick clicks down the rows: each new flyout comes in on top, the one it replaced
-    /// holds under it, and older ones let go of their held area. Once the fades end, one
-    /// window is left; closing the panel mid-swap takes every window away at once.
-    @Test func rapidSwapsLeaveOneWindow() throws {
+    /// One window serves every list of a panel session: A, B and C swap in it, it never
+    /// moves or resizes, and after each swap the card sits level with the new row, as tall
+    /// as its list. The same row again closes the list; the window stays for the next one.
+    @Test func oneWindowServesEverySwapOfASession() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.scenario = .manyGroups
+        let (controller, _) = openController(model)
+        let main = controller.window.frame
+        let motion = ManualMotion()
+        motion.install(on: controller)
+        let swaps: [(String, CGFloat)] = [("🇭🇰 香港节点", 340), ("🇯🇵 日本节点", 368), ("🇸🇬 狮城节点", 200)]
+        var window: NSWindow?
+        var frame: NSRect?
+        for (group, anchor) in swaps {
+            click(model, controller, group: group, anchor: anchor)
+            motion.settleAll()
+            settle(controller.window, controller.flyoutWindow)
+            let current = try #require(controller.flyoutWindow)
+            if let window { #expect(current === window) }
+            if let frame { #expect(current.frame == frame) }
+            window = current
+            frame = current.frame
+            #expect(controller.flyoutDetail == .group(group))
+            #expect(controller.flyoutPresentation?.detail == .group(group))
+            let placement = try #require(controller.flyoutPlacement)
+            #expect(placement.panelFrame.maxY - DetailList.firstRowTop == main.maxY - insets.top - anchor)
+            #expect(
+                placement.panelFrame.height
+                    == FlyoutPlacement.contentHeight(of: .group(group), in: model, cappedAt: 664))
+            #expect(try cardOnScreen(controller) == placement.panelFrame)
+        }
+        model.toggleDetail(.group("🇸🇬 狮城节点"), anchor: 200)
+        motion.settleAll()
+        #expect(controller.flyoutDetail == nil)
+        #expect(controller.flyoutWindow === window)
+        #expect(controller.flyoutWindow?.frame == frame)
+        #expect(controller.window.frame == main)
+    }
+
+    /// A swap glides the card with the panel's motion and cross-fades its lists, the card
+    /// staying shown: the old list's fade-out never ends with the card gone.
+    @Test func aSwapGlidesTheCardAndCrossFadesItsList() throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
-        let fades = ManualFades()
-        fades.install(on: controller)
+        let motion = ManualMotion()
+        motion.install(on: controller)
+        click(model, controller, group: "🔯 故障转移", anchor: 250)
+        motion.settleAll()
+        let presentation = try #require(controller.flyoutPresentation)
+        #expect(presentation.isShown)
+        motion.forget()
+
+        click(model, controller, group: "🤖 AI 服务", anchor: 362)
+        // The close's fade-out, the glide, then the cross-fade.
+        #expect(motion.animations == [FlyoutPresentation.motion, FlyoutPresentation.motion, FlyoutPresentation.motion])
+        #expect(presentation.isShown)
+        #expect(presentation.detail == .group("🤖 AI 服务"))
+        motion.settleAll()
+        #expect(presentation.isShown)
+        #expect(presentation.detail == .group("🤖 AI 服务"))
+        #expect(try cardOnScreen(controller) == controller.flyoutPlacement?.panelFrame)
+    }
+
+    /// Quick clicks down the rows retarget the one card: it ends on the last list, at its
+    /// row, whatever order the earlier changes settle in. Closing the panel mid-swap takes
+    /// the window away at once, and late fades find nothing to change.
+    @Test func rapidSwapsEndOnTheLast() throws {
+        let model = MenuBarModel(platform: .mock())
+        let (controller, _) = openController(model)
+        let motion = ManualMotion()
+        motion.install(on: controller)
         let groups = ["🔯 故障转移", "🤖 AI 服务", "📺 流媒体", "📲 Telegram"]
-        var windows: [NSWindow] = []
+        var window: NSWindow?
         for (index, group) in groups.enumerated() {
-            model.panelClickBegan()
-            model.toggleDetail(.group(group), anchor: 250 + CGFloat(index) * 28)
-            let window = try #require(controller.flyoutWindow)
-            windows.append(window)
-            settle(controller.window, window)
-            #expect(controller.flyoutWindows == windows)
-            if index > 0 {
-                #expect(controller.heldMask(of: windows[index - 1])?.held == 1)
-            }
-            for older in windows.dropLast(2) {
-                #expect(controller.heldMask(of: older)?.held == 0)
-            }
+            click(model, controller, group: group, anchor: 250 + CGFloat(index) * 28)
+            if let window { #expect(controller.flyoutWindow === window) }
+            window = controller.flyoutWindow
         }
-        fades.settleAll()
-        #expect(controller.flyoutWindows == [windows[3]])
-        #expect(windows.dropLast().allSatisfy { $0.contentView == nil })
+        motion.settleAll()
+        settle(controller.window, window)
+        let presentation = try #require(controller.flyoutPresentation)
+        #expect(presentation.detail == .group("📲 Telegram"))
+        #expect(presentation.isShown)
+        let main = controller.panelFrameOnScreen
+        let last = FlyoutPlacement(
+            mainPanelFrame: main, rowTop: main.maxY - 334,
+            contentHeight: FlyoutPlacement.contentHeight(of: .group("📲 Telegram"), in: model, cappedAt: 664),
+            maxHeight: 664, visibleFrame: Self.thirteenInch)
+        #expect(controller.flyoutPlacement == last)
+        #expect(try cardOnScreen(controller) == last.panelFrame)
 
         for (index, group) in groups.prefix(3).enumerated() {
-            model.panelClickBegan()
-            model.toggleDetail(.group(group), anchor: 250 + CGFloat(index) * 28)
-            settle(controller.window, controller.flyoutWindow)
+            click(model, controller, group: group, anchor: 250 + CGFloat(index) * 28)
         }
-        #expect(controller.flyoutWindows.count == 4)
-        let open = controller.flyoutWindows
+        let open = try #require(controller.flyoutWindow)
         controller.closePanel()
-        #expect(controller.flyoutWindows.isEmpty)
-        #expect(open.allSatisfy { $0.contentView == nil })
-        // Fades that end after the panel closed find nothing left to take away.
-        fades.settleAll()
-        #expect(controller.flyoutWindows.isEmpty)
+        #expect(controller.flyoutWindow == nil)
+        #expect(open.contentView == nil)
+        #expect(presentation.detail == nil)
+        motion.settleAll()
+        #expect(presentation.detail == nil)
+        #expect(controller.flyoutWindow == nil)
     }
 
-    /// Reduce Motion drops the slide but keeps the fades: a swap still holds the old
-    /// flyout under the new one and fades it out, no cut; neither flyout moves.
-    @Test func reduceMotionSwapsWithAFadeButNoSlide() throws {
+    /// Reduce Motion drops the slide and the glide: the card jumps to the new row while the
+    /// lists still cross-fade.
+    @Test func reduceMotionSwapsWithoutTheGlide() throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
-        let fades = ManualFades()
-        fades.install(on: controller)
-        let old = try openFlyout(model, controller, group: "🔯 故障转移", anchor: 250)
-        model.panelClickBegan()
-        model.toggleDetail(.group("🤖 AI 服务"), anchor: 362)
-        let new = try #require(controller.flyoutWindow)
-        #expect(controller.flyoutWindows == [old, new])
-        #expect(controller.heldMask(of: old)?.held == 1)
-        #expect(old.contentView != nil)
-        fades.settleAll()
-        #expect(controller.flyoutWindows == [new])
-        #expect(old.contentView == nil)
+        controller.reduceMotion = { true }
+        let motion = ManualMotion()
+        motion.install(on: controller)
+        click(model, controller, group: "🔯 故障转移", anchor: 250)
+        motion.settleAll()
+        motion.forget()
+        click(model, controller, group: "🤖 AI 服务", anchor: 362)
+        #expect(motion.animations == [FlyoutPresentation.motion, nil, FlyoutPresentation.motion])
+        #expect(try cardOnScreen(controller) == controller.flyoutPlacement?.panelFrame)
+        motion.settleAll()
+        #expect(controller.flyoutPresentation?.detail == .group("🤖 AI 服务"))
 
-        for side in [FlyoutPlacement.Side.left, .right] {
-            for isHeld in [false, true] {
-                #expect(FlyoutView.slide(side: side, isShown: false, isHeld: isHeld, reduceMotion: true) == 0)
-            }
-            #expect(FlyoutView.slide(side: side, isShown: false, isHeld: false, reduceMotion: false) != 0)
-            #expect(FlyoutView.slide(side: side, isShown: true, isHeld: false, reduceMotion: false) == 0)
-        }
+        #expect(FlyoutView.slide(side: .left, reduceMotion: true) == 0)
+        #expect(FlyoutView.slide(side: .right, reduceMotion: true) == 0)
+        #expect(FlyoutView.slide(side: .left, reduceMotion: false) == FlyoutView.slideDistance)
+        #expect(FlyoutView.slide(side: .right, reduceMotion: false) == -FlyoutView.slideDistance)
     }
 
-    /// Every flyout gets a window of its own, and however it closes - on its own, by a swap
-    /// or with the panel - that window leaves the screen with no content view: a closed
-    /// flyout's rows never follow the model.
+    /// However a list closes - on its own, by a swap or with the panel - its rows leave the
+    /// window: once the card has faded, the window holds no card, so nothing in it follows
+    /// the model. Closing the panel drops the window's content altogether.
     @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)])
-    func everyFlyoutClosesToAWindowWithoutContent(_ detail: MenuBarModel.Detail) throws {
+    func aClosedFlyoutHoldsNothingBoundToTheModel(_ detail: MenuBarModel.Detail) throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
-        var windows: [NSWindow] = []
-        for _ in 0..<2 {
-            model.toggleDetail(detail, anchor: 300)
-            let window = try #require(controller.flyoutWindow)
-            settle(controller.window, window)
-            #expect(!windows.contains { $0 === window })
-            #expect(window.contentView != nil)
-            model.closeDetail()
-            #expect(controller.flyoutWindow == nil)
-            #expect(window.contentView == nil)
-            windows.append(window)
-        }
+        model.toggleDetail(detail, anchor: 300)
+        let window = try #require(controller.flyoutWindow)
+        let presentation = try #require(controller.flyoutPresentation)
+        settle(controller.window, window)
+        #expect(window.contentView.map(scrollViews(in:))?.count == 1)
+        model.closeDetail()
+        settle(controller.window, window)
+        #expect(controller.flyoutDetail == nil)
+        #expect(presentation.detail == nil)
+        #expect(presentation.placement == nil)
+        let content = try #require(window.contentView)
+        #expect(scrollViews(in: content).isEmpty)
 
         model.toggleDetail(detail, anchor: 300)
-        let swapped = try #require(controller.flyoutWindow)
         let other: MenuBarModel.Detail = detail == .global ? .subscriptions : .global
         model.toggleDetail(other, anchor: 300)
-        let fresh = try #require(controller.flyoutWindow)
-        #expect(fresh !== swapped)
-        #expect(swapped.contentView == nil)
-        #expect(fresh.contentView != nil)
+        settle(controller.window, window)
+        #expect(controller.flyoutWindow === window)
+        #expect(presentation.detail == other)
 
         controller.closePanel()
         #expect(controller.flyoutWindow == nil)
-        #expect(fresh.contentView == nil)
+        #expect(window.contentView == nil)
+        #expect(presentation.detail == nil)
     }
 
-    /// Every open, not just the first, gets a presentation of its own that starts hidden and
-    /// runs its fade and slide: no open inherits the last one's.
-    @Test func everyOpenStartsItsFlyoutHidden() throws {
+    /// Every open after the card has gone puts it in place at once, then fades it in;
+    /// every close fades it out and lets go of its list.
+    @Test func everyOpenFadesTheCardIn() throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
+        let motion = ManualMotion()
+        motion.install(on: controller)
         let details: [MenuBarModel.Detail] = [.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)]
-        var shown: [FlyoutPresentation] = []
         for detail in details {
             for _ in 0..<2 {
+                motion.forget()
                 model.toggleDetail(detail, anchor: 300)
                 let presentation = try #require(controller.flyoutPresentation)
-                #expect(!shown.contains { $0 === presentation })
-                shown.append(presentation)
-                settle(controller.window, controller.flyoutWindow)
-                // The flyout's view appeared, so its fade-in from hidden ran this time.
+                #expect(motion.animations == [nil, FlyoutPresentation.motion])
                 #expect(presentation.isShown)
+                motion.settleAll()
+                settle(controller.window, controller.flyoutWindow)
+                motion.forget()
                 model.closeDetail()
+                #expect(motion.animations == [FlyoutPresentation.motion])
+                #expect(!presentation.isShown)
+                #expect(presentation.detail == detail)
+                motion.settleAll()
+                #expect(presentation.detail == nil)
             }
         }
-        // A flyout that has not appeared yet is invisible.
-        #expect(FlyoutPresentation().isShown == false)
     }
 
     /// Esc closes the open flyout first, then the panel: for every kind of flyout.
@@ -447,7 +451,7 @@ struct MenuBarControllerTests {
         #expect(controller.flyoutWindow != nil)
         #expect(model.detail == detail)
         controller.escape()
-        #expect(controller.flyoutWindow == nil)
+        #expect(controller.flyoutDetail == nil)
         #expect(model.detail == nil)
         #expect(controller.isPanelOpen)
         controller.escape()
@@ -522,8 +526,8 @@ struct MenuBarControllerTests {
         #expect(controller.flyoutWindow == nil)
     }
 
-    /// A click in the flyout acts there; in the main panel it closes the flyout first; in
-    /// either window's transparent room it closes both and goes no further.
+    /// A click on the flyout's card acts there; in the main panel it closes the flyout first;
+    /// in either window's transparent room it closes both and goes no further.
     @Test func clicksOutsideTheFlyoutCloseIt() throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
@@ -534,7 +538,7 @@ struct MenuBarControllerTests {
 
         let panel = controller.panelFrameInWindow
         #expect(!controller.handleClick(in: controller.window, at: NSPoint(x: panel.midX, y: panel.maxY - 40)))
-        #expect(controller.flyoutWindow == nil)
+        #expect(controller.flyoutDetail == nil)
         #expect(controller.isPanelOpen)
 
         // The next click on a group row opens it again.
