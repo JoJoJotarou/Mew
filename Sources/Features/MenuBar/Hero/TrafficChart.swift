@@ -116,38 +116,58 @@ struct TrafficChart: View {
 
     // MARK: 点阵
 
-    /// Full-bleed LED matrix: one column per second, lit from the bottom up through the
-    /// whole hero; unlit dots remain a faint texture, and lit columns fade behind text.
+    /// Full-bleed LED matrix: unlit dots are a faint texture across the whole hero, and
+    /// lit dots stay in the plot band, mirrored around a middle row of unlit dots: upload
+    /// lights up from it and download down, one column per second, older columns fainter.
+    /// A side's last dot lights by its fraction, so small changes show.
     private func drawDotMatrix(_ context: inout GraphicsContext, _ size: CGSize) {
-        let pitch: CGFloat = 6
-        let diameter: CGFloat = 3.4
+        let pitch: CGFloat = 5
+        let diameter: CGFloat = 3
         let columns = Int(size.width / pitch)
         let rows = Int((size.height - 4) / pitch)
-        let data = plotted.suffix(columns)
         let originX = (size.width - CGFloat(columns) * pitch + pitch - diameter) / 2
+        func y(ofRow row: Int) -> CGFloat { size.height - 2 - diameter - CGFloat(row) * pitch }
+
+        // Rows from the bottom whose dots sit wholly in the plot band, made odd so the axis
+        // has as many rows above it as below.
+        let bandTop = PanelMetrics.heroPlotTop + 2
+        let bandBottom = size.height - 4
+        let bandRows = (0..<rows).filter { y(ofRow: $0) >= bandTop && y(ofRow: $0) + diameter <= bandBottom }
+        let lowestRow = bandRows.first ?? 0
+        let side = max(bandRows.count - 1, 0) / 2
+        let axisRow = lowestRow + side
+
+        let data = Array(plotted.suffix(columns))
         let firstColumn = columns - data.count
         for column in 0..<columns {
-            let sample = column >= firstColumn ? data[data.startIndex + column - firstColumn] : TrafficSample.zero
-            let down = Int((TrafficScale.level(sample.download) * Double(rows)).rounded())
-            let up = Int((TrafficScale.level(sample.upload) * Double(rows)).rounded())
+            let index = column - firstColumn
+            let sample = index >= 0 ? data[index] : TrafficSample.zero
+            let age = index >= 0 ? 0.35 + 0.65 * Double(index) / Double(max(data.count - 1, 1)) : 0
+            let up = TrafficScale.level(sample.upload) * Double(side)
+            let down = TrafficScale.level(sample.download) * Double(side)
             for row in 0..<rows {
                 let rect = CGRect(
-                    x: originX + CGFloat(column) * pitch,
-                    y: size.height - 2 - diameter - CGFloat(row) * pitch,
-                    width: diameter,
-                    height: diameter
-                )
+                    x: originX + CGFloat(column) * pitch, y: y(ofRow: row), width: diameter, height: diameter)
                 let center = CGPoint(x: rect.midX, y: rect.midY)
                 let path = Path(roundedRect: rect, cornerRadius: diameter * 0.32, style: .continuous)
-                if row < up {
-                    let fade = legibility.factor(at: center, fadesAtBottom: true)
-                    context.fill(path, with: .color(PanelColor.upload.opacity(fade)))
-                } else if row < down {
-                    let fade = legibility.factor(at: center, fadesAtBottom: true)
-                    context.fill(path, with: .color(PanelColor.download.opacity(fade)))
-                } else {
-                    let texture = legibility.textureFactor(at: center, fadesAtBottom: true)
-                    context.fill(path, with: .color(PanelColor.fill.opacity(texture)))
+                let lit: (color: Color, strength: Double)? =
+                    if row > axisRow, row <= axisRow + side {
+                        (PanelColor.upload, min(max(up - Double(row - axisRow - 1), 0), 1))
+                    } else if row < axisRow, row >= axisRow - side {
+                        (PanelColor.download, min(max(down - Double(axisRow - row - 1), 0), 1))
+                    } else {
+                        nil
+                    }
+                if let lit, lit.strength >= 1 {
+                    let fade = legibility.factor(at: center) * age
+                    context.fill(path, with: .color(lit.color.opacity(fade)))
+                    continue
+                }
+                let texture = legibility.textureFactor(at: center, fadesAtBottom: true)
+                context.fill(path, with: .color(PanelColor.fill.opacity(texture)))
+                if let lit, lit.strength > 0 {
+                    let fade = legibility.factor(at: center) * age * lit.strength
+                    context.fill(path, with: .color(lit.color.opacity(fade)))
                 }
             }
         }
@@ -294,7 +314,8 @@ struct TrafficChart: View {
 
     // MARK: 镜像脉冲
 
-    /// Stays a bottom band: its axis behind the text would be noise.
+    /// Stays a bottom band: its axis behind the text would be noise. Upload grows up from
+    /// the axis and download down, as their arrows point.
     private func drawMirroredPulse(_ context: inout GraphicsContext, _ size: CGSize) {
         let pitch: CGFloat = 6
         let barWidth: CGFloat = 3
@@ -312,8 +333,8 @@ struct TrafficChart: View {
             let opacity = 0.35 + 0.65 * age
             let down = max(reach * TrafficScale.level(sample.download), 1)
             let up = max(reach * TrafficScale.level(sample.upload), 1)
-            let downBar = CGRect(x: x, y: midY - 1.5 - down, width: barWidth, height: down)
-            let upBar = CGRect(x: x, y: midY + 1.5, width: barWidth, height: up)
+            let upBar = CGRect(x: x, y: midY - 1.5 - up, width: barWidth, height: up)
+            let downBar = CGRect(x: x, y: midY + 1.5, width: barWidth, height: down)
             context.fill(
                 Path(roundedRect: downBar, cornerRadius: barWidth / 2, style: .continuous),
                 with: .color(PanelColor.download.opacity(opacity))

@@ -149,15 +149,36 @@ struct HeroView: View {
         .fixedSize()
     }
 
+    /// The number and the unit each keep a fixed column, as wide as their widest text, so
+    /// neither the number nor the arrow moves sideways as the speed changes.
     private func speed(_ value: Double, systemImage: String, color: Color) -> some View {
-        HStack(spacing: 4) {
+        let parts = TrafficScale.parts(value)
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
             Image(systemName: systemImage)
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(color)
-            Text(verbatim: TrafficScale.format(value))
-                .font(PanelFont.heroSpeed)
+                .padding(.trailing, Self.arrowSpacing)
+            ZStack(alignment: .trailing) {
+                Text(verbatim: Self.widestSpeedNumber).hidden()
+                Text(verbatim: parts.number)
+            }
+            .font(PanelFont.heroSpeed)
+            .padding(.trailing, Self.unitSpacing)
+            ZStack(alignment: .leading) {
+                ForEach(TrafficScale.units, id: \.self) { unit in
+                    Text(verbatim: unit).hidden()
+                }
+                Text(verbatim: parts.unit)
+            }
+            .font(PanelFont.heroSpeedUnit)
+            .foregroundStyle(PanelColor.heroSecondary)
         }
     }
+
+    private static let arrowSpacing: CGFloat = 4
+    private static let unitSpacing: CGFloat = 3
+    /// Below 1000 in every unit, so at most three monospaced digits.
+    private static let widestSpeedNumber = "000"
 
     /// Uses live SwiftUI geometry when present, falling back on pass 0 to CoreText
     /// measurements so single-pass off-screen renders already dim and avoid text blocks.
@@ -197,9 +218,9 @@ struct HeroView: View {
             let btnW = textWidth(btnText, size: 12, weight: .medium) + 20
             trailingRect = CGRect(x: width - gutter - btnW, y: 41, width: btnW, height: 24)
         } else {
-            let downW = 14 + textWidth(TrafficScale.format(model.currentTraffic.download), size: 13, weight: .medium)
-            let upW = 14 + textWidth(TrafficScale.format(model.currentTraffic.upload), size: 13, weight: .medium)
-            let speedW = max(downW, upW)
+            let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+            let unitW = TrafficScale.units.map { textWidth($0, size: 11, weight: .regular) }.max() ?? 0
+            let speedW = 10 + arrowSpacing + textWidth(widestSpeedNumber, font: numberFont) + unitSpacing + unitW
             trailingRect = CGRect(x: width - gutter - speedW, y: 35, width: speedW, height: 35)
         }
         rects[.trailing] = trailingRect
@@ -238,7 +259,11 @@ struct HeroView: View {
     }
 
     private static func textWidth(_ text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width)
+        textWidth(text, font: NSFont.systemFont(ofSize: size, weight: weight))
+    }
+
+    private static func textWidth(_ text: String, font: NSFont) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 }
 

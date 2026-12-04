@@ -302,6 +302,50 @@ struct MenuBarModelTests {
         #expect(model.detail == .subscriptions)
     }
 
+    /// The copy row reads "Copied" for the hold on the injected clock, then closes the panel
+    /// once; a second click during the hold neither restarts it nor closes twice.
+    @Test func copyConfirmsThenDismissesOnceAfterTheHold() async {
+        let clock = MockClock()
+        let model = MenuBarModel(platform: .mock(clock: clock))
+        var dismissals = 0
+        let dismiss = {
+            dismissals += 1
+            model.panelDidClose()
+        }
+        #expect(!model.isProxyCommandCopied)
+        model.confirmProxyCommandCopied(thenDismiss: dismiss)
+        #expect(model.isProxyCommandCopied)
+        await clock.waitForSleepers(1)
+
+        clock.advance(by: MenuBarModel.copyConfirmation / 2)
+        model.confirmProxyCommandCopied(thenDismiss: dismiss)
+        #expect(clock.sleeperCount == 1)
+        #expect(model.isProxyCommandCopied)
+        #expect(dismissals == 0)
+
+        clock.advance(by: MenuBarModel.copyConfirmation / 2)
+        while model.isProxyCommandCopied {
+            await Task.yield()
+        }
+        #expect(dismissals == 1)
+        #expect(clock.sleeperCount == 0)
+    }
+
+    /// Closing the panel during the hold ends it; nothing fires later.
+    @Test func closingThePanelDuringTheCopyHoldCancelsIt() async {
+        let clock = MockClock()
+        let model = MenuBarModel(platform: .mock(clock: clock))
+        var dismissals = 0
+        model.confirmProxyCommandCopied { dismissals += 1 }
+        await clock.waitForSleepers(1)
+        model.panelDidClose()
+        #expect(!model.isProxyCommandCopied)
+        clock.advance(by: MenuBarModel.copyConfirmation)
+        for _ in 0..<10 { await Task.yield() }
+        #expect(dismissals == 0)
+        #expect(!model.isProxyCommandCopied)
+    }
+
     @Test func streamTicksOnTheInjectedClockAndStopsWhenThePanelCloses() async {
         let clock = MockClock()
         let model = MenuBarModel(platform: .mock(clock: clock))
@@ -403,10 +447,21 @@ struct MenuBarModelTests {
         #expect(ProxyName.string("REJECT") == "Reject")
     }
 
-    @Test func speedsFormatLikeTheMock() {
-        #expect(TrafficScale.format(12_000) == "12 KB/s")
-        #expect(TrafficScale.format(1_300_000) == "1.3 MB/s")
-        #expect(TrafficScale.format(0) == "0 B/s")
+    @Test func speedsSplitIntoNumberAndUnit() {
+        func parts(_ bytesPerSecond: Double) -> [String] {
+            let parts = TrafficScale.parts(bytesPerSecond)
+            return [parts.number, parts.unit]
+        }
+        #expect(parts(0) == ["0", "B/s"])
+        #expect(parts(999) == ["999", "B/s"])
+        #expect(parts(999.6) == ["1.0", "KB/s"])
+        #expect(parts(1_000) == ["1.0", "KB/s"])
+        #expect(parts(9_949) == ["9.9", "KB/s"])
+        #expect(parts(9_999) == ["10", "KB/s"])
+        #expect(parts(999_600) == ["1.0", "MB/s"])
+        #expect(parts(12_000) == ["12", "KB/s"])
+        #expect(parts(1_234_567) == ["1.2", "MB/s"])
+        #expect(parts(1_300_000) == ["1.3", "MB/s"])
         #expect(TrafficScale.level(12_000) < TrafficScale.level(1_300_000))
     }
 }

@@ -19,17 +19,20 @@ enum TrafficScale {
         return min(max((log10(bytesPerSecond) - floor) / (ceiling - floor), 0), 1)
     }
 
-    /// "12 KB/s", "1.3 MB/s": decimal units, one decimal below 10.
-    static func format(_ bytesPerSecond: Double) -> String {
-        let units = ["B/s", "KB/s", "MB/s", "GB/s"]
+    static let units = ["B/s", "KB/s", "MB/s", "GB/s"]
+
+    /// ("12", "KB/s"), ("1.3", "MB/s"): decimal units, one decimal below 10. Both choices
+    /// go by the number as shown, rounded: 999.6 B/s reads "1.0 KB/s" and 9,999 B/s "10 KB/s",
+    /// so the number never needs more than three digits.
+    static func parts(_ bytesPerSecond: Double) -> (number: String, unit: String) {
         var value = max(bytesPerSecond, 0)
         var unit = 0
-        while value >= 1000, unit < units.count - 1 {
+        while value.rounded() >= 1000, unit < units.count - 1 {
             value /= 1000
             unit += 1
         }
-        let number = unit > 0 && value < 10 ? String(format: "%.1f", value) : String(format: "%.0f", value)
-        return "\(number) \(units[unit])"
+        let hasDecimal = unit > 0 && (value * 10).rounded() < 100
+        return (String(format: hasDecimal ? "%.1f" : "%.0f", value), units[unit])
     }
 }
 

@@ -138,6 +138,10 @@ public final class MenuBarModel {
     /// Filters the open node flyout; cleared whenever another list opens.
     var memberQuery = ""
 
+    /// The copy row shows "Copied" while the panel waits to close (`confirmProxyCommandCopied`).
+    private(set) var isProxyCommandCopied = false
+    @ObservationIgnored private var copyConfirmationTask: Task<Void, Never>?
+
     private(set) var samples: [TrafficSample] = []
     /// Per-exit rates from the connections, one snapshot a second.
     private(set) var exitTraffic = ExitTraffic()
@@ -917,6 +921,31 @@ public final class MenuBarModel {
         settingsRequests += 1
     }
 
+    /// How long the copy row says "Copied" before the panel closes.
+    static let copyConfirmation: Duration = .milliseconds(800)
+
+    /// The copy row confirms in place, then closes the panel after `copyConfirmation`.
+    /// Does nothing while it is already confirming.
+    func confirmProxyCommandCopied(thenDismiss dismiss: @escaping () -> Void) {
+        guard !isProxyCommandCopied else { return }
+        isProxyCommandCopied = true
+        copyConfirmationTask = Task { [weak self, clock] in
+            do {
+                try await clock.sleep(for: Self.copyConfirmation)
+            } catch {
+                return  // Cancelled: the panel closed first.
+            }
+            dismiss()
+            self?.endCopyConfirmation()
+        }
+    }
+
+    private func endCopyConfirmation() {
+        copyConfirmationTask?.cancel()
+        copyConfirmationTask = nil
+        isProxyCommandCopied = false
+    }
+
     /// Actions the prototype shows but has no core to run against yet.
     func runPrototypeAction(_ name: StaticString) {
         Log.menuBar.notice("prototype: \(name, privacy: .public) needs the mihomo core")
@@ -952,6 +981,7 @@ public final class MenuBarModel {
         isStreaming = false
         detail = nil
         isGroupsExpanded = false
+        endCopyConfirmation()
     }
 
     func tick() {

@@ -218,6 +218,7 @@ enum PanelFont {
     static let heroTitleSize: CGFloat = 22
     static let heroTitle = Font.system(size: heroTitleSize, weight: .semibold)
     static let heroSpeed = Font.system(size: 13, weight: .medium).monospacedDigit()
+    static let heroSpeedUnit = Font.system(size: 11)
     static let row = Font.system(size: 13)
     static let rowEmphasis = Font.system(size: 13, weight: .medium)
     static let detail = Font.system(size: 12)

@@ -212,7 +212,8 @@ enum PanelAction: Hashable, CaseIterable {
 
 /// An action's row. Like a menu item, picking it closes the open flyout; one that hands
 /// over to another app or window (the terminal, Finder, Settings) closes the panel too.
-/// 更新全部 keeps the subscription flyout open, so its spinners show.
+/// 更新全部 keeps the subscription flyout open, so its spinners show; 复制终端代理命令
+/// reads 已复制 for a moment before the panel closes.
 struct ActionRow: View {
     let model: MenuBarModel
     let action: PanelAction
@@ -231,21 +232,43 @@ struct ActionRow: View {
             perform()
         } label: {
             ListRow {
-                RowIcon(systemName: action.icon, leadsTheColumn: alignsIconToGutter)
+                if isConfirmingCopy {
+                    RowIcon(systemName: "checkmark", color: .accentColor, leadsTheColumn: alignsIconToGutter)
+                } else {
+                    RowIcon(systemName: action.icon, leadsTheColumn: alignsIconToGutter)
+                }
             } title: {
-                action.title.font(PanelFont.row)
+                Group {
+                    if isConfirmingCopy {
+                        Text("Copied", bundle: .module)
+                    } else {
+                        action.title
+                    }
+                }
+                .font(PanelFont.row)
             }
         }
         .buttonStyle(PanelRowButtonStyle())
         .disabled(action == .closeAllConnections && !model.isCoreRunning)
+        .help(tooltip)
+    }
+
+    /// The copy row shows the command it copies; other rows have no tooltip.
+    private var tooltip: String {
+        action == .copyProxyCommand ? PrototypeData.terminalProxyCommand : ""
+    }
+
+    private var isConfirmingCopy: Bool {
+        action == .copyProxyCommand && model.isProxyCommandCopied
     }
 
     private func perform() {
         switch action {
         case .copyProxyCommand:
+            guard !model.isProxyCommandCopied else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(PrototypeData.terminalProxyCommand, forType: .string)
-            dismiss()
+            model.confirmProxyCommandCopied(thenDismiss: dismiss)
         case .updateAllSubscriptions:
             model.updateAllSubscriptions()
         case .addSubscriptionFromClipboard:
