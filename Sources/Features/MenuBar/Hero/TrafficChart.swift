@@ -85,7 +85,9 @@ struct TrafficChart: View {
         Group {
             switch style {
             case .dotMatrix:
-                Canvas { context, size in drawDotMatrix(&context, size) }
+                Canvas { context, size in drawDotMatrix(&context, size, mirrored: true) }
+            case .stackedDots:
+                Canvas { context, size in drawDotMatrix(&context, size, mirrored: false) }
             case .curve:
                 Canvas { context, size in drawLines(&context, size, stepped: false) }
             case .step:
@@ -114,12 +116,14 @@ struct TrafficChart: View {
 
     // MARK: 点阵
 
-    /// An LED matrix in the plot band, under the text: split at its middle, upload lights up
-    /// from there and download down, one column per second. A side's last dot lights by its
-    /// fraction, so small changes show. Unlit dots are a faint texture that fades in from
-    /// the band's top and bottom, and from where the history starts while it is shorter than
-    /// the band, so the matrix never ends on a straight line.
-    private func drawDotMatrix(_ context: inout GraphicsContext, _ size: CGSize) {
+    /// An LED matrix in the plot band, under the text, one column per second. Mirrored, it
+    /// splits at the band's middle: upload lights up from there and download down. Stacked,
+    /// download lights up from the bottom and upload on top of it. Each series reaches at
+    /// most half the band, and its last dot lights by its fraction, so small changes show.
+    /// Unlit dots are a faint texture that fades in from the band's top and bottom, and from
+    /// where the history starts while it is shorter than the band, so the matrix never ends
+    /// on a straight line.
+    private func drawDotMatrix(_ context: inout GraphicsContext, _ size: CGSize, mirrored: Bool) {
         let pitch: CGFloat = 5
         let diameter: CGFloat = 3
         let columns = Int(size.width / pitch)
@@ -134,9 +138,7 @@ struct TrafficChart: View {
         let bandRows = (0..<rows).filter { y(ofRow: $0) >= bandTop && y(ofRow: $0) + diameter <= bandBottom }
         let lowestRow = bandRows.first ?? 0
         let side = bandRows.count / 2
-        // The first upload row; download's first is the one below it.
-        let split = lowestRow + side
-        let matrixRows = lowestRow..<(split + side)
+        let matrixRows = lowestRow..<(lowestRow + 2 * side)
 
         /// The texture's strength `steps` rows or columns in from an edge it fades in from.
         func fadeIn(_ steps: Int) -> Double {
@@ -152,31 +154,33 @@ struct TrafficChart: View {
             let sample = data[index]
             let up = TrafficScale.level(sample.upload) * Double(side)
             let down = TrafficScale.level(sample.download) * Double(side)
+            // Each series' span of rows, counted from the band's bottom row.
+            let half = Double(side)
+            let spans: [(color: Color, from: Double, to: Double)] =
+                mirrored
+                ? [(PanelColor.download, half - down, half), (PanelColor.upload, half, half + up)]
+                : [(PanelColor.download, 0, down), (PanelColor.upload, down, down + up)]
             let columnFade = firstColumn > 0 ? fadeIn(index) : 1
             for row in matrixRows {
                 let rect = CGRect(
                     x: originX + CGFloat(column) * pitch, y: y(ofRow: row), width: diameter, height: diameter)
                 let center = CGPoint(x: rect.midX, y: rect.midY)
                 let path = Path(roundedRect: rect, cornerRadius: diameter * 0.32, style: .continuous)
-                let lit: (color: Color, strength: Double)? =
-                    if row >= split, row < split + side {
-                        (PanelColor.upload, min(max(up - Double(row - split), 0), 1))
-                    } else if row < split, row >= split - side {
-                        (PanelColor.download, min(max(down - Double(split - 1 - row), 0), 1))
-                    } else {
-                        nil
-                    }
-                if let lit, lit.strength >= 1 {
-                    let fade = legibility.factor(at: center)
-                    context.fill(path, with: .color(lit.color.opacity(fade)))
+                // How much of this dot each series covers.
+                let position = Double(row - lowestRow)
+                let lit = spans.map { span in
+                    (color: span.color, strength: min(max(min(span.to, position + 1) - max(span.from, position), 0), 1))
+                }
+                if let full = lit.first(where: { $0.strength >= 1 }) {
+                    context.fill(path, with: .color(full.color.opacity(legibility.factor(at: center))))
                     continue
                 }
                 let rowFade = fadeIn(min(row - matrixRows.lowerBound, matrixRows.upperBound - 1 - row))
                 let texture = legibility.textureFactor(at: center) * rowFade * columnFade
                 context.fill(path, with: .color(PanelColor.fill.opacity(texture)))
-                if let lit, lit.strength > 0 {
-                    let fade = legibility.factor(at: center) * lit.strength
-                    context.fill(path, with: .color(lit.color.opacity(fade)))
+                for part in lit where part.strength > 0 {
+                    let fade = legibility.factor(at: center) * part.strength
+                    context.fill(path, with: .color(part.color.opacity(fade)))
                 }
             }
         }

@@ -302,7 +302,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点阵"
+            "value" : "点阵（镜像）"
           }
         }
       }
@@ -811,6 +811,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按名称排序"
+          }
+        }
+      }
+    },
+    "Stacked Dots" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点阵（堆叠）"
           }
         }
       }
