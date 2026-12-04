@@ -36,13 +36,11 @@ struct HeroLegibility: Equatable {
         return combined * textDim(at: point, floor: underTextScale)
     }
 
-    /// Opacity multiplier at `point` for faint background texture (unlit LED dots), which
-    /// covers the hero in `.topFade`, dims beneath text in `.dimUnderText`, and feathers
-    /// out at the bottom edge.
-    func textureFactor(at point: CGPoint, fadesAtBottom: Bool = true) -> Double {
-        let bottom = fadesAtBottom ? bottomFeather(at: point.y) : 1
-        guard treatment == .dimUnderText else { return bottom }
-        return bottom * textDim(at: point, floor: 0.30)
+    /// Opacity multiplier at `point` for faint background texture (unlit LED dots): full
+    /// in `.topFade`, dimmed beneath text in `.dimUnderText`.
+    func textureFactor(at point: CGPoint) -> Double {
+        guard treatment == .dimUnderText else { return 1 }
+        return textDim(at: point, floor: 0.30)
     }
 
     /// Smoothly ramps from 1 at `bottomFadeStartY` down to 0 at `heroHeight`.
@@ -116,10 +114,11 @@ struct TrafficChart: View {
 
     // MARK: 点阵
 
-    /// Full-bleed LED matrix: unlit dots are a faint texture across the whole hero, and
-    /// lit dots stay in the plot band, split at its middle: upload lights up from there and
-    /// download down, one column per second. A side's last dot lights by its fraction, so
-    /// small changes show.
+    /// An LED matrix in the plot band, under the text: split at its middle, upload lights up
+    /// from there and download down, one column per second. A side's last dot lights by its
+    /// fraction, so small changes show. Unlit dots are a faint texture that fades in from
+    /// the band's top and bottom, and from where the history starts while it is shorter than
+    /// the band, so the matrix never ends on a straight line.
     private func drawDotMatrix(_ context: inout GraphicsContext, _ size: CGSize) {
         let pitch: CGFloat = 5
         let diameter: CGFloat = 3
@@ -129,7 +128,7 @@ struct TrafficChart: View {
         func y(ofRow row: Int) -> CGFloat { size.height - 2 - diameter - CGFloat(row) * pitch }
 
         // Rows from the bottom whose dots sit wholly in the plot band, as many for upload
-        // as for download; an odd row out stays unlit at the top.
+        // as for download; an odd row out is left off at the top.
         let bandTop = PanelMetrics.heroPlotTop + 2
         let bandBottom = size.height - 4
         let bandRows = (0..<rows).filter { y(ofRow: $0) >= bandTop && y(ofRow: $0) + diameter <= bandBottom }
@@ -137,15 +136,24 @@ struct TrafficChart: View {
         let side = bandRows.count / 2
         // The first upload row; download's first is the one below it.
         let split = lowestRow + side
+        let matrixRows = lowestRow..<(split + side)
+
+        /// The texture's strength `steps` rows or columns in from an edge it fades in from.
+        func fadeIn(_ steps: Int) -> Double {
+            let t = min(Double(steps + 1) / 5, 1)
+            return t * t * (3 - 2 * t)
+        }
 
         let data = Array(plotted.suffix(columns))
         let firstColumn = columns - data.count
         for column in 0..<columns {
             let index = column - firstColumn
-            let sample = index >= 0 ? data[index] : TrafficSample.zero
+            guard index >= 0 else { continue }
+            let sample = data[index]
             let up = TrafficScale.level(sample.upload) * Double(side)
             let down = TrafficScale.level(sample.download) * Double(side)
-            for row in 0..<rows {
+            let columnFade = firstColumn > 0 ? fadeIn(index) : 1
+            for row in matrixRows {
                 let rect = CGRect(
                     x: originX + CGFloat(column) * pitch, y: y(ofRow: row), width: diameter, height: diameter)
                 let center = CGPoint(x: rect.midX, y: rect.midY)
@@ -163,7 +171,8 @@ struct TrafficChart: View {
                     context.fill(path, with: .color(lit.color.opacity(fade)))
                     continue
                 }
-                let texture = legibility.textureFactor(at: center, fadesAtBottom: true)
+                let rowFade = fadeIn(min(row - matrixRows.lowerBound, matrixRows.upperBound - 1 - row))
+                let texture = legibility.textureFactor(at: center) * rowFade * columnFade
                 context.fill(path, with: .color(PanelColor.fill.opacity(texture)))
                 if let lit, lit.strength > 0 {
                     let fade = legibility.factor(at: center) * lit.strength
