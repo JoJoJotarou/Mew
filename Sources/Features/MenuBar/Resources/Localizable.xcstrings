@@ -507,6 +507,16 @@
         }
       }
     },
+    "Name says %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "节点名写的是%@"
+          }
+        }
+      }
+    },
     "Near %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -683,6 +693,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重启内核"
+          }
+        }
+      }
+    },
+    "Routed via %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "线路经%@"
           }
         }
       }

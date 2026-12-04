@@ -10,6 +10,7 @@ struct MenuBarModelTests {
     private let japan = "🇯🇵【亚洲】日本01丨直连"
     private let usNative = "🇺🇸【北美洲】美国01原生丨直连【2x】"
     private let koreaMisnamed = "🇰🇷【亚洲】韩国02丨直连"
+    private let hongKongIEPL = "🇭🇰【亚洲】香港03丨IEPL【1.5x】"
 
     @Test func heroReportsActualExitSharesInRuleMode() throws {
         let model = MenuBarModel(platform: .mock())
@@ -21,12 +22,59 @@ struct MenuBarModelTests {
         #expect(abs(exits[1].share - 0.22) < 0.01)
         #expect(exits[2].isDirect)
         #expect(abs(exits[2].share - 0.10) < 0.01)
+        // US 01 is measured where its traffic reaches Cloudflare; its name stays in the tooltip.
         #expect(
             HeroHeadline.resolve(for: model)
                 == .exits(
-                    title: hongKong, share: "68%",
-                    subtitle: [.exit(name: usNative, share: "22%"), .whole("Direct 10%")])
+                    title: "Hong Kong", share: "68%",
+                    subtitle: [.exit(name: "United States", share: "22%"), .whole("Direct 10%")],
+                    nodes: "68%  \(hongKong)\n22%  \(usNative)\n10%  Direct")
         )
+    }
+
+    @Test func heroMergesExitsInTheSamePlace() {
+        let model = MenuBarModel(platform: .mock())
+        model.select(hongKongIEPL, in: "🤖 AI 服务")
+        #expect(
+            HeroHeadline.resolve(for: model)
+                == .exits(
+                    title: "Hong Kong", share: "90%", subtitle: [.whole("Direct 10%")],
+                    nodes: "68%  \(hongKong)\n22%  \(hongKongIEPL)\n10%  Direct")
+        )
+    }
+
+    @Test func heroNamesAnUnmeasuredExitByItsGuessedPlace() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.select(japan, in: "节点选择")
+        guard case .exits(let title, let share, let subtitle, _) = HeroHeadline.resolve(for: model) else {
+            Issue.record("busy hero has no exit title")
+            return
+        }
+        #expect(title == "Japan")
+        #expect(share == "68%")
+        #expect(subtitle.first == .text("Location not measured"))
+    }
+
+    @Test func heroKeepsTheRawNameOfAnExitWithNoGuessablePlace() {
+        func share(_ name: String, _ share: Double) -> ExitShare {
+            ExitShare(name: name, via: [], rate: .zero, share: share)
+        }
+        let unmeasured = ExitLocation.approximate(.init(guess: nil, reason: .notProbed))
+        let places = HeroPlace.group([share("Node A", 0.5), share("Node B", 0.3), share("Node C", 0.2)]) { _ in
+            unmeasured
+        }
+        #expect(places.map(\.label) == ["Node A", "Node B", "Node C"])
+    }
+
+    @Test func heroFlagsAMeasuredExitItsNameMisplaces() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.select(koreaMisnamed, in: "节点选择")
+        guard case .exits(let title, _, let subtitle, _) = HeroHeadline.resolve(for: model) else {
+            Issue.record("busy hero has no exit title")
+            return
+        }
+        #expect(title == "Tokyo")
+        #expect(subtitle.first == .text("Name says South Korea"))
     }
 
     @Test func selectingANodeUpdatesTheExitsAndMapRoutes() throws {
@@ -281,12 +329,14 @@ struct MenuBarModelTests {
         #expect(model.mapRoutes.first?.style == .standby)
         // The hero names the exit standing ready, with no share: the 0 B/s says it is idle.
         let standby = try #require(model.standbyExit)
-        guard case .exits(let title, let share, _) = HeroHeadline.resolve(for: model) else {
+        guard case .exits(let title, let share, _, let nodes) = HeroHeadline.resolve(for: model) else {
             Issue.record("idle hero has no exit title")
             return
         }
-        #expect(title == ProxyName.string(standby.name))
+        #expect(standby.name == hongKong)
+        #expect(title == "Hong Kong")
         #expect(share == nil)
+        #expect(nodes == hongKong)
     }
 
     /// A node flyout belongs to its mode: switching closes it and its search. The

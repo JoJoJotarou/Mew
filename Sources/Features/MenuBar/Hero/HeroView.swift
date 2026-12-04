@@ -96,7 +96,7 @@ struct HeroView: View {
                 .layoutPriority(1)
             case .direct:
                 EmptyView()
-            case .exits(let title, let share, let subtitle):
+            case .exits(let title, let share, let subtitle, let nodes):
                 VStack(alignment: .leading, spacing: 2) {
                     HeroTitle(title: title, share: share)
                         .trackObstacle(.title, in: $measuredRects)
@@ -105,6 +105,7 @@ struct HeroView: View {
                             .trackObstacle(.subtitle, in: $measuredRects)
                     }
                 }
+                .help(Text(verbatim: nodes ?? ""))
                 .layoutPriority(1)
             }
             Spacer(minLength: 0)
@@ -222,7 +223,7 @@ struct HeroView: View {
                 x: gutter, y: 57, width: min(textWidth(sub, size: 12, weight: .regular), maxLeftW), height: 15)
         case .direct:
             break
-        case .exits(let title, let share, let subtitle):
+        case .exits(let title, let share, let subtitle, _):
             let line = share.map { "\(title) · \($0)" } ?? title
             rects[.title] = CGRect(
                 x: gutter, y: 31, width: min(textWidth(line, size: 22, weight: .semibold), maxLeftW), height: 26)
@@ -260,8 +261,8 @@ extension View {
     }
 }
 
-/// The hero's big line: an exit's name verbatim, with its share kept whole beside it. A
-/// long line steps down in size, then the name truncates at its tail; the line keeps the
+/// The hero's big line: an exit's place verbatim, with its share kept whole beside it. A
+/// long line steps down in size, then the place truncates at its tail; the line keeps the
 /// full size's height and baseline, so nothing below it moves.
 private struct HeroTitle: View {
     let title: String
@@ -296,7 +297,7 @@ private struct HeroTitle: View {
 enum HeroSubtitlePart: Equatable {
     /// Gives way at its tail when the line runs short: a route, a measurement.
     case text(String)
-    /// An exit's name, which gives way at its tail, then its share, which never does.
+    /// An exit's place, which gives way at its tail, then its share, which never does.
     case exit(name: String, share: String)
     /// Always whole: "Direct 10%".
     case whole(String)
@@ -315,7 +316,7 @@ enum HeroSubtitlePart: Equatable {
     }
 }
 
-/// The hero's second line: when it runs short, each exit name truncates at its tail while
+/// The hero's second line: when it runs short, each exit place truncates at its tail while
 /// every share, and 直连's whole piece, stays in full.
 struct HeroSubtitleLine: View {
     let parts: [HeroSubtitlePart]
@@ -347,10 +348,11 @@ struct HeroSubtitleLine: View {
 enum HeroHeadline: Equatable {
     case stopped(port: Int)
     case direct
-    /// `share` is the top exit's share of the traffic, in 规则, kept whole beside its name.
+    /// `share` is the top exit's share of the traffic, in 规则, kept whole beside its place.
     /// While idle there is no share: the title is the exit standing ready, and the speeds'
-    /// 0 B/s says it is idle.
-    case exits(title: String, share: String? = nil, subtitle: [HeroSubtitlePart] = [])
+    /// 0 B/s says it is idle. `nodes`, the tooltip, keeps the raw node names the title and
+    /// subtitle replace with places.
+    case exits(title: String, share: String? = nil, subtitle: [HeroSubtitlePart] = [], nodes: String? = nil)
 
     var isStopped: Bool {
         if case .stopped = self { return true }
@@ -366,7 +368,7 @@ enum HeroHeadline: Equatable {
         switch self {
         case .stopped: true
         case .direct: false
-        case .exits(_, _, let subtitle): !subtitle.isEmpty
+        case .exits(_, _, let subtitle, _): !subtitle.isEmpty
         }
     }
 
@@ -389,47 +391,45 @@ enum HeroHeadline: Equatable {
 
     private static func resolveRule(model: MenuBarModel) -> HeroHeadline {
         let exits = model.activeExits
-        guard let top = exits.first else {
+        let places = HeroPlace.group(exits, location: model.exitLocation(of:))
+        guard let top = places.first else {
             return resolveRuleStandby(model: model)
         }
-        let topName = top.isDirect ? String(localized: "Direct", bundle: .module) : ProxyName.string(top.name)
+        let busiest = top.busiest
 
         var parts: [HeroSubtitlePart] = []
-        if !top.isDirect {
-            if !top.via.isEmpty {
-                let hopNames = top.via.map(ProxyName.string).joined(separator: " → ")
-                parts.append(.text(String(localized: "via \(hopNames)", bundle: .module)))
-            }
-            if let badge = anomalyBadge(for: model.exitLocation(of: top.name)) {
-                parts.append(.text(badge))
-            }
+        if !busiest.isDirect {
+            parts += join([
+                viaDescription(busiest.via, model: model),
+                marker(for: model.exitLocation(of: busiest.name), nodeName: busiest.name),
+            ])
         }
-        for other in exits.dropFirst().prefix(2) {
-            if other.isDirect {
-                parts.append(.whole("\(String(localized: "Direct", bundle: .module)) \(percent(other.share))"))
+        for other in places.dropFirst().prefix(2) {
+            if other.busiest.isDirect {
+                parts.append(.whole("\(other.label) \(percent(other.share))"))
             } else {
-                parts.append(.exit(name: ProxyName.string(other.name), share: percent(other.share)))
+                parts.append(.exit(name: other.label, share: percent(other.share)))
             }
         }
-        if parts.isEmpty, !top.isDirect, case .measured(let measured) = model.exitLocation(of: top.name) {
-            parts.append(.text("\(measured.placeName) · \(measured.ip)"))
+        if parts.isEmpty, top.nodeCount == 1, !busiest.isDirect,
+            case .measured(let measured) = model.exitLocation(of: busiest.name)
+        {
+            parts.append(.text(String(localized: "Exit IP \(measured.ip)", bundle: .module)))
         }
-        return .exits(title: topName, share: percent(top.share), subtitle: parts)
+        let nodes = exits.map { "\(percent($0.share))  \(ProxyName.string($0.name))" }.joined(separator: "\n")
+        return .exits(title: top.label, share: percent(top.share), subtitle: parts, nodes: nodes)
     }
 
     /// 规则 while idle: the exit standing ready, read like a busy top exit but with no share.
     /// With none (the main group picks 直连), the title stays empty, as in 直连 mode.
     private static func resolveRuleStandby(model: MenuBarModel) -> HeroHeadline {
         guard let standby = model.standbyExit else { return .direct }
-        var parts: [HeroSubtitlePart] = []
-        if !standby.via.isEmpty {
-            let hopNames = standby.via.map(ProxyName.string).joined(separator: " → ")
-            parts.append(.text(String(localized: "via \(hopNames)", bundle: .module)))
-        }
-        if let badge = anomalyBadge(for: model.exitLocation(of: standby.name)) {
-            parts.append(.text(badge))
-        }
-        return .exits(title: ProxyName.string(standby.name), subtitle: parts)
+        let location = model.exitLocation(of: standby.name)
+        return .exits(
+            title: HeroPlace.label(of: standby.name, at: location),
+            subtitle: join([viaDescription(standby.via, model: model), marker(for: location, nodeName: standby.name)]),
+            nodes: ProxyName.string(standby.name)
+        )
     }
 
     /// Leads with the measured exit facts the checked proxy row below does not carry.
@@ -474,14 +474,7 @@ enum HeroHeadline: Equatable {
             return .exits(title: title, subtitle: join([viaNote, detail]))
 
         case .approximate(let approximation):
-            let guessedPlace: String? =
-                if let airport = approximation.guess?.airport {
-                    Places.placeName(ofAirport: airport)
-                } else if let country = approximation.guess?.country {
-                    Places.countryName(country)
-                } else {
-                    nil
-                }
+            let guessedPlace = HeroPlace.name(of: approximation.guess)
             let title =
                 if let guessedPlace {
                     String(localized: "Near \(guessedPlace)", bundle: .module)
@@ -500,15 +493,15 @@ enum HeroHeadline: Equatable {
         }
     }
 
-    private static func anomalyBadge(for location: ExitLocation) -> String? {
+    /// The one thing worth knowing about where an exit is, beyond its place.
+    private static func marker(for location: ExitLocation, nodeName: String) -> String? {
         switch location {
         case .measured(let measured):
-            let country = Places.countryName(measured.ipCountry)
-            if measured.contradictsName {
-                return String(localized: "Exits in \(country)", bundle: .module)
+            if measured.contradictsName, let named = HeroPlace.name(of: Places.guessPlace(fromNodeName: nodeName)) {
+                return String(localized: "Name says \(named)", bundle: .module)
             }
             if measured.ipAndColoDiffer {
-                return String(localized: "Websites see \(country)", bundle: .module)
+                return String(localized: "Routed via \(measured.placeName)", bundle: .module)
             }
             if measured.hasSeveralExits {
                 return String(localized: "Multiple exits", bundle: .module)
@@ -521,17 +514,7 @@ enum HeroHeadline: Equatable {
 
     private static func viaDescription(_ via: [String], model: MenuBarModel) -> String? {
         guard !via.isEmpty else { return nil }
-        let places = via.map { hop -> String in
-            switch model.exitLocation(of: hop) {
-            case .measured(let measured):
-                return measured.placeName
-            case .approximate(let approximation):
-                if let airport = approximation.guess?.airport { return Places.placeName(ofAirport: airport) }
-                if let country = approximation.guess?.country { return Places.countryName(country) }
-                return ProxyName.string(hop)
-            }
-        }
-        let path = places.joined(separator: " → ")
+        let path = via.map { HeroPlace.label(of: $0, at: model.exitLocation(of: $0)) }.joined(separator: " → ")
         return String(localized: "via \(path)", bundle: .module)
     }
 
@@ -541,6 +524,54 @@ enum HeroHeadline: Equatable {
 
     private static func percent(_ share: Double) -> String {
         "\(Int((share * 100).rounded()))%"
+    }
+}
+
+/// Where some of 规则's traffic leaves: the active exits that share one place label, so
+/// the hero answers "where", not "which node".
+struct HeroPlace {
+    let label: String
+    let share: Double
+    /// The exits leaving here, busiest first; never empty.
+    let exits: [ExitShare]
+
+    var busiest: ExitShare { exits[0] }
+    var nodeCount: Int { exits.count }
+
+    /// Merges `exits`, busiest first, by label and orders the places by share, biggest
+    /// first. A raw name is the node's own, so an exit known only by it stays alone.
+    static func group(_ exits: [ExitShare], location: (String) -> ExitLocation) -> [HeroPlace] {
+        var places: [HeroPlace] = []
+        for exit in exits {
+            let label = label(of: exit.name, at: location(exit.name))
+            if let index = places.firstIndex(where: { $0.label == label }) {
+                let place = places[index]
+                places[index] = HeroPlace(label: label, share: place.share + exit.share, exits: place.exits + [exit])
+            } else {
+                places.append(HeroPlace(label: label, share: exit.share, exits: [exit]))
+            }
+        }
+        return places.sorted { $0.share > $1.share }
+    }
+
+    /// 直连, the measured place, the place the name suggests, or else the raw name. A
+    /// measured exit whose IP belongs elsewhere than the data centre it reaches is named by
+    /// the IP's country: that is where websites see it.
+    static func label(of proxyName: String, at location: ExitLocation) -> String {
+        if proxyName == ExitTraffic.direct { return ProxyName.string(proxyName) }
+        switch location {
+        case .measured(let measured):
+            return measured.ipAndColoDiffer ? Places.countryName(measured.ipCountry) : measured.placeName
+        case .approximate(let approximation):
+            return name(of: approximation.guess) ?? ProxyName.string(proxyName)
+        }
+    }
+
+    /// The guessed city, else its country.
+    static func name(of guess: Places.Guess?) -> String? {
+        if let airport = guess?.airport { return Places.placeName(ofAirport: airport) }
+        if let country = guess?.country { return Places.countryName(country) }
+        return nil
     }
 }
 
