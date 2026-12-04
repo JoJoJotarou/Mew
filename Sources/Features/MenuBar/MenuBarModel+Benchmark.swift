@@ -6,6 +6,8 @@
     extension MenuBarModel {
         /// The stress scenario's 1000-node group.
         public static let benchmarkGroupName = StressData.mainGroupName
+        /// A short service group of the stress scenario, to swap with the long one.
+        public static let benchmarkShortGroupName = "🤖 OpenAI"
 
         /// How many node rows have evaluated their body, in every list: each `MemberRow`
         /// body counts itself once (`MemberRow.countBody`).

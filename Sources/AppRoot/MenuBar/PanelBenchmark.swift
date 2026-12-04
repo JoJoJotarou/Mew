@@ -76,6 +76,7 @@
             case noScrollView(MenuBarModel.Detail)
             case hoverDidNotReachRows
             case testsDidNotFinish(Int)
+            case swapMissed(MenuBarModel.Detail)
 
             var description: String {
                 switch self {
@@ -84,6 +85,7 @@
                 case .noScrollView(let detail): "\(detail)'s flyout has no scroll view"
                 case .hoverDidNotReachRows: "moving the hovered row re-evaluated no row"
                 case .testsDidNotFinish(let left): "\(left) delay tests never finished"
+                case .swapMissed(let detail): "a click on \(detail)'s row did not open it"
                 }
             }
         }
@@ -146,6 +148,8 @@
             try await measureHover(group, name: "group(1000) hover")
             try await measureScroll(group, name: "group(1000) scroll")
             try await measureTestAll(group, name: "group(1000) test all")
+            let short = MenuBarModel.Detail.group(MenuBarModel.benchmarkShortGroupName)
+            try await measureSwap(group, short, name: "swap 1000↔\(model.benchmarkRowCount(of: short))")
             model.benchmarkClose()
             await pause()
 
@@ -182,6 +186,30 @@
                     model.benchmarkClose()
                     await pause()
                 }
+            }
+            record(metric)
+        }
+
+        /// With `open` open, clicks `other`'s row, then `open`'s, and so on, `repeats` times:
+        /// each click swaps the card's list.
+        private func measureSwap(
+            _ open: MenuBarModel.Detail, _ other: MenuBarModel.Detail, name: String, repeats: Int = 10
+        ) async throws {
+            var metric = Metric(
+                name: name,
+                includes: "a click on another list's row while one is open, until the card's first frame is laid out "
+                    + "and displayed (its glide and the lists' fades run afterwards, untimed); both ways in turn")
+            for index in 0..<repeats {
+                let target = index.isMultiple(of: 2) ? other : open
+                let bodies = model.benchmarkRowBodyCount
+                let elapsed = time {
+                    model.benchmarkClick(target, anchor: index.isMultiple(of: 2) ? 240 : 120)
+                    flush()
+                }
+                guard model.detail == target else { throw Failure.swapMissed(target) }
+                metric.milliseconds.append(elapsed)
+                metric.rowBodies.append(model.benchmarkRowBodyCount - bodies)
+                await pause()
             }
             record(metric)
         }
