@@ -4,7 +4,6 @@ public enum PrototypeScenario: String, CaseIterable, Sendable {
     case normal
     case updateAvailable
     case portConflict
-    case tunPendingApproval
     /// A large provider: 22 groups, about 40 nodes and 8 subscriptions.
     case manyGroups
     /// Connections open, nothing moving.

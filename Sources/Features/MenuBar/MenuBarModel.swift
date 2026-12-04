@@ -62,7 +62,15 @@ public final class MenuBarModel {
     /// The proxy 全局 routes everything through: a node, or the relay chain.
     private(set) var globalSelection = ""
     var isSystemProxyOn = true
-    var isTunOn = false
+    /// Turned on only through `setTun(_:)`, which needs the TUN helper approved.
+    private(set) var isTunOn = false
+    /// Whether macOS lets the privileged helper that runs TUN run: approved in System
+    /// Settings › Login Items & Extensions. A prototype flag until the helper exists.
+    var isTunHelperApproved = true
+    /// Opens System Settings where the TUN helper is approved; the app sets it.
+    @ObservationIgnored public var openTunApproval: (() -> Void)?
+    /// Counts ⌘, presses while the panel is open; the panel opens Settings on each.
+    private(set) var settingsRequests = 0
     /// Whether traffic leaves through the relay chain instead of the main group.
     var isChainActive = false {
         didSet {
@@ -210,7 +218,6 @@ public final class MenuBarModel {
     public var isCoreRunning: Bool { scenario != .portConflict }
     public var availableUpdate: String? { scenario == .updateAvailable ? PrototypeData.availableUpdate : nil }
     var conflictingPort: Int? { isCoreRunning ? nil : PrototypeData.mixedPort }
-    var tunNeedsApproval: Bool { scenario == .tunPendingApproval }
 
     /// The latest sample, or nothing moving while the core is stopped.
     var currentTraffic: TrafficSample { isCoreRunning ? samples.last ?? .zero : .zero }
@@ -890,6 +897,26 @@ public final class MenuBarModel {
         updater.checkForUpdates()
     }
 
+    /// The TUN switch. Turning it on while its helper is not approved leaves it off and
+    /// opens the System Settings page that approves the helper; once approved, the person
+    /// turns it on again. Nothing waits for the approval.
+    func setTun(_ isOn: Bool) {
+        guard isOn, !isTunHelperApproved else {
+            isTunOn = isOn
+            return
+        }
+        guard let openTunApproval else {
+            Log.menuBar.fault("TUN helper needs approval, but nothing opens System Settings")
+            return
+        }
+        openTunApproval()
+    }
+
+    /// ⌘, while the panel is open (`PanelShortcut.settings`).
+    public func requestSettings() {
+        settingsRequests += 1
+    }
+
     /// Actions the prototype shows but has no core to run against yet.
     func runPrototypeAction(_ name: StaticString) {
         Log.menuBar.notice("prototype: \(name, privacy: .public) needs the mihomo core")
@@ -1007,7 +1034,7 @@ public final class MenuBarModel {
             case control
         }
 
-        /// ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃7 prototype state. Returns whether the
+        /// ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state. Returns whether the
         /// key was one of them.
         public func handleDebugShortcut(digit: Int, modifier: ShortcutModifier) -> Bool {
             let index = digit - 1

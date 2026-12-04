@@ -1,6 +1,7 @@
 import MenuBarFeature
 import Observation
 import Platform
+import ServiceManagement
 import SettingsFeature
 
 /// Root of the model tree: owns shared app-wide models and runs one-shot startup side
@@ -17,6 +18,8 @@ public final class AppModel {
         self.services = services
         settings = SettingsModel(platform: services.platform)
         menuBar = MenuBarModel(platform: services.platform)
+        // The TUN helper is approved in Login Items & Extensions.
+        menuBar.openTunApproval = { SMAppService.openSystemSettingsLoginItems() }
     }
 
     /// Runs post-launch side effects once (called from `AppDelegate.applicationDidFinishLaunching`).

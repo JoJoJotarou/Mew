@@ -1,4 +1,3 @@
-import ServiceManagement
 import SwiftUI
 
 /// Three rows in the list row grammar, icon | title … control: the system proxy and TUN
@@ -24,14 +23,11 @@ struct ControlsSection: View {
             controlRow(icon: "shield.lefthalf.filled") {
                 Text("TUN Mode", bundle: .module)
             } control: { label in
-                Toggle(isOn: $model.isTunOn) { label }
+                // Without an approved helper it stays off (`setTun`).
+                Toggle(isOn: Binding(get: { model.isTunOn }, set: { model.setTun($0) })) { label }
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .labelsHidden()
-            }
-            .disabled(model.tunNeedsApproval)
-            if model.tunNeedsApproval {
-                tunApproval
             }
             controlRow(icon: "arrow.triangle.branch") {
                 Text("Outbound Mode", bundle: .module)
@@ -66,28 +62,5 @@ struct ControlsSection: View {
         }
         .frame(height: PanelMetrics.rowHeight)
         .padding(.horizontal, PanelMetrics.gutter)
-    }
-
-    private var tunApproval: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(PanelColor.fair)
-            Text("Needs approval in System Settings", bundle: .module)
-                .font(PanelFont.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Button {
-                // The helper that runs TUN waits in Login Items & Extensions.
-                SMAppService.openSystemSettingsLoginItems()
-            } label: {
-                Text("Approve…", bundle: .module)
-            }
-            .buttonStyle(PanelInlineButtonStyle(tint: PanelColor.fair))
-        }
-        .padding(.leading, PanelMetrics.gutter + PanelMetrics.titleInset)
-        .padding(.trailing, PanelMetrics.gutter)
-        .padding(.bottom, 2)
     }
 }

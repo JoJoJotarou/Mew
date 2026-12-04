@@ -1,38 +1,44 @@
 import SwiftUI
 
-/// 规则's part of the middle: the 代理组 menu row, which unfolds every group under itself
-/// in the subscription's order, then the relay chain. Folded, it shows only how many
-/// groups there are: the hero already shows where traffic leaves.
-struct ProxyGroupsSection: View {
+/// 规则's row in the middle: 代理组, which unfolds every group under itself
+/// (`ProxyGroupList`). Folded, it shows only how many groups there are: the hero already
+/// shows where traffic leaves.
+struct ProxyGroupsRow: View {
     @Bindable var model: MenuBarModel
-    let scroll: MiddleScrollState
 
     static let icon = "square.stack.3d.up"
 
     var body: some View {
+        Button {
+            model.isGroupsExpanded.toggle()
+        } label: {
+            ListRow(accessory: .disclosure(isExpanded: model.isGroupsExpanded)) {
+                RowIcon(systemName: Self.icon)
+            } title: {
+                Text("Proxy Groups", bundle: .module).font(PanelFont.row)
+            } value: {
+                Text("\(model.groups.count) groups", bundle: .module).monospacedDigit()
+            }
+        }
+        .buttonStyle(PanelRowButtonStyle())
+        .accessibilityAddTraits(model.isGroupsExpanded ? .isSelected : [])
+        .disabled(!model.isCoreRunning)
+        .opacity(model.isCoreRunning ? 1 : 0.55)
+    }
+}
+
+/// The unfolded groups under 代理组, in the subscription's order, then the relay chain:
+/// the part of the middle that scrolls.
+struct ProxyGroupList: View {
+    let model: MenuBarModel
+    let scroll: MiddleScrollState
+
+    var body: some View {
         VStack(spacing: 0) {
-            Button {
-                model.isGroupsExpanded.toggle()
-            } label: {
-                ListRow(accessory: .disclosure(isExpanded: model.isGroupsExpanded)) {
-                    RowIcon(systemName: Self.icon)
-                } title: {
-                    Text("Proxy Groups", bundle: .module).font(PanelFont.row)
-                } value: {
-                    Text("\(model.groups.count) groups", bundle: .module).monospacedDigit()
-                }
+            ForEach(model.groups) { group in
+                GroupRow(model: model, group: group, scroll: scroll)
             }
-            .buttonStyle(PanelRowButtonStyle())
-            .accessibilityAddTraits(model.isGroupsExpanded ? .isSelected : [])
-            if model.isGroupsExpanded {
-                VStack(spacing: 0) {
-                    ForEach(model.groups) { group in
-                        GroupRow(model: model, group: group, scroll: scroll)
-                    }
-                    ChainRow(model: model)
-                }
-                .transition(.opacity)
-            }
+            ChainRow(model: model)
         }
         .disabled(!model.isCoreRunning)
         .opacity(model.isCoreRunning ? 1 : 0.55)
@@ -92,7 +98,7 @@ struct GroupRow: View {
         .buttonStyle(PanelRowButtonStyle(isOpen: isOpen))
         .accessibilityValue(summary.value)
         .help(Text(verbatim: group.name))
-        .reportsRowTop(detail, to: scroll)
+        .reportsListRowTop(detail, to: scroll)
     }
 }
 

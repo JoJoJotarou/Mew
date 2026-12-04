@@ -113,7 +113,7 @@ struct MenuBarModelTests {
         #expect(model.detail == .group("节点选择"))
 
         model.panelClickBegan()
-        model.isTunOn.toggle()
+        model.setTun(!model.isTunOn)
         #expect(model.detail == nil)
         model.panelClickBegan()
         model.toggleDetail(.group("节点选择"), anchor: 60)
@@ -168,10 +168,10 @@ struct MenuBarModelTests {
         #expect(model.chain.via == "🚀 节点选择")
     }
 
-    /// The benchmark's stress scenario (⌃7) has the sizes it advertises.
+    /// The benchmark's stress scenario (⌃6) has the sizes it advertises.
     @Test func stressScenarioHasItsAdvertisedSizes() throws {
         let model = MenuBarModel(platform: .mock())
-        #expect(model.handleDebugShortcut(digit: 7, modifier: .control))
+        #expect(model.handleDebugShortcut(digit: 6, modifier: .control))
         #expect(model.scenario == .stress)
         #expect(model.groups.count == 40)
         #expect(model.mainGroupName == MenuBarModel.benchmarkGroupName)
@@ -340,9 +340,31 @@ struct MenuBarModelTests {
         #expect(model.availableUpdate == nil)
         model.scenario = .updateAvailable
         #expect(model.availableUpdate == "1.2.0")
-        model.scenario = .tunPendingApproval
-        #expect(model.tunNeedsApproval)
         #expect(model.isCoreRunning)
+    }
+
+    /// Turning TUN on without an approved helper leaves it off and opens the System
+    /// Settings page that approves the helper; nothing waits. Once approved, turning it on
+    /// works, and turning it off never needs the page.
+    @Test func tunWithoutAnApprovedHelperStaysOffAndOpensItsSettings() {
+        let model = MenuBarModel(platform: .mock())
+        var opened = 0
+        model.openTunApproval = { opened += 1 }
+        model.isTunHelperApproved = false
+        model.setTun(true)
+        #expect(!model.isTunOn)
+        #expect(opened == 1)
+        model.setTun(true)
+        #expect(!model.isTunOn)
+        #expect(opened == 2)
+
+        model.isTunHelperApproved = true
+        model.setTun(true)
+        #expect(model.isTunOn)
+        model.isTunHelperApproved = false
+        model.setTun(false)
+        #expect(!model.isTunOn)
+        #expect(opened == 2)
     }
 
     @Test func debugShortcutsSwitchStyleMaterialAndState() {
@@ -357,9 +379,9 @@ struct MenuBarModelTests {
         #expect(!model.handleDebugShortcut(digit: 5, modifier: .option))
         #expect(model.handleDebugShortcut(digit: 3, modifier: .control))
         #expect(model.scenario == .portConflict)
-        #expect(model.handleDebugShortcut(digit: 6, modifier: .control))
+        #expect(model.handleDebugShortcut(digit: 5, modifier: .control))
         #expect(model.scenario == .idle)
-        #expect(!model.handleDebugShortcut(digit: 8, modifier: .control))
+        #expect(!model.handleDebugShortcut(digit: 7, modifier: .control))
         #expect(!model.handleDebugShortcut(digit: 9, modifier: .control))
     }
 

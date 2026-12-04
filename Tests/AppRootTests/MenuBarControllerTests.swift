@@ -52,8 +52,7 @@ struct MenuBarControllerTests {
     }
 
     @Test func statusSymbolExists() {
-        #expect(StatusIcon.image(showsDot: false) != nil)
-        #expect(StatusIcon.image(showsDot: true)?.isTemplate == true)
+        #expect(StatusIcon.image()?.isTemplate == true)
     }
 
     /// What the app does between two events: one pass of the main run loop, where SwiftUI
@@ -207,8 +206,8 @@ struct MenuBarControllerTests {
         #expect(controller.window.frame == main)
     }
 
-    /// Another group's row swaps the flyout: the old window leaves where it was, a new one
-    /// opens level with the new row. The same row again closes it.
+    /// Another group's row swaps the flyout: the one flyout window moves level with the new
+    /// row and shows the new list. The same row again closes it.
     @Test func anotherGroupSwapsTheFlyout() throws {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
@@ -217,15 +216,39 @@ struct MenuBarControllerTests {
         let first = try openFlyout(model, controller, group: "🇭🇰 香港节点", anchor: 340)
         let firstFrame = first.frame
         let second = try openFlyout(model, controller, group: "🇯🇵 日本节点", anchor: 368)
-        #expect(second !== first)
-        #expect(first.frame == firstFrame)
+        #expect(second === first)
         let placement = try #require(controller.flyoutPlacement)
+        #expect(second.frame == placement.windowFrame)
         #expect(placement.panelFrame.maxY - DetailList.firstRowTop == main.maxY - insets.top - 368)
         #expect(placement.panelFrame.maxY == firstFrame.maxY - insets.top - 28)
         model.toggleDetail(.group("🇯🇵 日本节点"), anchor: 368)
         #expect(controller.flyoutWindow == nil)
         #expect(second.frame == placement.windowFrame)
         #expect(controller.window.frame == main)
+    }
+
+    /// Every flyout opens in the same window, and whenever none shows that window's content
+    /// is empty: a closed flyout's rows never follow the model.
+    @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)])
+    func everyFlyoutReusesOneWindowAndAClosedOneIsEmpty(_ detail: MenuBarModel.Detail) throws {
+        let model = MenuBarModel(platform: .mock())
+        let (controller, _) = openController(model)
+        let reused = controller.reusedFlyoutWindow
+        #expect(controller.flyoutContentIsEmpty)
+        for _ in 0..<2 {
+            model.toggleDetail(detail, anchor: 300)
+            let window = try #require(controller.flyoutWindow)
+            settle(controller.window, window)
+            #expect(window === reused)
+            #expect(!controller.flyoutContentIsEmpty)
+            model.closeDetail()
+            #expect(controller.flyoutWindow == nil)
+            #expect(controller.flyoutContentIsEmpty)
+        }
+        _ = try openFlyout(model, controller)
+        controller.closePanel()
+        #expect(controller.flyoutContentIsEmpty)
+        #expect(!reused.isVisible)
     }
 
     /// Esc closes the open flyout first, then the panel: for every kind of flyout.
@@ -242,6 +265,41 @@ struct MenuBarControllerTests {
         #expect(controller.isPanelOpen)
         controller.escape()
         #expect(!controller.isPanelOpen)
+    }
+
+    private func keyDown(_ characters: String, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+        try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+                keyCode: 0))
+    }
+
+    /// ⌘, asks the panel to open Settings and ⌘Q quits, from the panel or its flyout, as
+    /// the bottom menu's rows show; the same keys without ⌘ alone are left to the window.
+    /// Nothing settles after a request: the panel would close and open Settings.
+    @Test func menuShortcutsWorkInThePanelAndItsFlyout() throws {
+        let model = MenuBarModel(platform: .mock())
+        let (controller, _) = openController(model)
+        var quits = 0
+        controller.quit = { quits += 1 }
+        #expect(PanelShortcut.allCases.map(\.label) == ["⌘,", "⌘Q"])
+
+        let flyout = try openFlyout(model, controller)
+        #expect(controller.handleKey(try keyDown(",", .command), in: flyout))
+        #expect(model.settingsRequests == 1)
+        #expect(controller.handleKey(try keyDown("q", .command), in: flyout))
+        #expect(quits == 1)
+
+        #expect(controller.handleKey(try keyDown(",", .command), in: controller.window))
+        #expect(model.settingsRequests == 2)
+        #expect(controller.handleKey(try keyDown("q", .command), in: controller.window))
+        #expect(quits == 2)
+        #expect(!controller.handleKey(try keyDown("q", []), in: controller.window))
+        #expect(!controller.handleKey(try keyDown("q", [.command, .shift]), in: controller.window))
+        #expect(!controller.handleKey(try keyDown(",", .option), in: controller.window))
+        #expect(model.settingsRequests == 2)
+        #expect(quits == 2)
     }
 
     /// A submenu row opens its flyout in the same system as a group's: beside the panel,
@@ -302,15 +360,15 @@ struct MenuBarControllerTests {
 
     enum ScrollArea: String, CaseIterable {
         case groups
-        case global
         case groupFlyout
         case globalFlyout
         case subscriptionsFlyout
         case submenuFlyout
     }
 
-    /// Every scroll area (the middle full of groups, each flyout's list) shows macOS's
-    /// overlay knob while scrolling but never a track behind it.
+    /// Every scroll area (the unfolded group list, each flyout's list) shows macOS's
+    /// overlay knob while scrolling but never a track behind it. 全局's middle has none
+    /// (`PanelMiddleTests.nothingScrollsOutsideRule`).
     @Test(arguments: ScrollArea.allCases)
     func scrollAreasShowAKnobButNoTrack(_ area: ScrollArea) throws {
         let model = MenuBarModel(platform: .mock())
@@ -322,7 +380,6 @@ struct MenuBarControllerTests {
         withTransaction(transaction) {
             switch area {
             case .groups: model.isGroupsExpanded = true
-            case .global: model.mode = .global
             case .groupFlyout: model.toggleDetail(.group("🎬 Netflix"), anchor: 300)
             case .globalFlyout:
                 model.mode = .global

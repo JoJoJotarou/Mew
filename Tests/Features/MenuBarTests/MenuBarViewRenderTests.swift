@@ -258,7 +258,7 @@ struct MenuBarViewRenderTests {
 
     @Test(
         arguments: [
-            PrototypeScenario.updateAvailable, .portConflict, .tunPendingApproval, .idle,
+            PrototypeScenario.updateAvailable, .portConflict, .idle,
         ],
         Theme.allCases)
     func state(_ scenario: PrototypeScenario, _ theme: Theme) throws {

@@ -121,7 +121,7 @@ struct MenuBarViewLayoutTests {
 
         switch action {
         case .toggleSystemProxy: model.isSystemProxyOn.toggle()
-        case .toggleTun: model.isTunOn.toggle()
+        case .toggleTun: model.setTun(!model.isTunOn)
         case .modeGlobal: model.mode = .global
         case .modeDirect: model.mode = .direct
         case .modeRule: model.mode = .rule
@@ -171,7 +171,8 @@ struct MenuBarViewLayoutTests {
 
     /// A row's anchor, where its flyout lines up its first item, is the row's top in the
     /// panel: the subscription row first in the middle, the groups row under it, the first
-    /// group under that; all moving up as the middle scrolls.
+    /// group under that; the groups move up as their list scrolls, the subscription row
+    /// stays.
     @Test func aRowsAnchorIsItsTopInThePanel() throws {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
@@ -186,6 +187,7 @@ struct MenuBarViewLayoutTests {
         let lastTop = scroll.anchor(for: last)
         panel.scrollMiddle(to: 100)
         #expect(scroll.anchor(for: last) == lastTop - 100)
+        #expect(scroll.anchor(for: .subscriptions) == subscriptions)
     }
 }
 
@@ -321,20 +323,41 @@ struct PanelMiddleTests {
     }
 
     /// The large provider's groups unfolded on a 13" screen take the panel to its cap, and
-    /// the middle scrolls them.
+    /// only the group list scrolls them: from under 代理组 to the middle's end, while 订阅
+    /// and 代理组 stay put.
     @Test func manyGroupsUnfoldedScrollInsideTheMiddle() throws {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
         model.isGroupsExpanded = true
         let screen = TestScreen.thirteenInch
         #expect(screen.visibleFrame.height == 830)
-        let panel = PanelHarness(model: model, maxHeight: screen.cap)
+        let scroll = MiddleScrollState()
+        let panel = PanelHarness(model: model, maxHeight: screen.cap, scroll: scroll)
         #expect(panel.reports.last == screen.cap)
+        #expect(panel.scrollViews.count == 1)
         let scrollView = try #require(panel.scrollViews.first)
         let document = try #require(scrollView.documentView)
         #expect(document.frame.height > scrollView.contentView.bounds.height + 200)
         let middle = try #require(panel.parts[.middle])
-        #expect(abs(scrollView.contentView.bounds.height - middle.height) <= 1)
+        let fixedRows = PanelMiddle.verticalPadding + 2 * PanelMetrics.rowHeight
+        #expect(abs(scrollView.contentView.bounds.height - (middle.height - fixedRows)) <= 1)
+        let subscriptions = scroll.anchor(for: .subscriptions)
+        panel.scrollMiddle(to: 200)
+        #expect(scroll.anchor(for: .subscriptions) == subscriptions)
+        let groupsRow = try rowCenter(1, in: panel)
+        panel.click(at: groupsRow)
+        #expect(!model.isGroupsExpanded)
+    }
+
+    /// In 全局 and 直连 nothing in the middle scrolls.
+    @Test(arguments: [OutboundMode.global, .direct])
+    func nothingScrollsOutsideRule(_ mode: OutboundMode) {
+        let model = MenuBarModel(platform: .mock())
+        model.scenario = .manyGroups
+        model.isGroupsExpanded = true
+        model.mode = mode
+        let panel = PanelHarness(model: model)
+        #expect(panel.scrollViews.isEmpty)
     }
 
     /// A click on a group opens its flyout anchored at the row's top, where the flyout puts

@@ -67,6 +67,7 @@ public struct MenuBarView: View {
             .frame(maxHeight: maxHeight)
             .animation(motion, value: model.mode)
             .animation(motion, value: model.isGroupsExpanded)
+            .onChange(of: model.settingsRequests) { showSettings() }
             .coordinateSpace(.named(PanelSurface.coordinateSpace))
             // The content's height, up to the cap, whatever height the window offers.
             .fixedSize(horizontal: false, vertical: true)

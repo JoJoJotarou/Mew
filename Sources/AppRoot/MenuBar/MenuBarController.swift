@@ -11,8 +11,10 @@ import SwiftUI
 /// as the panel may get on this screen, and the panel sits at its top over transparent
 /// room: resizing a window from the top moves its content for a frame, which reads as the
 /// panel jumping; inside a fixed window, SwiftUI animates every expand and collapse
-/// smoothly. A flyout gets a new window, sized and placed before it shows; swapping one
-/// fades the old window out where it is.
+/// smoothly. The flyout has one window and hosting view for the controller's lifetime,
+/// sized, placed and given its content while hidden, before each flyout shows: creating
+/// them per flyout cost most of an open. Swapping flyouts hides the window, moves it and
+/// shows the new one, which fades in; closing one fades it out where it is.
 @MainActor
 public final class MenuBarController: NSObject {
     private let model: MenuBarModel
@@ -30,14 +32,28 @@ public final class MenuBarController: NSObject {
     private var panelHeight: CGFloat = 0
     private var placement: PanelPlacement?
     private var isOpen = false
+    /// The open flyout; nil while none shows, even as the last one fades out.
     private var flyout: Flyout?
+    /// The flyout fading out after a close; its fade's end hides the window, unless
+    /// another flyout took the window meanwhile.
+    private var fadingFlyout: Flyout?
+    private let flyoutPanel = MenuBarPanel()
+    private let flyoutHost: PanelHostingView<FlyoutRoot> = {
+        let view = PanelHostingView(rootView: FlyoutRoot())
+        // `showFlyout` sizes the window; the content's ideal size must not.
+        view.sizingOptions = []
+        return view
+    }()
+    /// Counts the flyouts shown, so each one's content has its own identity.
+    private var flyoutCount = 0
     /// Off in tests: windows are placed and sized, never put on screen.
     var showsWindows = true
+    /// ⌘Q; tests replace it.
+    var quit: () -> Void = { NSApp.terminate(nil) }
 
-    /// A flyout's window and what it shows.
+    /// One shown flyout: its list, where it sits and its fade.
     private final class Flyout {
         let detail: MenuBarModel.Detail
-        let window = MenuBarPanel()
         let presentation = FlyoutPresentation()
         let placement: FlyoutPlacement
         /// The flyout's laid-out height, without its shadow; less than its window's room
@@ -48,14 +64,6 @@ public final class MenuBarController: NSObject {
             self.detail = detail
             self.placement = placement
             height = placement.panelFrame.height
-        }
-
-        /// Takes the window off screen and drops its SwiftUI content. AppKit may keep an
-        /// ordered-out window alive; without its content, a closed flyout's rows no longer
-        /// follow the model.
-        func tearDown() {
-            window.orderOut(nil)
-            window.contentView = nil
         }
 
         /// The flyout itself in window coordinates; the rest of the window is transparent.
@@ -75,6 +83,7 @@ public final class MenuBarController: NSObject {
         self.model = model
         super.init()
         panel.contentView = hostingView
+        flyoutPanel.contentView = flyoutHost
         model.onDetailChange = { [weak self] in self?.detailChanged() }
     }
 
@@ -191,9 +200,14 @@ public final class MenuBarController: NSObject {
     // MARK: Flyout
 
     /// The flyout's window and where it sits, for tests.
-    var flyoutWindow: NSWindow? { flyout?.window }
+    var flyoutWindow: NSWindow? { flyout == nil ? nil : flyoutPanel }
     var flyoutPlacement: FlyoutPlacement? { flyout?.placement }
     var flyoutFrameInWindow: NSRect? { flyout?.frameInWindow }
+    /// The one flyout window, shown or not, for tests of its reuse.
+    var reusedFlyoutWindow: NSWindow { flyoutPanel }
+    /// Whether the flyout window's SwiftUI content is empty, as it is whenever no flyout
+    /// shows: a closed flyout's rows must not follow the model.
+    var flyoutContentIsEmpty: Bool { flyoutHost.rootView.flyout == nil }
     #if DEBUG
         /// For `PanelBenchmark`, which hovers rows through it.
         var flyoutPresentation: FlyoutPresentation? { flyout?.presentation }
@@ -204,16 +218,19 @@ public final class MenuBarController: NSObject {
     private func detailChanged() {
         let wanted = isOpen ? model.detail : nil
         guard wanted != flyout?.detail else { return }
-        closeFlyout(animated: true)
         if let wanted {
+            // A swap takes the window at once, like a macOS submenu.
+            closeFlyout(animated: false)
             showFlyout(wanted)
-        } else if isOpen, showsWindows {
-            panel.makeKey()
+        } else {
+            closeFlyout(animated: true)
+            if isOpen, showsWindows { panel.makeKey() }
         }
     }
 
-    /// Sizes and places a new window before it shows: its first item level with the row that
-    /// opened it, as tall as its list up to the cap. It takes the keyboard for its search.
+    /// Sizes and places the hidden window, then shows the flyout in it: its first item level
+    /// with the row that opened it, as tall as its list up to the cap. It takes the keyboard
+    /// for its search.
     private func showFlyout(_ detail: MenuBarModel.Detail) {
         guard let placement else {
             Log.menuBar.error("cannot show a flyout: the panel was never laid out")
@@ -230,36 +247,51 @@ public final class MenuBarController: NSObject {
                 visibleFrame: placement.visibleFrame
             )
         )
-        let hosting = PanelHostingView(
-            rootView: FlyoutView(
+        // The window never changes size or moves while it shows.
+        flyoutPanel.orderOut(nil)
+        fadingFlyout = nil
+        flyoutCount += 1
+        flyoutHost.rootView = FlyoutRoot(
+            flyout: FlyoutView(
                 model: model,
                 detail: detail,
                 placement: flyout.placement,
                 presentation: flyout.presentation,
                 heightChanged: { [weak flyout] height in flyout?.height = height },
                 dismiss: { [weak self] in self?.closePanel() }
-            )
+            ),
+            id: flyoutCount
         )
-        hosting.sizingOptions = []
-        flyout.window.contentView = hosting
-        flyout.window.setFrame(flyout.placement.windowFrame, display: false)
+        flyoutPanel.setFrame(flyout.placement.windowFrame, display: false)
+        flyoutPanel.ignoresMouseEvents = false
         self.flyout = flyout
-        if showsWindows { flyout.window.makeKeyAndOrderFront(nil) }
+        if showsWindows { flyoutPanel.makeKeyAndOrderFront(nil) }
     }
 
     /// Takes the flyout away: at once, or after it fades out where it is.
     private func closeFlyout(animated: Bool) {
         guard let closing = flyout else { return }
         flyout = nil
-        guard animated, closing.window.isVisible else {
-            closing.tearDown()
+        guard animated, flyoutPanel.isVisible else {
+            hideFlyoutWindow()
             return
         }
         // Clicks pass through it while it fades.
-        closing.window.ignoresMouseEvents = true
-        closing.presentation.dismiss {
-            closing.tearDown()
+        flyoutPanel.ignoresMouseEvents = true
+        fadingFlyout = closing
+        closing.presentation.dismiss { [weak self, weak closing] in
+            guard let self, let closing, fadingFlyout === closing else { return }
+            hideFlyoutWindow()
         }
+    }
+
+    /// Takes the window off screen and empties its SwiftUI content: AppKit keeps the
+    /// ordered-out window, and without its content a closed flyout's rows no longer follow
+    /// the model.
+    private func hideFlyoutWindow() {
+        fadingFlyout = nil
+        flyoutPanel.orderOut(nil)
+        flyoutHost.rootView = FlyoutRoot()
     }
 
     // MARK: Event monitors
@@ -291,7 +323,7 @@ public final class MenuBarController: NSObject {
         if let localKey = NSEvent.addLocalMonitorForEvents(
             matching: .keyDown,
             handler: { [weak self] event in
-                let isHandled = MainActor.assumeIsolated { self?.handleKey(event) ?? false }
+                let isHandled = MainActor.assumeIsolated { self?.handleKey(event, in: event.window) ?? false }
                 return isHandled ? nil : event
             }
         ) {
@@ -305,7 +337,7 @@ public final class MenuBarController: NSObject {
     /// another of the app's windows, it closes both. Returns whether the click must not
     /// reach the window: it landed in transparent room.
     func handleClick(in window: NSWindow?, at point: NSPoint) -> Bool {
-        if let flyout, window === flyout.window {
+        if let flyout, window === flyoutPanel {
             guard !flyout.frameInWindow.contains(point) else { return false }
             closePanel()
             return true
@@ -329,13 +361,24 @@ public final class MenuBarController: NSObject {
         monitors.removeAll()
     }
 
-    /// Keys typed in the panel or its flyout: Esc steps back; debug builds also switch
-    /// chart, material and state from the keyboard. Anything else reaches the key window,
-    /// so typing goes to the flyout's search field while it is open.
-    private func handleKey(_ event: NSEvent) -> Bool {
-        guard event.window === panel || (flyout != nil && event.window === flyout?.window) else { return false }
+    /// Keys typed in the panel or its flyout: Esc steps back; ⌘, and ⌘Q act as their rows
+    /// in the bottom menu (`PanelShortcut`); debug builds also switch chart, material and
+    /// state from the keyboard. Anything else reaches the key window, so typing goes to the
+    /// flyout's search field while it is open.
+    func handleKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard window === panel || (flyout != nil && window === flyoutPanel) else { return false }
         if event.keyCode == 53 {  // Escape
             escape()
+            return true
+        }
+        if let shortcut = PanelShortcut(
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers, modifierFlags: event.modifierFlags)
+        {
+            switch shortcut {
+            // The panel opens Settings, as its 设置… row does.
+            case .settings: model.requestSettings()
+            case .quit: quit()
+            }
             return true
         }
         #if DEBUG
@@ -362,7 +405,7 @@ public final class MenuBarController: NSObject {
 
     // MARK: Status icon
 
-    /// Redraws the icon whenever the update or core state changes.
+    /// Redraws the icon whenever the core state changes.
     private func observeStatus() {
         withObservationTracking {
             updateIcon()
@@ -373,12 +416,26 @@ public final class MenuBarController: NSObject {
 
     private func updateIcon() {
         guard let button = statusItem?.button else { return }
-        guard let image = StatusIcon.image(showsDot: model.availableUpdate != nil) else {
+        guard let image = StatusIcon.image() else {
             Log.menuBar.fault("SF Symbol \(StatusIcon.symbolName, privacy: .public) is missing")
             button.title = "Mew"
             return
         }
         button.image = image
         button.appearsDisabled = !model.isCoreRunning
+    }
+}
+
+/// The flyout window's content: the open flyout, or nothing while none shows. `id` gives
+/// each flyout its own identity, so none inherits the last one's state (its scroll, its
+/// search, its fade-in).
+struct FlyoutRoot: View {
+    var flyout: FlyoutView?
+    var id = 0
+
+    var body: some View {
+        if let flyout {
+            flyout.id(id)
+        }
     }
 }

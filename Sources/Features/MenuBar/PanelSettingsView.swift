@@ -39,6 +39,9 @@ public struct PanelSettingsView: View {
                     } label: {
                         Text("Prototype State", bundle: .module)
                     }
+                    Toggle(isOn: $model.isTunHelperApproved) {
+                        Text("TUN Helper Approved", bundle: .module)
+                    }
                     Picker(selection: $model.heroTextTreatment) {
                         ForEach(HeroTextTreatment.allCases, id: \.self) { treatment in
                             PanelAppearanceNames.name(of: treatment).tag(treatment)
@@ -50,7 +53,7 @@ public struct PanelSettingsView: View {
                     Text("Debug", bundle: .module)
                 } footer: {
                     Text(
-                        "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃7 prototype state.",
+                        "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state.",
                         bundle: .module
                     )
                     .font(.caption)
@@ -91,7 +94,6 @@ enum PanelAppearanceNames {
         case .normal: Text("Normal", bundle: .module)
         case .updateAvailable: Text("Update Available", bundle: .module)
         case .portConflict: Text("Port Conflict", bundle: .module)
-        case .tunPendingApproval: Text("TUN Awaiting Approval", bundle: .module)
         case .manyGroups: Text("Many Groups and Subscriptions", bundle: .module)
         case .idle: Text("Idle", bundle: .module)
         #if DEBUG

@@ -1,5 +1,5 @@
 #if DEBUG
-    /// A provider far larger than any real one (`.stress`, ⌃7), for measuring the panel's
+    /// A provider far larger than any real one (`.stress`, ⌃6), for measuring the panel's
     /// lists: 2000 nodes, a main group of 1000, 40 groups, 30 subscriptions. Built from a
     /// fixed seed, so every run lists the same names, types and delays. All names are
     /// synthetic.

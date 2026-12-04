@@ -8,11 +8,13 @@ import SwiftUI
 ///     内核          ›
 ///     ─────────────
 ///     检查更新…  1.2.0
-///     设置…
+///     设置…        ⌘,
 ///     ─────────────
-///     退出 Mew
+///     退出 Mew     ⌘Q
 ///
-/// Its height never changes (`height`), so only the middle grows, shrinks or scrolls.
+/// A row's trailing accessory (the submenu chevron, the available version, a keyboard
+/// shortcut) ends at the trailing gutter, like a macOS menu's. Its height never changes
+/// (`height`), so only the middle grows, shrinks or scrolls.
 struct BottomMenu: View {
     let model: MenuBarModel
     let checkForUpdates: () -> Void
@@ -49,7 +51,8 @@ struct BottomMenu: View {
                     RowIcon(systemName: "arrow.down.circle")
                 } title: {
                     Text("Check for Updates…", bundle: .module).font(PanelFont.row)
-                } value: {
+                }
+                .overlay(alignment: .trailing) {
                     if let version = model.availableUpdate {
                         PanelBadge(text: Text(verbatim: version), tone: .accent)
                     }
@@ -57,9 +60,9 @@ struct BottomMenu: View {
             }
             .buttonStyle(PanelRowButtonStyle())
             .accessibilityValue(model.availableUpdate.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
-            menuRow("gearshape", Text("Settings…", bundle: .module), action: openSettings)
+            menuRow("gearshape", Text("Settings…", bundle: .module), shortcut: .settings, action: openSettings)
             divider
-            menuRow("power", Text("Quit Mew", bundle: .module), action: quit)
+            menuRow("power", Text("Quit Mew", bundle: .module), shortcut: .quit, action: quit)
         }
         .padding(.vertical, Self.verticalPadding)
         .frame(height: Self.height, alignment: .top)
@@ -75,12 +78,19 @@ struct BottomMenu: View {
             .padding(.vertical, Self.dividerSpacing)
     }
 
-    private func menuRow(_ icon: String, _ title: Text, action: @escaping () -> Void) -> some View {
+    private func menuRow(_ icon: String, _ title: Text, shortcut: PanelShortcut, action: @escaping () -> Void)
+        -> some View
+    {
         Button(action: action) {
             ListRow {
                 RowIcon(systemName: icon)
             } title: {
                 title.font(PanelFont.row)
+            }
+            .overlay(alignment: .trailing) {
+                Text(verbatim: shortcut.label)
+                    .font(PanelFont.row)
+                    .foregroundStyle(.secondary)
             }
         }
         .buttonStyle(PanelRowButtonStyle())
@@ -100,6 +110,35 @@ struct BottomMenu: View {
             }
         }
         .buttonStyle(PanelRowButtonStyle(isOpen: model.detail == detail))
+    }
+}
+
+/// The keys that act while the panel is open, as a macOS menu's key equivalents would:
+/// the bottom menu shows each on its row, and `MenuBarController` handles them in the
+/// panel and its flyout.
+public enum PanelShortcut: CaseIterable, Sendable {
+    /// ⌘, opens Settings.
+    case settings
+    /// ⌘Q quits Mew.
+    case quit
+
+    /// The key pressed with ⌘.
+    var key: String {
+        switch self {
+        case .settings: ","
+        case .quit: "q"
+        }
+    }
+
+    /// As a macOS menu shows it.
+    var label: String { "⌘" + key.uppercased() }
+
+    /// The shortcut a key press makes: ⌘ alone (Caps Lock aside) with its key.
+    public init?(charactersIgnoringModifiers characters: String?, modifierFlags: NSEvent.ModifierFlags) {
+        let flags = modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        guard flags == .command, let characters else { return nil }
+        guard let shortcut = Self.allCases.first(where: { $0.key == characters.lowercased() }) else { return nil }
+        self = shortcut
     }
 }
 
