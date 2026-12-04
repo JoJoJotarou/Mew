@@ -545,16 +545,6 @@
         }
       }
     },
-    "No active traffic" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂无流量"
-          }
-        }
-      }
-    },
     "No matching nodes" : {
       "localizations" : {
         "zh-Hans" : {
@@ -705,12 +695,12 @@
         }
       }
     },
-    "Quit the other app or pick another port." : {
+    "Quit the app using the port, or change it in Settings." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "退出占用该端口的程序，或换一个端口。"
+            "value" : "退出占用该端口的程序，或在设置里换端口"
           }
         }
       }
@@ -811,16 +801,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按名称排序"
-          }
-        }
-      }
-    },
-    "Standby route ready" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "备选路线待命"
           }
         }
       }

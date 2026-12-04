@@ -271,7 +271,7 @@ struct MenuBarModelTests {
         #expect(model.globalSelection == "🇭🇰【亚洲】香港03丨IEPL【1.5x】")
     }
 
-    @Test func idleScenarioShowsStandbyRouteWithoutTraffic() {
+    @Test func idleScenarioShowsStandbyRouteWithoutTraffic() throws {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .idle
         #expect(model.isIdle)
@@ -279,7 +279,14 @@ struct MenuBarModelTests {
         #expect(model.activeExits.isEmpty)
         #expect(model.mapRoutes.count == 1)
         #expect(model.mapRoutes.first?.style == .standby)
-        #expect(HeroHeadline.resolve(for: model) == .idle(hasStandby: true))
+        // The hero names the exit standing ready, with no share: the 0 B/s says it is idle.
+        let standby = try #require(model.standbyExit)
+        guard case .exits(let title, let share, _) = HeroHeadline.resolve(for: model) else {
+            Issue.record("idle hero has no exit title")
+            return
+        }
+        #expect(title == ProxyName.string(standby.name))
+        #expect(share == nil)
     }
 
     /// A node flyout belongs to its mode: switching closes it and its search. The

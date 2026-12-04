@@ -86,7 +86,7 @@ struct HeroView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .trackObstacle(.title, in: $measuredRects)
-                    Text("Quit the other app or pick another port.", bundle: .module)
+                    Text("Quit the app using the port, or change it in Settings.", bundle: .module)
                         .font(PanelFont.detail)
                         .foregroundStyle(PanelColor.heroSecondary)
                         .lineLimit(1)
@@ -96,23 +96,6 @@ struct HeroView: View {
                 .layoutPriority(1)
             case .direct:
                 EmptyView()
-            case .idle(let hasStandby):
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("No active traffic", bundle: .module)
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(PanelColor.heroSecondary)
-                        .lineLimit(1)
-                        .trackObstacle(.title, in: $measuredRects)
-                    if hasStandby {
-                        Text("Standby route ready", bundle: .module)
-                            .font(PanelFont.detail)
-                            .foregroundStyle(PanelColor.heroSecondary)
-                            .lineLimit(1)
-                            .trackObstacle(.subtitle, in: $measuredRects)
-                    }
-                }
-                .padding(.top, 2)
-                .layoutPriority(1)
             case .exits(let title, let share, let subtitle):
                 VStack(alignment: .leading, spacing: 2) {
                     HeroTitle(title: title, share: share)
@@ -232,22 +215,13 @@ struct HeroView: View {
         switch headline {
         case .stopped(let port):
             let title = String(localized: "Port \(String(port)) is in use", bundle: .module)
-            let sub = String(localized: "Quit the other app or pick another port.", bundle: .module)
+            let sub = String(localized: "Quit the app using the port, or change it in Settings.", bundle: .module)
             rects[.title] = CGRect(
                 x: gutter, y: 31, width: min(textWidth(title, size: 19, weight: .semibold), maxLeftW), height: 23)
             rects[.subtitle] = CGRect(
                 x: gutter, y: 57, width: min(textWidth(sub, size: 12, weight: .regular), maxLeftW), height: 15)
         case .direct:
             break
-        case .idle(let hasStandby):
-            let title = String(localized: "No active traffic", bundle: .module)
-            rects[.title] = CGRect(
-                x: gutter, y: 33, width: min(textWidth(title, size: 17, weight: .medium), maxLeftW), height: 21)
-            if hasStandby {
-                let sub = String(localized: "Standby route ready", bundle: .module)
-                rects[.subtitle] = CGRect(
-                    x: gutter, y: 56, width: min(textWidth(sub, size: 12, weight: .regular), maxLeftW), height: 15)
-            }
         case .exits(let title, let share, let subtitle):
             let line = share.map { "\(title) · \($0)" } ?? title
             rects[.title] = CGRect(
@@ -373,8 +347,9 @@ struct HeroSubtitleLine: View {
 enum HeroHeadline: Equatable {
     case stopped(port: Int)
     case direct
-    case idle(hasStandby: Bool)
     /// `share` is the top exit's share of the traffic, in 规则, kept whole beside its name.
+    /// While idle there is no share: the title is the exit standing ready, and the speeds'
+    /// 0 B/s says it is idle.
     case exits(title: String, share: String? = nil, subtitle: [HeroSubtitlePart] = [])
 
     var isStopped: Bool {
@@ -391,7 +366,6 @@ enum HeroHeadline: Equatable {
         switch self {
         case .stopped: true
         case .direct: false
-        case .idle(let hasStandby): hasStandby
         case .exits(_, _, let subtitle): !subtitle.isEmpty
         }
     }
@@ -402,9 +376,6 @@ enum HeroHeadline: Equatable {
         }
         if model.mode == .direct {
             return .direct
-        }
-        if model.isIdle {
-            return .idle(hasStandby: model.standbyExit != nil)
         }
         switch model.mode {
         case .direct:
@@ -419,7 +390,7 @@ enum HeroHeadline: Equatable {
     private static func resolveRule(model: MenuBarModel) -> HeroHeadline {
         let exits = model.activeExits
         guard let top = exits.first else {
-            return .idle(hasStandby: model.standbyExit != nil)
+            return resolveRuleStandby(model: model)
         }
         let topName = top.isDirect ? String(localized: "Direct", bundle: .module) : ProxyName.string(top.name)
 
@@ -445,6 +416,21 @@ enum HeroHeadline: Equatable {
                 .text(String(localized: "\(measured.placeName) data center · \(measured.ip)", bundle: .module)))
         }
         return .exits(title: topName, share: percent(top.share), subtitle: parts)
+    }
+
+    /// 规则 while idle: the exit standing ready, read like a busy top exit but with no share.
+    /// With none (the main group picks 直连), the title stays empty, as in 直连 mode.
+    private static func resolveRuleStandby(model: MenuBarModel) -> HeroHeadline {
+        guard let standby = model.standbyExit else { return .direct }
+        var parts: [HeroSubtitlePart] = []
+        if !standby.via.isEmpty {
+            let hopNames = standby.via.map(ProxyName.string).joined(separator: " → ")
+            parts.append(.text(String(localized: "via \(hopNames)", bundle: .module)))
+        }
+        if let badge = anomalyBadge(for: model.exitLocation(of: standby.name)) {
+            parts.append(.text(badge))
+        }
+        return .exits(title: ProxyName.string(standby.name), subtitle: parts)
     }
 
     /// Leads with the measured exit facts the checked proxy row below does not carry.
