@@ -22,10 +22,14 @@ public struct FlyoutView: View {
 
     /// How far it slides out from the main panel as it appears.
     public static let slideDistance: CGFloat = 4
-    /// A swap's lists, inside the gliding card: the old one fades out quickly, then the new
-    /// one fades in, both within the card's glide (`PanelMotion.expand`, 0.25 s).
-    static let listOut = Animation.easeIn(duration: 0.08)
-    static let listIn = Animation.easeOut(duration: 0.14).delay(0.08)
+    /// A swap's lists, inside the gliding card: the old one blurs away, the new one comes
+    /// into focus, both within the card's glide (`PanelMotion.expand`, 0.25 s). They overlap
+    /// only while both are faint and blurred: two sharp lists on top of each other read as
+    /// a muddle, and a gap between them as a blink.
+    static let listOut = Animation.easeOut(duration: 0.12)
+    static let listIn = Animation.easeOut(duration: 0.18).delay(0.06)
+    static let listFade = AnyTransition.modifier(
+        active: ListFade(blur: 6, opacity: 0), identity: ListFade(blur: 0, opacity: 1))
 
     /// `heightChanged` reports the open list's laid-out height; `dismiss` closes the panel,
     /// for a submenu action that hands over to another app.
@@ -92,12 +96,10 @@ public struct FlyoutView: View {
                 heightChanged(height)
             }
             .id(detail)
-            // Fade through, never a cross-fade: two lists of names on top of each other
-            // read as a muddle. The old list goes first, the new one comes in once it has.
             .transition(
                 .asymmetric(
-                    insertion: .opacity.animation(Self.listIn),
-                    removal: .opacity.animation(Self.listOut)))
+                    insertion: Self.listFade.animation(Self.listIn),
+                    removal: Self.listFade.animation(Self.listOut)))
         }
         .frame(width: PanelMetrics.flyoutWidth, height: presentation.height, alignment: .top)
         .panelChrome(material: model.material, isDark: colorScheme == .dark)
@@ -113,9 +115,19 @@ public struct FlyoutView: View {
     }
 }
 
+/// A list on its way in or out of the card on a swap.
+private struct ListFade: ViewModifier {
+    let blur: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+        content.blur(radius: blur).opacity(opacity)
+    }
+}
+
 /// What the flyout window shows: the open list, where its card goes and whether it shows.
-/// The card fades (and slides) in on a first `show`, glides on a swap while its lists fade
-/// through, and fades out on `dismiss`, after which it holds no list. A hidden card is not
+/// The card fades (and slides) in on a first `show`, glides on a swap while its lists blur
+/// across, and fades out on `dismiss`, after which it holds no list. A hidden card is not
 /// in the view at all, so nothing of it follows the model.
 @Observable
 public final class FlyoutPresentation {
@@ -181,7 +193,7 @@ public final class FlyoutPresentation {
 
     /// Shows `detail` at `placement`. With no card yet, it is put there at once and fades
     /// in; otherwise (a swap, or a card still fading out) the card glides to its new place
-    /// and height and the lists fade through inside it.
+    /// and height and the lists blur across inside it.
     public func show(_ detail: MenuBarModel.Detail, at placement: FlyoutPlacement) {
         generation += 1
         guard self.detail != nil else {
