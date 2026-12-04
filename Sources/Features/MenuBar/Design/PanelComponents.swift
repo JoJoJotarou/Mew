@@ -15,13 +15,18 @@ struct Hairline: View {
 /// hover and press, like a menu item. `isOpen` keeps the pressed highlight on while the
 /// row's flyout is showing, like a menu item whose submenu is open. `isHovered` overrides
 /// the row's own hover tracking when an enclosing view tracks the row and an overlaid
-/// control together.
+/// control together. `isSelected` marks a flyout's current pick: the same shape stays on
+/// in the system accent's soft wash (`PanelColor.selection`), a touch stronger under the
+/// pointer, instead of the grey.
 struct PanelRowButtonStyle: ButtonStyle {
     var isOpen = false
     var isHovered: Bool?
+    var isSelected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        RowHighlight(isPressed: configuration.isPressed, isOpen: isOpen, externalHover: isHovered) {
+        RowHighlight(
+            isPressed: configuration.isPressed, isOpen: isOpen, isSelected: isSelected, externalHover: isHovered
+        ) {
             configuration.label
         }
     }
@@ -30,6 +35,7 @@ struct PanelRowButtonStyle: ButtonStyle {
 private struct RowHighlight<Content: View>: View {
     let isPressed: Bool
     let isOpen: Bool
+    let isSelected: Bool
     let externalHover: Bool?
     @ViewBuilder let content: Content
     @State private var isHovered = false
@@ -37,7 +43,9 @@ private struct RowHighlight<Content: View>: View {
 
     var body: some View {
         let hovered = externalHover ?? isHovered
-        let showsHighlight = isEnabled && (hovered || isPressed || isOpen)
+        let isActive = hovered || isPressed || isOpen
+        let showsSelection = isEnabled && isSelected
+        let showsHighlight = isEnabled && (isActive || isSelected)
         let row =
             content
             .padding(.horizontal, PanelMetrics.gutter)
@@ -45,7 +53,11 @@ private struct RowHighlight<Content: View>: View {
             .background {
                 if showsHighlight {
                     RoundedRectangle(cornerRadius: PanelMetrics.rowCornerRadius, style: .continuous)
-                        .fill(isPressed || isOpen ? PanelColor.fillStrong : PanelColor.fill)
+                        .fill(
+                            showsSelection
+                                ? (isActive ? PanelColor.selectionHovered : PanelColor.selection)
+                                : (isPressed || isOpen ? PanelColor.fillStrong : PanelColor.fill)
+                        )
                         .padding(.horizontal, PanelMetrics.highlightInset)
                 }
             }

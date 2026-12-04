@@ -40,6 +40,25 @@ struct SubscriptionTests {
         #expect(badge(noUsage) == nil)
     }
 
+    /// The flyout colours a plan's end and its ring with the badge's thresholds: its date
+    /// orange within 7 days and red once it ended; its ring orange at 10% left or less and
+    /// red with nothing left.
+    @Test func alertsUseTheBadgeThresholds() throws {
+        func usage(_ subscription: Subscription) throws -> Subscription.Usage { try #require(subscription.usage) }
+        #expect(try usage(subscription()).expiryAlert(now: .zero) == nil)
+        #expect(try usage(subscription(expiresIn: day * 7 + .seconds(1))).expiryAlert(now: .zero) == nil)
+        #expect(try usage(subscription(expiresIn: day * 7)).expiryAlert(now: .zero) == .warning)
+        #expect(try usage(subscription(expiresIn: .seconds(1))).expiryAlert(now: .zero) == .warning)
+        #expect(try usage(subscription(expiresIn: .zero)).expiryAlert(now: .zero) == .critical)
+        #expect(try usage(subscription(expiresIn: day)).expiryAlert(now: day * 2) == .critical)
+        #expect(try usage(subscription(used: 89.9)).trafficAlert == nil)
+        #expect(try usage(subscription(used: 90)).trafficAlert == .warning)
+        #expect(try usage(subscription(used: 99.9)).trafficAlert == .warning)
+        #expect(try usage(subscription(used: 100)).trafficAlert == .critical)
+        #expect(try usage(subscription(used: 120)).trafficAlert == .critical)
+        #expect(try abs(usage(subscription(used: 38.2)).fractionUsed - 0.382) < 1e-9)
+    }
+
     /// The prototype's subscriptions show every state: healthy (current), failed, updating,
     /// expiring, nearly used up.
     @Test func thePrototypeHasEveryState() {
@@ -98,13 +117,10 @@ struct SubscriptionTests {
         model.toggleDetail(.subscriptions, anchor: 0)
         let flyout = FlyoutHarness(
             model: model, detail: .subscriptions, maxHeight: TestScreen.thirteenInch.cap, hovering: "机场 B")
-        // 机场 B is the second entry; its ↻ sits at the end of its status, before the
-        // selection slot.
+        // 机场 B is the second entry; its ↻ ends its first line at the trailing gutter.
         let entryTop = DetailList.firstRowTop + PanelMetrics.twoLineRowHeight
         let lineMid = entryTop + PanelMetrics.twoLineVerticalPadding + PanelMetrics.firstLineHeight / 2
-        let refresh =
-            PanelMetrics.flyoutWidth - PanelMetrics.gutter - PanelMetrics.selectionColumn - PanelMetrics.statusSpacing
-            - 6
+        let refresh = PanelMetrics.flyoutWidth - PanelMetrics.gutter + RowActionButton.outset - RowActionButton.size / 2
         flyout.click(at: CGPoint(x: refresh, y: lineMid))
         #expect(model.updatingSubscriptionIDs.contains("机场 B"))
         #expect(model.currentSubscriptionID == PrototypeData.subscriptionName)

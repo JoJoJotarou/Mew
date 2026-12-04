@@ -158,13 +158,14 @@ struct MemberRowActions {
 
 /// One proxy to pick, in a group or in 全局, in a flyout's row (`FlyoutRow`):
 ///
-///     🇭🇰【亚洲】香港01丨直连                 86 ms ⓥ
-///     Shadowsocks · UDP
+///     🇭🇰【亚洲】香港01丨直连
+///     Shadowsocks · UDP                       📌 86 ms
 ///
 /// The name verbatim from the gutter; the second line is the node's type as mihomo
 /// reports it, or how a member that is a group picks and where it leads. No flag or rate
-/// is pulled out of the name. The status area: a pin on the node a person fixed in a
-/// url-test or fallback group, the delay, and the selection slot.
+/// is pulled out of the name. The status area, centred on the row at the trailing
+/// gutter: a pin on the node a person fixed in a url-test or fallback group, then the
+/// delay. The current pick has the accent highlight and its name in the emphasis weight.
 ///
 /// Under the pointer, a bolt replaces a node's delay and tests just this node; it sits
 /// over the row, so its click never picks. While the node is under test, a spinner takes
@@ -205,7 +206,7 @@ struct MemberRow: View, Equatable {
         Button {
             actions.select(name)
         } label: {
-            FlyoutRow(isSelected: isSelected) {
+            FlyoutRow {
                 ProxyName.text(name)
                     .font(isSelected ? PanelFont.rowEmphasis : PanelFont.row)
             } caption: {
@@ -214,9 +215,9 @@ struct MemberRow: View, Equatable {
                 delay(showsTest: showsTest)
             }
         }
-        .buttonStyle(PanelRowButtonStyle(isHovered: showsHover))
+        .buttonStyle(PanelRowButtonStyle(isHovered: showsHover, isSelected: isSelected))
         .disabled(!isSelectable)
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .trailing) {
             if showsTest {
                 RowActionButton(systemName: Self.testIcon, label: Text("Test delay", bundle: .module)) {
                     actions.test(name)
@@ -250,7 +251,7 @@ struct MemberRow: View, Equatable {
         }
         .frame(
             width: PanelMetrics.latencyColumn + (isPinned ? PinMark.width + PinMark.spacing : 0),
-            height: PanelMetrics.firstLineHeight, alignment: .trailing)
+            alignment: .trailing)
     }
 
     #if DEBUG
@@ -279,11 +280,13 @@ struct PinMark: View {
 
 /// A node flyout's top row, level with the row that opened it: the search field, which
 /// fills the row, then two small buttons: the sort order, which each click moves on, and a
-/// delay test of every node in the list. It spans the rows' names and status areas: from
-/// the gutter to the trailing gutter.
+/// delay test of every node the list shows, disabled while it shows none. It spans the
+/// rows' names and status areas: from the gutter to the trailing gutter.
 struct NodeToolbar: View {
     @Bindable var model: MenuBarModel
     let detail: MenuBarModel.Detail
+    /// Whether the list shows a node to test (`MenuBarModel.listedNodeCount`).
+    let canTestAll: Bool
 
     var body: some View {
         HStack(spacing: 4) {
@@ -304,34 +307,41 @@ struct NodeToolbar: View {
             ) {
                 model.testAll(in: detail)
             }
+            .disabled(!canTestAll)
         }
         .padding(.leading, PanelMetrics.gutter)
         .padding(.trailing, PanelMetrics.gutter - RowActionButton.outset)
     }
 }
 
-/// The line pinned under a node flyout's list, from the gutter like the names: how the group picks,
-/// how many nodes it has, whether one is pinned, and the order. It never scrolls. When it
-/// is too long, the way the group picks gives way first.
+/// The line pinned under a node flyout's list, between the gutters like the rows: on the
+/// left how the group picks, how many nodes it has (or how many match the search) and
+/// whether one is pinned; on the right the order. It never scrolls. When it is too long,
+/// the way the group picks gives way first.
 struct NodeFooterView: View {
     let footer: MenuBarModel.NodeFooter
 
     static let height: CGFloat = 16
 
     var body: some View {
-        let segments = footer.segments
+        let leading = footer.leading
         HStack(spacing: 0) {
-            Text(verbatim: segments[0])
+            Text(verbatim: leading[0])
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Text(verbatim: " · " + segments.dropFirst().joined(separator: " · "))
+            Text(verbatim: " · " + leading.dropFirst().joined(separator: " · "))
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
+            Spacer(minLength: PanelMetrics.columnSpacing)
+            Text(verbatim: footer.trailing)
                 .lineLimit(1)
                 .fixedSize()
                 .layoutPriority(1)
         }
         .font(PanelFont.caption)
         .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .monospacedDigit()
         .frame(height: Self.height)
         .padding(.horizontal, PanelMetrics.gutter)
         .accessibilityElement(children: .ignore)

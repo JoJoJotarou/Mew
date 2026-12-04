@@ -173,3 +173,28 @@ enum SubscriptionBadge: Equatable {
         return nil
     }
 }
+
+/// How urgent a subscription's plan end or traffic is: the colour of its expiry date and
+/// of its usage ring in the subscription flyout. The thresholds are the badge's.
+enum SubscriptionAlert: Equatable {
+    /// Ends within `SubscriptionBadge.expiryWarning`, or `lowTrafficFraction` or less left.
+    case warning
+    /// Ended, or no traffic left.
+    case critical
+}
+
+extension Subscription.Usage {
+    func expiryAlert(now: Duration) -> SubscriptionAlert? {
+        let left = expiresAt - now
+        if left <= .zero { return .critical }
+        return left <= SubscriptionBadge.expiryWarning ? .warning : nil
+    }
+
+    var trafficAlert: SubscriptionAlert? {
+        if fractionLeft <= 0 { return .critical }
+        return fractionLeft <= SubscriptionBadge.lowTrafficFraction ? .warning : nil
+    }
+
+    /// The share of the traffic used, 0...1.
+    var fractionUsed: Double { 1 - fractionLeft }
+}

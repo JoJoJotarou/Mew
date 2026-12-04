@@ -148,6 +148,37 @@ struct NodeFlyoutTests {
         #expect(silent.allSatisfy { model.latency(of: $0) == .timeout })
     }
 
+    /// The test button tests what the list shows: during a search only the matching nodes,
+    /// and it is disabled, so a click does nothing, while the list shows no node to test.
+    @Test func testAllTestsOnlyTheNodesTheSearchShows() async throws {
+        let clock = MockClock()
+        let model = MenuBarModel(platform: .mock(clock: clock))
+        let detail = MenuBarModel.Detail.group(ai)
+        model.toggleDetail(detail, anchor: 0)
+        model.memberQuery = "日本"
+        let matches = model.listedMembers(of: detail).filter(model.isNode)
+        #expect(matches.count > 1 && matches.count < 26)
+        #expect(model.listedNodeCount(of: detail) == matches.count)
+        model.testAll(in: detail)
+        #expect(model.testingNodes == Set(matches))
+        await clock.waitForSleepers(1)
+        clock.advance(by: PrototypeData.testTimeout)
+        await wait { !model.isTestingAll }
+        #expect(!model.isTestingAll && model.testingNodes.isEmpty)
+
+        // Nothing matches; then in 流媒体 only DIRECT does: nothing to test either way.
+        for (detail, query) in [(detail, "火星"), (.group(streaming), "DIRECT")] {
+            if model.detail != detail { model.toggleDetail(detail, anchor: 0) }
+            model.memberQuery = query
+            #expect(model.listedMembers(of: detail).count == (query == "DIRECT" ? 1 : 0))
+            #expect(model.listedNodeCount(of: detail) == 0, "\(query)")
+            let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: TestScreen.thirteenInch.cap)
+            flyout.click(
+                at: CGPoint(x: Self.testAllButtonCenter, y: DetailList.firstRowTop + MemberSearchField.height / 2))
+            #expect(!model.isTestingAll && model.testingNodes.isEmpty, "\(query)")
+        }
+    }
+
     /// The row's bolt tests that node alone, and does not pick it.
     @Test func testingARowTestsOnlyThatNodeAndDoesNotSelectIt() async throws {
         let clock = MockClock()
@@ -178,7 +209,7 @@ struct NodeFlyoutTests {
         let flyout = FlyoutHarness(
             model: model, detail: detail, maxHeight: TestScreen.thirteenInch.cap, hovering: japan)
         let row = Self.rowTop(0)
-        flyout.click(at: CGPoint(x: Self.delayColumnCenter, y: row + Self.firstLineCenter))
+        flyout.click(at: CGPoint(x: Self.delayColumnCenter, y: row + Self.rowCenter))
         #expect(model.isTesting(japan))
         #expect(model.group(named: ai)?.selected == usNative)
         // The same row, off the bolt, picks it.
@@ -266,15 +297,43 @@ struct NodeFlyoutTests {
         #expect(model.footer(for: .menu(.core)) == nil)
     }
 
-    /// Its longest line, a pinned url-test group under 按延迟, still fits whole: nothing of
-    /// the type, count, pin or order is cut.
+    /// During a search the left side counts the nodes that match, out of all of them; a
+    /// group or DIRECT that matches is not a node. The order stays on the right.
+    @Test func theFooterCountsTheMatchesDuringASearch() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.memberQuery = "日本"
+        let matches = model.listedMembers(of: .group(ai)).filter(model.isNode).count
+        #expect(matches > 1 && matches < 26)
+        let footer = try #require(model.footer(for: .group(ai)))
+        #expect(footer.leading == ["Selector", "\(matches) of 26 nodes"])
+        #expect(footer.trailing == "Default order")
+        model.memberQuery = "火星"
+        #expect(model.footer(for: .group(ai))?.text == "Selector · 0 of 26 nodes · Default order")
+        model.memberQuery = "  "
+        #expect(model.footer(for: .group(ai))?.text == "Selector · 26 nodes · Default order")
+    }
+
+    /// A pinned url-test group under 按延迟, its longest line, fits whole between the
+    /// gutters with room between its sides: for a group of 126 nodes searched or not, and
+    /// for 1,126 without a search. Searched at 1,126, only the type gives way: the count,
+    /// pin and order still fit whole.
     @Test func theLongestFooterFitsItsLine() throws {
-        let room = PanelMetrics.flyoutWidth - 2 * PanelMetrics.gutter - PanelMetrics.titleInset
+        let room = PanelMetrics.flyoutWidth - 2 * PanelMetrics.gutter - PanelMetrics.columnSpacing
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
         for kind in [GroupKind.select, .urlTest, .fallback, .loadBalance] {
             for order in NodeOrder.allCases {
-                let footer = MenuBarModel.NodeFooter(kind: kind, nodeCount: 126, isPinned: kind.pins, order: order)
-                let width = (footer.text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width
-                #expect(width <= room, "\(footer.text): \(width) in \(room)")
+                for (nodeCount, matchCount) in [(126, nil), (126, 126), (1126, nil), (1126, 1126)] {
+                    let footer = MenuBarModel.NodeFooter(
+                        kind: kind, nodeCount: nodeCount, matchCount: matchCount, isPinned: kind.pins, order: order)
+                    let whole = width(footer.leading.joined(separator: " · ") + footer.trailing)
+                    let withoutType = width(
+                        " · " + footer.leading.dropFirst().joined(separator: " · ") + footer.trailing)
+                    if nodeCount < 1000 || matchCount == nil {
+                        #expect(whole <= room, "\(footer.text): \(whole) in \(room)")
+                    }
+                    #expect(withoutType <= room - 20, "\(footer.text): \(withoutType) in \(room)")
+                }
             }
         }
     }
@@ -379,7 +438,7 @@ struct NodeFlyoutTests {
         flyout.click(at: CGPoint(x: 120, y: Self.rowTop(0) + Self.firstLineCenter))
         #expect(model.group(named: balanced)?.selected == nil)
         #expect(!model.isTesting(hongKong))
-        flyout.click(at: CGPoint(x: Self.delayColumnCenter, y: Self.rowTop(0) + Self.firstLineCenter))
+        flyout.click(at: CGPoint(x: Self.delayColumnCenter, y: Self.rowTop(0) + Self.rowCenter))
         #expect(model.isTesting(hongKong))
         #expect(model.group(named: balanced)?.selected == nil)
     }
@@ -399,10 +458,9 @@ struct NodeFlyoutTests {
 
     // MARK: Geometry
 
-    /// The bolt on a hovered row: at the end of the delay, before the selection slot.
+    /// The bolt on a hovered row: at the end of the delay, at the trailing gutter.
     private static var delayColumnCenter: CGFloat {
-        PanelMetrics.flyoutWidth - PanelMetrics.gutter - PanelMetrics.selectionColumn - PanelMetrics.statusSpacing
-            + RowActionButton.outset - RowActionButton.size / 2
+        PanelMetrics.flyoutWidth - PanelMetrics.gutter + RowActionButton.outset - RowActionButton.size / 2
     }
 
     /// The toolbar ends where the rows' status areas end, at the trailing gutter.
@@ -420,4 +478,7 @@ struct NodeFlyoutTests {
     private static var firstLineCenter: CGFloat {
         PanelMetrics.twoLineVerticalPadding + PanelMetrics.firstLineHeight / 2
     }
+
+    /// Where a node row's status area sits: halfway down the row.
+    private static var rowCenter: CGFloat { PanelMetrics.twoLineRowHeight / 2 }
 }

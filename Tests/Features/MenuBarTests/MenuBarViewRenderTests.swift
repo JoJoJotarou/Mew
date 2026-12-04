@@ -317,8 +317,7 @@ struct MenuBarViewRenderTests {
         let member = MemberRow(name: "A【2x】", caption: "", latency: .milliseconds(80), isSelected: false)
         let memberSize = CGSize(width: size.width, height: PanelMetrics.twoLineRowHeight)
         let bitmap = try rasterize(onWhite(member, height: memberSize.height), size: memberSize, appearance: .aqua)
-        let memberLatencyLeading =
-            size.width - gutter - PanelMetrics.selectionColumn - PanelMetrics.statusSpacing - PanelMetrics.latencyColumn
+        let memberLatencyLeading = size.width - gutter - PanelMetrics.latencyColumn
         let memberMultiplierColumn = CGRect(
             x: memberLatencyLeading - PanelMetrics.columnSpacing - 30, y: 0, width: 30, height: memberSize.height)
         #expect(inkPixels(in: bitmap, rect: memberMultiplierColumn) == 0)
@@ -455,6 +454,17 @@ struct MenuBarViewRenderTests {
             name: "flyout-nodes-hover-\(theme.rawValue)")
     }
 
+    /// The pointer on the selected row: its accent highlight, a touch stronger, and the
+    /// bolt in place of its delay.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesHoverSelected(_ theme: Theme) throws {
+        let model = makeModel()
+        let selected = try #require(model.group(named: PrototypeData.mainGroupName)?.selected)
+        try renderFlyout(
+            model, opening: .group(PrototypeData.mainGroupName), hovering: selected, theme,
+            name: "flyout-nodes-hover-selected-\(theme.rawValue)")
+    }
+
     /// url-test: the node it uses now is marked.
     @Test(arguments: Theme.allCases)
     func flyoutNodesURLTest(_ theme: Theme) throws {
@@ -508,6 +518,63 @@ struct MenuBarViewRenderTests {
         try renderFlyout(
             makeModel(), opening: .subscriptions, hovering: "机场 B", theme,
             name: "flyout-subscriptions-\(theme.rawValue)")
+    }
+
+    /// Every state of a subscription flyout row, one under another on the panel's
+    /// material: current and healthy, current under the pointer, updating, failed (its
+    /// reason in a tooltip), expiring soon, expired, little traffic left, none left, no
+    /// usage from the provider, and another row under the pointer.
+    @Test(arguments: Theme.allCases)
+    func subscriptionFlyoutRowStates(_ theme: Theme) throws {
+        let model = makeModel()
+        let day: Duration = .seconds(86_400)
+        func usage(_ used: Double, of total: Double, expiresIn: Duration, on date: String) -> Subscription.Usage {
+            Subscription.Usage(usedGigabytes: used, totalGigabytes: total, expiresAt: expiresIn, expiryDate: date)
+        }
+        func entry(
+            _ name: String, usage: Subscription.Usage?, failed: Bool = false, isCurrent: Bool = false,
+            isUpdating: Bool = false, hovered: Bool = false, ago: Duration = .seconds(3 * 60)
+        ) -> SubscriptionEntry {
+            let subscription = Subscription(
+                name: name, updatedAt: .zero - ago, failure: failed ? .init(reason: .timedOut, at: .zero - ago) : nil,
+                usage: usage)
+            return SubscriptionEntry(
+                subscription: subscription, isCurrent: isCurrent, isUpdating: isUpdating,
+                expiryAlert: usage?.expiryAlert(now: .zero), ago: SubscriptionText.Ago(ago),
+                isHoveredOverride: hovered, actions: SubscriptionEntryActions(model: model))
+        }
+        let entries = [
+            entry("机场 A", usage: usage(38.2, of: 200, expiresIn: day * 28, on: "12-31"), isCurrent: true),
+            entry(
+                "机场 A", usage: usage(38.2, of: 200, expiresIn: day * 28, on: "12-31"), isCurrent: true,
+                hovered: true),
+            entry(
+                "Nebula Cloud", usage: usage(88.2, of: 200, expiresIn: day * 88, on: "03-01"), isUpdating: true,
+                ago: .seconds(26 * 3600)),
+            entry(
+                "机场 B", usage: usage(20.4, of: 100, expiresIn: day * 60, on: "02-01"), failed: true,
+                ago: .seconds(3 * 3600)),
+            entry("备用 · 低倍率", usage: usage(12, of: 50, expiresIn: day * 3, on: "12-06"), ago: .seconds(5 * 3600)),
+            entry("过期机场", usage: usage(12, of: 50, expiresIn: .zero - day, on: "12-02"), ago: .seconds(30)),
+            entry(
+                "超长名字的备用订阅服务 Premium Unlimited Edition", usage: usage(940, of: 1000, expiresIn: day * 209, on: "06-30")),
+            entry("用完了", usage: usage(100, of: 100, expiresIn: day * 20, on: "12-23"), ago: .seconds(9 * 86_400)),
+            entry("朋友分享", usage: nil, ago: .seconds(7 * 3600)),
+            entry("公司专线", usage: usage(310, of: 1000, expiresIn: day * 150, on: "05-02"), hovered: true),
+        ]
+        let insets = PanelMetrics.shadowInsets
+        let view = VStack(spacing: 0) {
+            ForEach(entries.indices, id: \.self) { index in
+                entries[index]
+                    .frame(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
+            }
+        }
+        .padding(.vertical, DetailList.topPadding)
+        .frame(width: PanelMetrics.flyoutWidth)
+        .panelChrome(material: .gradient, isDark: theme == .dark)
+        .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+        .environment(\.colorScheme, theme == .dark ? .dark : .light)
+        try render(view, appearance: theme.appearance, function: "subscription-flyout-row-states-\(theme.rawValue)")
     }
 
     /// The panel and the AI group's flyout as they sit on a 13" screen, the flyout's
@@ -605,6 +672,48 @@ struct MenuBarViewRenderTests {
         }
         for hex in white { #expect(!usesDarkInk(hex), "\(String(hex, radix: 16))") }
         for hex in dark { #expect(usesDarkInk(hex), "\(String(hex, radix: 16))") }
+    }
+
+    /// The selection wash reads on every macOS accent, light and dark: it moves the
+    /// panel's base at least as far as blue's does, so it shows; it is no more than about a
+    /// third opaque, so the name on it keeps its contrast; under the pointer it grows; and
+    /// on graphite, the one accent without a hue, it is a clearly bigger step than the grey
+    /// hover's.
+    @Test func theSelectionWashReadsOnEveryAccent() {
+        let light: [UInt32] = [0x007AFF, 0x953D96, 0xF74F9E, 0xE0383E, 0xF7821B, 0xFFC600, 0x62BA46, 0x8C8C8C]
+        let dark: [UInt32] = [0x0A84FF, 0xA550A7, 0xFF375F, 0xFF453A, 0xFF9F0A, 0xFFD60A, 0x32D74B, 0x989898]
+        for (isDark, accents) in [(false, light), (true, dark)] {
+            let baseLuminance = isDark ? PanelColor.darkBaseLuminance : PanelColor.lightBaseLuminance
+            // The grey hover: 5% black on light, 7% white on dark.
+            let hoverStep = isDark ? 0.07 * (1 - baseLuminance) : 0.05 * baseLuminance
+            for hex in accents {
+                let channel = { (shift: UInt32) in CGFloat((hex >> shift) & 0xFF) / 255 }
+                let (red, green, blue) = (channel(16), channel(8), channel(0))
+                let luminance = PanelColor.relativeLuminance(red: red, green: green, blue: blue)
+                let alpha = PanelColor.selectionAlpha(
+                    red: red, green: green, blue: blue, isDark: isDark, isHovered: false)
+                let hovered = PanelColor.selectionAlpha(
+                    red: red, green: green, blue: blue, isDark: isDark, isHovered: true)
+                let step = alpha * abs(luminance - baseLuminance)
+                let label = "\(isDark ? "dark" : "light") \(String(hex, radix: 16)): \(alpha)"
+                #expect(alpha >= (isDark ? 0.22 : 0.14), "\(label)")
+                #expect(alpha <= 0.36, "\(label)")
+                #expect(step >= (isDark ? 0.049 : 0.099), "\(label)")
+                #expect(hovered > alpha * 1.3, "\(label)")
+                if max(red, green, blue) - min(red, green, blue) < 0.08 {
+                    #expect(step >= 1.4 * hoverStep, "\(label): \(step) vs hover \(hoverStep)")
+                }
+            }
+        }
+        // Blue, the default, is exactly the 14% and 22% wash.
+        #expect(
+            abs(PanelColor.selectionAlpha(red: 0, green: 0x7A / 255, blue: 1, isDark: false, isHovered: false) - 0.14)
+                < 0.005)
+        #expect(
+            abs(
+                PanelColor.selectionAlpha(red: 0x0A / 255, green: 0x84 / 255, blue: 1, isDark: true, isHovered: false)
+                    - 0.22)
+                < 0.005)
     }
 
     // MARK: Subscription row

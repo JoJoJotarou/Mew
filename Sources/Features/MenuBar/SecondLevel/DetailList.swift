@@ -46,7 +46,7 @@ struct DetailList: View {
         let selected = isSearching ? nil : selectedIndex(names: names)
         VStack(spacing: 0) {
             if detail.listsNodes {
-                NodeToolbar(model: model, detail: detail)
+                NodeToolbar(model: model, detail: detail, canTestAll: model.listedNodeCount(of: detail) > 0)
                     .padding(.top, Self.topPadding)
                     .padding(.bottom, Self.dividerSpacing)
                 Hairline()

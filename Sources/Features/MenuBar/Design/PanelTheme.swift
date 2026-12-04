@@ -62,12 +62,9 @@ public enum PanelMetrics {
     /// A chevron, a checkmark or nothing, reserved on every row.
     static let accessoryColumn: CGFloat = 12
 
-    // A flyout's node and subscription rows (`FlyoutRow`): the content from the gutter,
-    // then a status area ending at the trailing gutter: … | delay | selection.
+    // A flyout's node and subscription rows (`FlyoutRow`): the two lines from the gutter,
+    // then a status area ending at the trailing gutter.
 
-    /// The current pick's `checkmark.circle.fill`, or the empty slot it would take, so
-    /// delays line up whether or not a row is picked.
-    static let selectionColumn: CGFloat = 16
     /// Between the pieces of a flyout row's status area.
     static let statusSpacing: CGFloat = 6
 }
@@ -100,6 +97,57 @@ enum PanelColor {
             return usesDarkInk(onLuminance: luminance) ? rgb(0x1D1D1F, alpha: 1) : .white
         }
     )
+    /// A flyout's current pick: a soft wash of the system accent behind the row, and a
+    /// touch stronger under the pointer (`selectionHovered`).
+    static let selection = accentWash(isHovered: false)
+    static let selectionHovered = accentWash(isHovered: true)
+
+    /// The accent at `selectionAlpha`, worked out per appearance and accent.
+    private static func accentWash(isHovered: Bool) -> Color {
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                var accent = NSColor.controlAccentColor
+                appearance.performAsCurrentDrawingAppearance {
+                    accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? NSColor.controlAccentColor
+                }
+                let alpha = selectionAlpha(
+                    red: accent.redComponent, green: accent.greenComponent, blue: accent.blueComponent,
+                    isDark: isDark, isHovered: isHovered)
+                return accent.withAlphaComponent(alpha)
+            }
+        )
+    }
+
+    /// How opaque the selection wash is: 14% in light mode and 22% in dark, as on the blue
+    /// accent, raised for an accent that would wash out at that strength, so every accent
+    /// moves the panel's base as far as blue does. A pale accent (yellow, orange, green)
+    /// barely darkens a light panel, and a dim one (purple) barely lights a dark one. A grey
+    /// accent (graphite) has no hue to tell it from the grey hover, so it must outdo the
+    /// hover's step in brightness instead. Under the pointer the wash grows by 40%.
+    static func selectionAlpha(red: CGFloat, green: CGFloat, blue: CGFloat, isDark: Bool, isHovered: Bool)
+        -> CGFloat
+    {
+        let accent = relativeLuminance(red: red, green: green, blue: blue)
+        let isGrey = max(red, green, blue) - min(red, green, blue) < 0.08
+        let base: CGFloat
+        let step: CGFloat
+        if isDark {
+            base = 0.22
+            step = abs(accent - darkBaseLuminance)
+        } else {
+            base = 0.14
+            step = abs(lightBaseLuminance - accent)
+        }
+        let wanted = isDark ? (isGrey ? 0.10 : 0.05) : 0.10
+        let alpha = min(max(base, wanted / max(step, 0.01)), 0.36)
+        return isHovered ? min(alpha * 1.4, 0.5) : alpha
+    }
+
+    /// `solidBase`'s luminance in each appearance: what the wash is seen against.
+    static let lightBaseLuminance = relativeLuminance(red: 0xF6 / 255, green: 0xF6 / 255, blue: 0xF7 / 255)
+    static let darkBaseLuminance = relativeLuminance(red: 0x1E / 255, green: 0x1E / 255, blue: 0x21 / 255)
+
     /// Text on a `critical` fill: white in light mode, dark ink on the pale dark-mode red.
     static let onCritical = dynamic(light: 0xFFFFFF, dark: 0x3A0A07)
     /// Orange for what needs attention soon: a plan about to end, traffic nearly gone.
@@ -178,6 +226,15 @@ extension Latency.Tone {
         case .good: PanelColor.good
         case .fair: PanelColor.fair
         case .timeout: .secondary
+        }
+    }
+}
+
+extension SubscriptionAlert {
+    var color: Color {
+        switch self {
+        case .warning: PanelColor.warning
+        case .critical: PanelColor.critical
         }
     }
 }

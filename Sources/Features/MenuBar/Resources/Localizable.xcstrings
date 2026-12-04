@@ -995,26 +995,6 @@
         }
       }
     },
-    "Updated %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@更新"
-          }
-        }
-      }
-    },
-    "Updated just now" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刚刚更新"
-          }
-        }
-      }
-    },
     "Updating…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1067,6 +1047,60 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "面板打开时：⌘1–⌘5 切换图表样式，⌥1–⌥4 切换材质，⌃1–⌃7 切换原型状态。"
+          }
+        }
+      }
+    },
+    "Update failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新失败"
+          }
+        }
+      }
+    },
+    "%lld of %lld nodes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld of %#@nodes@"
+          },
+          "substitutions" : {
+            "nodes" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg node"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg nodes"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld / %2$lld 个节点"
           }
         }
       }

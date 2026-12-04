@@ -98,7 +98,8 @@ struct SubscriptionRows: View {
                 SubscriptionEntry(
                     subscription: subscription,
                     isCurrent: subscription.id == currentID,
-                    badge: model.badge(for: subscription),
+                    isUpdating: model.isUpdating(subscription),
+                    expiryAlert: subscription.usage?.expiryAlert(now: now),
                     ago: SubscriptionText.Ago(now - since),
                     isHoveredOverride: hoveredEntryID == subscription.id,
                     actions: actions
@@ -120,60 +121,74 @@ struct SubscriptionEntryActions {
 
 /// One subscription in the subscription flyout, in a flyout's row (`FlyoutRow`):
 ///
-///     机场 A                                     ⓥ
-///     1.9 / 60 GB · 12-31 到期 · 2 小时前更新
+///     机场 A                                         ↻
+///     ◔ 38.2 / 200 GB · Expires 12-31        3 minutes ago
 ///
-/// The second line holds the usage, plan end and last update; or why and when the last
-/// update failed. The status area shows the state: a spinner while it updates, or the
-/// failed, expired or running-low badge. A click switches to it. Under the pointer, a ↻
-/// covers the status's end and updates just this subscription; it sits over the row, so
-/// its click never switches.
+/// The first line is the name; at its end a spinner while it updates, or under the
+/// pointer a ↻ that updates just this subscription (it sits over the row, so its click
+/// never switches). The second line: the usage ring and the quota, then the plan's end;
+/// at its end when it last updated, or "Update failed" in red with the reason in its
+/// tooltip. No badges: a plan near or past its end colours its date, little traffic left
+/// colours the ring (orange, red). The current subscription has the accent highlight and
+/// its name in the emphasis weight. A click switches to it.
 struct SubscriptionEntry: View, Equatable {
     let subscription: Subscription
     let isCurrent: Bool
-    let badge: SubscriptionBadge?
+    var isUpdating = false
+    var expiryAlert: SubscriptionAlert?
     /// Since the last update, or since it failed.
     let ago: SubscriptionText.Ago
     var isHoveredOverride = false
     let actions: SubscriptionEntryActions
     @State private var isHovered = false
 
+    static let updateIcon = "arrow.clockwise"
+
     static func == (lhs: SubscriptionEntry, rhs: SubscriptionEntry) -> Bool {
-        lhs.subscription == rhs.subscription && lhs.isCurrent == rhs.isCurrent && lhs.badge == rhs.badge
-            && lhs.ago == rhs.ago && lhs.isHoveredOverride == rhs.isHoveredOverride
+        lhs.subscription == rhs.subscription && lhs.isCurrent == rhs.isCurrent && lhs.isUpdating == rhs.isUpdating
+            && lhs.expiryAlert == rhs.expiryAlert && lhs.ago == rhs.ago
+            && lhs.isHoveredOverride == rhs.isHoveredOverride
     }
 
     var body: some View {
-        let isUpdating = badge == .updating
         let showsHover = isHovered || isHoveredOverride
-        let showsRefresh = showsHover && !isUpdating
+        let showsUpdate = showsHover && !isUpdating
         Button {
             actions.select(subscription.id)
         } label: {
-            FlyoutRow(isSelected: isCurrent) {
-                Text(verbatim: subscription.name)
-                    .font(PanelFont.row)
-            } caption: {
-                caption
-                    .monospacedDigit()
-            } status: {
-                ZStack(alignment: .trailing) {
-                    if let badge {
-                        SubscriptionBadgeView(badge: badge)
-                            .opacity(showsRefresh ? 0 : 1)
+            FlyoutRow {
+                HStack(spacing: PanelMetrics.columnSpacing) {
+                    Text(verbatim: subscription.name)
+                        .font(isCurrent ? PanelFont.rowEmphasis : PanelFont.row)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // The ↻'s room, kept so the name never runs under it.
+                    ZStack(alignment: .trailing) {
+                        if isUpdating { SmallSpinner() }
                     }
+                    .frame(width: RowActionButton.statusWidth, alignment: .trailing)
                 }
-                .frame(minWidth: RowActionButton.statusWidth, alignment: .trailing)
-                .fixedSize()
+            } caption: {
+                HStack(spacing: PanelMetrics.columnSpacing) {
+                    usage
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    lastUpdate
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .monospacedDigit()
+            } status: {
+                EmptyView()
             }
         }
-        .buttonStyle(PanelRowButtonStyle(isHovered: showsHover))
+        .buttonStyle(PanelRowButtonStyle(isHovered: showsHover, isSelected: isCurrent))
         .overlay(alignment: .topTrailing) {
-            if showsRefresh {
-                RowActionButton(systemName: "arrow.clockwise", label: Text("Update", bundle: .module)) {
+            if showsUpdate {
+                RowActionButton(systemName: Self.updateIcon, label: Text("Update", bundle: .module)) {
                     actions.update(subscription.id)
                 }
-                .placedAsFlyoutStatusButton()
+                .placedAsFlyoutStatusButton(onFirstLine: true)
             }
         }
         .onHover { isHovered = $0 }
@@ -185,15 +200,58 @@ struct SubscriptionEntry: View, Equatable {
         .help(Text(verbatim: subscription.name))
     }
 
-    /// The usage, plan end and last update; or why and when the last update failed.
-    private var caption: Text {
-        if let failure = subscription.failure {
-            return SubscriptionText.reason(failure.reason) + Text(verbatim: " · ") + SubscriptionText.ago(ago)
+    /// The ring, the quota and the plan's end; nothing when the provider sends no usage.
+    @ViewBuilder private var usage: some View {
+        if let usage = subscription.usage {
+            HStack(spacing: 5) {
+                UsageRing(fractionUsed: usage.fractionUsed, alert: usage.trafficAlert)
+                (Text(verbatim: SubscriptionText.usage(usage) + " · ") + expiry(usage))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
-        let updated = SubscriptionText.updated(ago)
-        guard let usage = subscription.usage else { return updated }
-        return Text(verbatim: SubscriptionText.usage(usage) + " · ")
-            + Text("Expires \(usage.expiryDate)", bundle: .module) + Text(verbatim: " · ") + updated
+    }
+
+    /// "Expires 12-31", in the alert's colour when the plan is near or past its end.
+    private func expiry(_ usage: Subscription.Usage) -> Text {
+        let text = Text("Expires \(usage.expiryDate)", bundle: .module)
+        guard let expiryAlert else { return text }
+        return text.foregroundStyle(expiryAlert.color)
+    }
+
+    /// When it last updated; or that the last update failed, why and when in its tooltip.
+    @ViewBuilder private var lastUpdate: some View {
+        if let failure = subscription.failure {
+            Text("Update failed", bundle: .module)
+                .foregroundStyle(PanelColor.critical)
+                .help(SubscriptionText.reason(failure.reason) + Text(verbatim: " · ") + SubscriptionText.ago(ago))
+        } else {
+            SubscriptionText.ago(ago)
+        }
+    }
+}
+
+/// A small donut of the share of a plan's traffic used, in the row's grey; orange or red
+/// when little or none is left. The quota beside it says the numbers.
+struct UsageRing: View {
+    let fractionUsed: Double
+    var alert: SubscriptionAlert?
+
+    static let diameter: CGFloat = 11
+    static let lineWidth: CGFloat = 2.5
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(PanelColor.fillStrong, lineWidth: Self.lineWidth)
+            Circle()
+                .trim(from: 0, to: min(max(fractionUsed, 0), 1))
+                .stroke(alert?.color ?? Color.secondary, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .butt))
+                .rotationEffect(.degrees(-90))
+        }
+        .padding(Self.lineWidth / 2)
+        .frame(width: Self.diameter, height: Self.diameter)
+        .accessibilityHidden(true)
     }
 }
 
@@ -219,14 +277,6 @@ enum SubscriptionText {
 
         init(_ ago: Duration) {
             self = ago < SubscriptionText.justNow ? .justNow : .relative(SubscriptionText.relative(ago))
-        }
-    }
-
-    /// 2 小时前更新, or 刚刚更新 within the last minute.
-    static func updated(_ ago: Ago) -> Text {
-        switch ago {
-        case .justNow: Text("Updated just now", bundle: .module)
-        case .relative(let relative): Text("Updated \(relative)", bundle: .module)
         }
     }
 

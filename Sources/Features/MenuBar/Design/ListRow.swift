@@ -97,7 +97,8 @@ struct LatencyText: View {
 
 /// The current pick in the main panel (the relay chain's row), like a macOS menu's
 /// checkmark: in the icon column, in the label color (never the system accent), as heavy
-/// as the row's text; or the empty column it would take. Flyout rows use `SelectionIcon`.
+/// as the row's text; or the empty column it would take. A flyout's pick shows as its row's
+/// accent highlight instead (`PanelRowButtonStyle.isSelected`).
 struct SelectionMark: View {
     let isOn: Bool
 
@@ -112,42 +113,38 @@ struct SelectionMark: View {
     }
 }
 
-/// A flyout's two-line row: a node, a subscription. The content runs from the gutter;
-/// the status area ends at the trailing gutter, centred on the first line, and the caption
-/// runs under both:
+/// A flyout's two-line row: a node, a subscription. Both lines run from the gutter; the
+/// status area ends at the trailing gutter, centred on the whole row:
 ///
-///     🇭🇰【亚洲】香港01丨直连                 45 ms ⓥ
-///     Trojan · UDP
+///     🇭🇰【亚洲】香港01丨直连
+///     Trojan · UDP                              45 ms
 ///
-/// The status area ends in the selection slot: the current pick's `SelectionIcon`, or the
-/// empty room it would take, so whatever sits before it lines up across rows. The status
-/// never truncates; the title gives way.
+/// (the delay sits halfway between the lines). The status never truncates; the lines give
+/// way. A row with nothing to show there passes an `EmptyView` and its lines run to the
+/// trailing gutter. The current pick says so with its highlight
+/// (`PanelRowButtonStyle.isSelected`), not with a mark.
 struct FlyoutRow<Title: View, Caption: View, Status: View>: View {
-    let isSelected: Bool
     @ViewBuilder let title: Title
     @ViewBuilder let caption: Caption
     @ViewBuilder let status: Status
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PanelMetrics.lineSpacing) {
-            HStack(spacing: PanelMetrics.columnSpacing) {
+        HStack(spacing: PanelMetrics.columnSpacing) {
+            VStack(alignment: .leading, spacing: PanelMetrics.lineSpacing) {
                 title
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: PanelMetrics.statusSpacing) {
-                    status
-                    SelectionIcon(isOn: isSelected)
-                }
+                    .frame(height: PanelMetrics.firstLineHeight)
+                caption
+                    .font(PanelFont.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .frame(height: PanelMetrics.captionHeight)
             }
-            .frame(height: PanelMetrics.firstLineHeight)
-            caption
-                .font(PanelFont.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .frame(height: PanelMetrics.captionHeight)
+            status
         }
         .padding(.vertical, PanelMetrics.twoLineVerticalPadding)
         .frame(height: PanelMetrics.twoLineRowHeight)
@@ -155,45 +152,26 @@ struct FlyoutRow<Title: View, Caption: View, Status: View>: View {
 }
 
 extension RowActionButton {
-    /// The room a status button (the bolt, the ↻) covers at a flyout row's status area's
-    /// end, before the selection slot: the glyph, without the wash's outset. A status keeps
-    /// at least this much, so the button never covers anything else in it.
+    /// The room a status button (the bolt, the ↻) covers at the end of a flyout row's
+    /// status area: the glyph, without the wash's outset. A status keeps at least this
+    /// much, so the button never covers anything else in it.
     static var statusWidth: CGFloat { size - outset }
 }
 
 extension View {
-    /// Places a `RowActionButton` in a `.topTrailing` overlay of a flyout row: over the
-    /// status area's end, before the selection slot, centred on the first line. It sits
-    /// over the row, not in it, so its click never reaches the row's own button.
-    func placedAsFlyoutStatusButton() -> some View {
+    /// Places a `RowActionButton` in an overlay of a flyout row, over the end of its
+    /// status area at the trailing gutter: centred on the whole row (a node's bolt, in a
+    /// `.trailing` overlay) or on the first line (a subscription's ↻, in a `.topTrailing`
+    /// one). It sits over the row, not in it, so its click never reaches the row's own
+    /// button.
+    func placedAsFlyoutStatusButton(onFirstLine: Bool = false) -> some View {
         self
+            .padding(.trailing, PanelMetrics.gutter - RowActionButton.outset)
             .padding(
-                .trailing,
-                PanelMetrics.gutter + PanelMetrics.selectionColumn + PanelMetrics.statusSpacing
-                    - RowActionButton.outset
+                .top,
+                onFirstLine
+                    ? PanelMetrics.twoLineVerticalPadding + (PanelMetrics.firstLineHeight - RowActionButton.size) / 2
+                    : 0
             )
-            .padding(
-                .top, PanelMetrics.twoLineVerticalPadding + (PanelMetrics.firstLineHeight - RowActionButton.size) / 2)
-    }
-}
-
-/// The current pick in a flyout row's selection slot: a filled check circle in the system
-/// accent; the empty slot on every other row.
-struct SelectionIcon: View {
-    let isOn: Bool
-
-    static let systemName = "checkmark.circle.fill"
-
-    var body: some View {
-        ZStack {
-            if isOn {
-                Image(systemName: Self.systemName)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.accentColor)
-                    // The row says it is selected with its `isSelected` trait.
-                    .accessibilityHidden(true)
-            }
-        }
-        .frame(width: PanelMetrics.selectionColumn, height: PanelMetrics.firstLineHeight)
     }
 }

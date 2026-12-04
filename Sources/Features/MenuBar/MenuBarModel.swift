@@ -101,8 +101,8 @@ public final class MenuBarModel {
     @ObservationIgnored private var latenciesBeforeTestsVersion = 0
     /// Each group's index in `groups` by name, for `groupsVersion`.
     @ObservationIgnored private var groupIndexCache: (version: Int, index: [String: Int])?
-    /// The open node list's rows, for their key.
-    @ObservationIgnored private var listedMembersCache: (key: ListedMembersKey, names: [String])?
+    /// The open node list's rows and how many of them are nodes, for their key.
+    @ObservationIgnored private var listedMembersCache: (key: ListedMembersKey, names: [String], nodeCount: Int)?
     /// A node list's node count, for the footer.
     @ObservationIgnored private var nodeCountCache: (key: NodeCountKey, count: Int)?
     /// Time on the injected clock since the model started; subscription times are on the
@@ -461,6 +461,16 @@ public final class MenuBarModel {
     /// change of what they depend on, not per view update; a hit still reads every input,
     /// so a view calling it is observed for each of them.
     func listedMembers(of detail: Detail) -> [String] {
+        listed(detail).names
+    }
+
+    /// How many of `listedMembers(of:)` are nodes: what the test button would test and
+    /// what a search's footer counts.
+    func listedNodeCount(of detail: Detail) -> Int {
+        listed(detail).nodeCount
+    }
+
+    private func listed(_ detail: Detail) -> (names: [String], nodeCount: Int) {
         let key = ListedMembersKey(
             detail: detail,
             query: memberQuery.trimmingCharacters(in: .whitespaces),
@@ -469,15 +479,16 @@ public final class MenuBarModel {
             groupsVersion: observedGroupsVersion,
             latencies: nodeOrder == .latency ? observedOrderLatencies : nil
         )
-        if let cache = listedMembersCache, cache.key == key { return cache.names }
+        if let cache = listedMembersCache, cache.key == key { return (cache.names, cache.nodeCount) }
         let names: [String]
         switch detail {
         case .group(let name): names = group(named: name).map { selectableMembers(of: $0, matching: key.query) } ?? []
         case .global: names = globalMembers(matching: key.query)
         case .subscriptions, .menu: names = []
         }
-        listedMembersCache = (key, names)
-        return names
+        let nodeCount = names.count(where: isNode)
+        listedMembersCache = (key, names, nodeCount)
+        return (names, nodeCount)
     }
 
     /// What `listedMembers(of:)` depends on.
@@ -630,11 +641,12 @@ public final class MenuBarModel {
         testingNodes.contains(member)
     }
 
-    /// Tests every node of the open list, not only those the search leaves showing. Each
-    /// result lands as it arrives.
+    /// Tests the nodes the open list shows: every node, or during a search only those that
+    /// match it. Groups and built-ins in it are not tested. Each result lands as it arrives.
+    /// The test button is disabled when there is nothing to test (`listedNodeCount`).
     func testAll(in detail: Detail) {
         guard !isTestingAll else { return }
-        let names = allMembers(of: detail).filter(isNode)
+        let names = listedMembers(of: detail).filter(isNode)
         guard !names.isEmpty else {
             Log.menuBar.error("nothing to test in \(String(describing: detail), privacy: .public)")
             return
@@ -642,17 +654,6 @@ public final class MenuBarModel {
         testAllRemaining = Set(names)
         isTestingAll = true
         startTests(of: names)
-    }
-
-    /// Every member of a node list, unfiltered, in the chosen order: the list as it shows
-    /// when nothing is searched (`listedMembers`), worked out afresh only during a search.
-    private func allMembers(of detail: Detail) -> [String] {
-        if memberQuery.trimmingCharacters(in: .whitespaces).isEmpty { return listedMembers(of: detail) }
-        switch detail {
-        case .group(let name): return group(named: name).map { selectableMembers(of: $0) } ?? []
-        case .global: return globalMembers()
-        case .subscriptions, .menu: return []
-        }
     }
 
     /// Tests one node. It does not pick it.
@@ -774,37 +775,50 @@ public final class MenuBarModel {
         return .none
     }
 
-    /// The pinned line under a node flyout's list: how the group picks, how many nodes it
-    /// has, whether a person fixed one, and the order.
+    /// The pinned line under a node flyout's list. On the left how the group picks, how
+    /// many nodes it has (or during a search, how many of them match) and whether a person
+    /// fixed one; on the right the order.
     struct NodeFooter: Equatable {
         let kind: GroupKind
         let nodeCount: Int
+        /// The nodes the search leaves showing; nil while nothing is searched.
+        var matchCount: Int?
         let isPinned: Bool
         let order: NodeOrder
 
-        /// The pieces, in order; the first gives way when the line is too long.
-        var segments: [String] {
-            var segments = [kind.mihomoType, String(localized: "\(nodeCount) nodes", bundle: .module)]
+        /// The left side's pieces, in order; the first gives way when the line is too long.
+        var leading: [String] {
+            let count =
+                if let matchCount {
+                    String(localized: "\(matchCount) of \(nodeCount) nodes", bundle: .module)
+                } else {
+                    String(localized: "\(nodeCount) nodes", bundle: .module)
+                }
+            var segments = [kind.mihomoType, count]
             if isPinned { segments.append(String(localized: "Pinned", bundle: .module)) }
-            segments.append(order.stateLabel)
             return segments
         }
 
-        var text: String { segments.joined(separator: " · ") }
+        var trailing: String { order.stateLabel }
+
+        /// The whole line, for VoiceOver and tests.
+        var text: String { (leading + [trailing]).joined(separator: " · ") }
     }
 
     /// nil for a list with no nodes to count.
     func footer(for detail: Detail) -> NodeFooter? {
+        let isSearching = !memberQuery.trimmingCharacters(in: .whitespaces).isEmpty
+        let matchCount = isSearching ? listedNodeCount(of: detail) : nil
         switch detail {
         case .group(let name):
             guard let group = group(named: name) else { return nil }
             return NodeFooter(
-                kind: group.kind, nodeCount: nodeCount(of: detail), isPinned: group.pinned != nil,
-                order: nodeOrder)
+                kind: group.kind, nodeCount: nodeCount(of: detail), matchCount: matchCount,
+                isPinned: group.pinned != nil, order: nodeOrder)
         case .global:
             return NodeFooter(
-                kind: PrototypeData.globalKind, nodeCount: nodeCount(of: detail), isPinned: false,
-                order: nodeOrder)
+                kind: PrototypeData.globalKind, nodeCount: nodeCount(of: detail), matchCount: matchCount,
+                isPinned: false, order: nodeOrder)
         case .subscriptions, .menu:
             return nil
         }
