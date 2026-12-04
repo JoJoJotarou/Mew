@@ -51,10 +51,6 @@ struct MenuBarControllerTests {
         #expect(placement.windowTopLeft.x + insets.left + 360 == 1470 - PanelMetrics.screenMargin)
     }
 
-    @Test func statusSymbolExists() {
-        #expect(StatusIcon.image()?.isTemplate == true)
-    }
-
     /// What the app does between two events: one pass of the main run loop, where SwiftUI
     /// applies model changes as the pass ends (no waiting: the timeout is zero), then
     /// constraints and layout.

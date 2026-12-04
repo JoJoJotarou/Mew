@@ -21,6 +21,10 @@ done
 for asset in Assets.car AppIcon.icns; do
     [[ -f "$app/Contents/Resources/$asset" ]] || die "$app has no $asset"
 done
+# The status item loads it by name (StatusIcon); unit tests run outside the app bundle.
+catalog=$(xcrun --sdk macosx assetutil --info "$app/Contents/Resources/Assets.car" 2>/dev/null)
+grep -q '"Name" : "MenuBarIcon"' <<<"$catalog" ||
+    die "$app's Assets.car has no MenuBarIcon; check App/Application/Assets.xcassets"
 
 output=$(mktemp)
 # Debug smoke tests run under UI_TESTING=1 so they use mocks and never touch user data

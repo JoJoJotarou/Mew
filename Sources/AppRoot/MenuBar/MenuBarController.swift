@@ -525,7 +525,7 @@ public final class MenuBarController: NSObject {
     private func updateIcon() {
         guard let button = statusItem?.button else { return }
         guard let image = StatusIcon.image() else {
-            Log.menuBar.fault("SF Symbol \(StatusIcon.symbolName, privacy: .public) is missing")
+            Log.menuBar.fault("the app's asset catalog has no \(StatusIcon.assetName, privacy: .public)")
             button.title = "Mew"
             return
         }
