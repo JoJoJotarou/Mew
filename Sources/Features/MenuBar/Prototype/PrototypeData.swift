@@ -337,10 +337,11 @@ enum PrototypeData {
         "我的 VPS": Array(repeating: .trace(TraceResult(ip: "198.51.100.200", loc: "US", colo: "SJC")), count: 3),
     ]
 
-    /// `export` lines for a terminal, pointing at the core's mixed port.
+    /// `export` lines for a terminal, pointing at the core's mixed port. `no_proxy` lists only
+    /// entries every client reads the same way; CIDR ranges and wildcards differ between tools.
     static let terminalProxyCommand =
         "export https_proxy=http://127.0.0.1:\(mixedPort) http_proxy=http://127.0.0.1:\(mixedPort) "
-        + "all_proxy=socks5://127.0.0.1:\(mixedPort)"
+        + "all_proxy=socks5://127.0.0.1:\(mixedPort) no_proxy=localhost,127.0.0.1,::1,.local"
 
     /// A tested node: `nil` milliseconds is a timeout.
     private static func node(_ name: String, _ type: String, udp: Bool, _ milliseconds: Int?) -> ProxyNode {
