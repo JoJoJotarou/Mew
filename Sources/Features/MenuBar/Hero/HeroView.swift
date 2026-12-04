@@ -158,17 +158,19 @@ struct HeroView: View {
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(color)
                 .padding(.trailing, Self.arrowSpacing)
+            // Each text at its own width: a column exactly as wide as "000", rounded to the
+            // pixel, would otherwise wrap "182" onto two lines.
             ZStack(alignment: .trailing) {
-                Text(verbatim: Self.widestSpeedNumber).hidden()
-                Text(verbatim: parts.number)
+                Text(verbatim: Self.widestSpeedNumber).fixedSize().hidden()
+                Text(verbatim: parts.number).fixedSize()
             }
             .font(PanelFont.heroSpeed)
             .padding(.trailing, Self.unitSpacing)
             ZStack(alignment: .leading) {
                 ForEach(TrafficScale.units, id: \.self) { unit in
-                    Text(verbatim: unit).hidden()
+                    Text(verbatim: unit).fixedSize().hidden()
                 }
-                Text(verbatim: parts.unit)
+                Text(verbatim: parts.unit).fixedSize()
             }
             .font(PanelFont.heroSpeedUnit)
             .foregroundStyle(PanelColor.heroSecondary)
