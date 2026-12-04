@@ -407,7 +407,7 @@ struct MenuBarViewRenderTests {
         #expect(namesStart == gutter, "the entry's ring and name start at the gutter: \(namesStart)")
 
         let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.rowHeight)
-        for action in PanelAction.subscriptionActions + PanelSubmenu.core.actions {
+        for action in PanelAction.subscriptionActions + PanelSubmenu.core.actions(in: model) {
             let row = ActionRow(
                 model: model, action: action, dismiss: {}, openSettings: {}, alignsIconToGutter: true
             )
@@ -725,6 +725,16 @@ struct MenuBarViewRenderTests {
         try renderOnScreen(
             makeModel(), opening: .menu(submenu), at: .roomOnTheRight, theme,
             name: "onscreen-menu-\(submenu)-\(theme.rawValue)")
+    }
+
+    /// 内核 for a config with no providers and no fake-ip: those rows are left out.
+    @Test(arguments: Theme.allCases)
+    func coreSubmenuForAPlainConfig(_ theme: Theme) throws {
+        let model = makeModel()
+        model.scenario = .manyGroups
+        try renderOnScreen(
+            model, opening: .menu(.core), at: .roomOnTheRight, theme, name: "onscreen-menu-core-plain-\(theme.rawValue)"
+        )
     }
 
     /// The update badge sits on 检查更新… only while an update is available: the system

@@ -504,7 +504,8 @@ struct MenuBarControllerTests {
         #expect(flyout.panelFrame.width == PanelMetrics.flyoutWidth)
         #expect(
             flyout.panelFrame.height
-                == DetailList.topPadding + CGFloat(submenu.actions.count) * PanelMetrics.rowHeight
+                == DetailList.topPadding + CGFloat(submenu.actions(in: model).count) * PanelMetrics.rowHeight
+                + CGFloat(submenu.sections(in: model).count - 1) * DetailList.sectionDividerHeight
                 + DetailList.bottomPadding)
         #expect(flyout.panelFrame.maxY - DetailList.firstRowTop == controller.window.frame.maxY - insets.top - rowTop)
         #expect(controller.flyoutFrameInWindow?.height == flyout.panelFrame.height)

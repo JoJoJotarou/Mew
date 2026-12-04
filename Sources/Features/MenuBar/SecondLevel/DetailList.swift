@@ -34,12 +34,14 @@ struct DetailList: View {
     /// Places the selected row at 30% from the top of the visible list when it opens.
     static let selectionTopFraction: CGFloat = 0.30
     static let dividerSpacing = BottomMenu.dividerSpacing
+    /// A divider between a submenu's groups, with its room above and below.
+    static let sectionDividerHeight = 1 + 2 * dividerSpacing
 
     var body: some View {
         let isSearching = !model.memberQuery.trimmingCharacters(in: .whitespaces).isEmpty
         let names = detail.listsNodes ? model.listedMembers(of: detail) : []
         let footer = model.footer(for: detail)
-        let layout = Layout(of: detail, hasFooter: footer != nil)
+        let layout = Layout(of: detail, in: model)
         let itemCount = detail.listsNodes ? names.count : Self.itemCount(of: detail, in: model)
         let height = layout.height(itemCount: itemCount, cappedAt: maxHeight)
         let viewport = height - layout.head - layout.tail
@@ -111,16 +113,14 @@ struct DetailList: View {
 
     /// The list's height with nothing filtered; past the cap its items scroll.
     static func height(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> CGFloat {
-        Layout(of: detail, hasFooter: model.footer(for: detail) != nil).height(
-            itemCount: rowCount(of: detail, in: model))
+        Layout(of: detail, in: model).height(itemCount: rowCount(of: detail, in: model))
     }
 
     /// A flyout's height on this screen: its list's own, or less than the cap, shrunk to
     /// whole rows so the rows at rest are never cut by the footer's divider. The first row
     /// keeps its place under the flyout's top either way.
     static func height(of detail: MenuBarModel.Detail, in model: MenuBarModel, cappedAt cap: CGFloat) -> CGFloat {
-        Layout(of: detail, hasFooter: model.footer(for: detail) != nil)
-            .height(itemCount: rowCount(of: detail, in: model), cappedAt: cap)
+        Layout(of: detail, in: model).height(itemCount: rowCount(of: detail, in: model), cappedAt: cap)
     }
 
     /// The rows the list shows with nothing filtered.
@@ -139,7 +139,7 @@ struct DetailList: View {
         switch detail {
         case .group, .global: 0
         case .subscriptions: model.subscriptions.count
-        case .menu(let submenu): submenu.actions.count
+        case .menu(let submenu): submenu.actions(in: model).count
         }
     }
 
@@ -150,8 +150,11 @@ struct DetailList: View {
         /// Below it: the footer or the actions under their divider, or nothing.
         let tail: CGFloat
         let itemHeight: CGFloat
+        /// Between the items: a submenu's dividers between its groups of actions.
+        var dividers: CGFloat = 0
 
-        init(of detail: MenuBarModel.Detail, hasFooter: Bool) {
+        init(of detail: MenuBarModel.Detail, in model: MenuBarModel) {
+            let hasFooter = model.footer(for: detail) != nil
             switch detail {
             case .group, .global:
                 head = DetailList.topPadding + MemberSearchField.height + DetailList.dividerSpacing + 1
@@ -164,10 +167,11 @@ struct DetailList: View {
                     + CGFloat(PanelAction.subscriptionActions.count) * PanelMetrics.rowHeight
                     + DetailList.bottomPadding
                 itemHeight = PanelMetrics.twoLineRowHeight
-            case .menu:
+            case .menu(let submenu):
                 head = 0
                 tail = 0
                 itemHeight = PanelMetrics.rowHeight
+                dividers = CGFloat(submenu.sections(in: model).count - 1) * DetailList.sectionDividerHeight
             }
         }
 
@@ -178,7 +182,7 @@ struct DetailList: View {
 
         func height(itemCount: Int) -> CGFloat {
             // An empty list still shows one row: "No matching nodes".
-            head + contentTop + CGFloat(max(itemCount, 1)) * itemHeight + contentBottom + tail
+            head + contentTop + CGFloat(max(itemCount, 1)) * itemHeight + dividers + contentBottom + tail
         }
 
         /// The height on a screen: the whole list, or the cap with the scrolling part cut
@@ -188,8 +192,8 @@ struct DetailList: View {
         func height(itemCount: Int, cappedAt cap: CGFloat) -> CGFloat {
             let full = height(itemCount: itemCount)
             guard full > cap else { return full }
-            let rows = max(1, ((cap - head - tail - contentTop) / itemHeight).rounded(.down))
-            return head + contentTop + rows * itemHeight + tail
+            let rows = max(1, ((cap - head - tail - dividers - contentTop) / itemHeight).rounded(.down))
+            return head + contentTop + rows * itemHeight + dividers + tail
         }
     }
 
@@ -213,7 +217,13 @@ struct DetailList: View {
             SubscriptionRows(model: model, hoveredEntryID: hoveredEntryID)
         case .menu(let submenu):
             VStack(spacing: 0) {
-                actions(submenu.actions)
+                ForEach(Array(submenu.sections(in: model).enumerated()), id: \.offset) { index, section in
+                    if index > 0 {
+                        Hairline()
+                            .padding(.vertical, Self.dividerSpacing)
+                    }
+                    actions(section)
+                }
             }
         }
     }

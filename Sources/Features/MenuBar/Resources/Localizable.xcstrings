@@ -139,6 +139,26 @@
         }
       }
     },
+    "Clear DNS Cache" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除 DNS 缓存"
+          }
+        }
+      }
+    },
+    "Clear Fake-IP Cache" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除 Fake-IP 缓存"
+          }
+        }
+      }
+    },
     "Close All Connections" : {
       "localizations" : {
         "zh-Hans" : {
@@ -973,6 +993,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新 GEO 数据库"
+          }
+        }
+      }
+    },
+    "Update Proxy Providers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新代理集合"
+          }
+        }
+      }
+    },
+    "Update Rule Providers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新规则集合"
           }
         }
       }

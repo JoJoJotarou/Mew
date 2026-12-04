@@ -254,6 +254,34 @@ enum PrototypeData {
     /// How long the prototype pretends an update takes.
     static let updateDuration: Duration = .seconds(2)
 
+    // MARK: Core resources
+
+    /// What the running config gives the 内核 submenu's maintenance rows to act on, with
+    /// times on the model's clock (negative: before the panel's first sample).
+    struct CoreResources: Equatable {
+        var geoUpdatedAt: Duration
+        /// When the config's rule providers fetched from a link were last updated (the
+        /// oldest of them); nil when it has none, so 更新规则集合 does not show.
+        var ruleProvidersUpdatedAt: Duration?
+        /// The same for proxy providers and 更新代理集合.
+        var proxyProvidersUpdatedAt: Duration?
+        /// Whether DNS runs in fake-ip mode, which 清除 Fake-IP 缓存 needs.
+        var usesFakeIP: Bool
+    }
+
+    /// Every row shows by default; 很多组 stands for a config written out in full, with no
+    /// providers and no fake-ip, so its submenu shows the rows it hides.
+    static func coreResources(for scenario: PrototypeScenario) -> CoreResources {
+        let hour: Duration = .seconds(3600)
+        guard scenario != .manyGroups else {
+            return CoreResources(
+                geoUpdatedAt: hour * -72, ruleProvidersUpdatedAt: nil, proxyProvidersUpdatedAt: nil, usesFakeIP: false)
+        }
+        return CoreResources(
+            geoUpdatedAt: hour * -72, ruleProvidersUpdatedAt: hour * -2, proxyProvidersUpdatedAt: hour * -20,
+            usesFakeIP: true)
+    }
+
     // MARK: Delay tests
 
     /// The delay of every node that has been tested, as the panel opens.

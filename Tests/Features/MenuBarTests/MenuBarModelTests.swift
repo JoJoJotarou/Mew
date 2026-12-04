@@ -259,10 +259,30 @@ struct MenuBarModelTests {
     /// Each action shows in exactly one place: the bottom menu's copy row, the subscription
     /// flyout, or a submenu.
     @Test func everyActionLivesInOnePlace() {
+        let model = MenuBarModel(platform: .mock())
         let listed =
-            [PanelAction.copyProxyCommand] + PanelAction.subscriptionActions + PanelSubmenu.allCases.flatMap(\.actions)
+            [PanelAction.copyProxyCommand] + PanelAction.subscriptionActions
+            + PanelSubmenu.allCases.flatMap { $0.actions(in: model) }
         #expect(listed.count == PanelAction.allCases.count)
         #expect(Set(listed) == Set(PanelAction.allCases))
+    }
+
+    /// 内核 shows a provider or fake-ip row only when the running config has something for
+    /// it to act on; the rows every config can use always show.
+    @Test func theCoreSubmenuOffersOnlyWhatTheConfigUses() {
+        let model = MenuBarModel(platform: .mock())
+        #expect(
+            PanelSubmenu.core.sections(in: model) == [
+                [.closeAllConnections, .restartCore],
+                [.updateGeoData, .updateRuleProviders, .updateProxyProviders],
+                [.clearDNSCache, .clearFakeIPCache],
+                [.openLogsFolder],
+            ])
+        model.scenario = .manyGroups
+        #expect(
+            PanelSubmenu.core.sections(in: model) == [
+                [.closeAllConnections, .restartCore], [.updateGeoData], [.clearDNSCache], [.openLogsFolder],
+            ])
     }
 
     // MARK: Modes

@@ -40,7 +40,7 @@
             case .group(let name): group(named: name).map { selectableMembers(of: $0).count } ?? 0
             case .global: globalMembers().count
             case .subscriptions: subscriptions.count
-            case .menu(let submenu): submenu.actions.count
+            case .menu(let submenu): submenu.actions(in: self).count
             }
         }
 
@@ -50,7 +50,7 @@
             case .group(let name): group(named: name).map { selectableMembers(of: $0) } ?? []
             case .global: globalMembers()
             case .subscriptions: subscriptions.map(\.id)
-            case .menu(let submenu): submenu.actions.map { "\($0)" }
+            case .menu(let submenu): submenu.actions(in: self).map { "\($0)" }
             }
         }
 

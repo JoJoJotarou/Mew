@@ -148,10 +148,23 @@ public enum PanelSubmenu: Int, Hashable, Sendable, CaseIterable {
     /// Acts on the running mihomo core: the first stop when connections misbehave.
     case core
 
-    var actions: [PanelAction] {
+    /// The submenu's actions in groups, a divider between each. A row the running config
+    /// gives nothing to act on is left out rather than dimmed: it could never be used.
+    func sections(in model: MenuBarModel) -> [[PanelAction]] {
         switch self {
-        case .core: [.closeAllConnections, .restartCore, .updateGeoData, .openLogsFolder]
+        case .core:
+            let resources = PrototypeData.coreResources(for: model.scenario)
+            var updates: [PanelAction] = [.updateGeoData]
+            if resources.ruleProvidersUpdatedAt != nil { updates.append(.updateRuleProviders) }
+            if resources.proxyProvidersUpdatedAt != nil { updates.append(.updateProxyProviders) }
+            var caches: [PanelAction] = [.clearDNSCache]
+            if resources.usesFakeIP { caches.append(.clearFakeIPCache) }
+            return [[.closeAllConnections, .restartCore], updates, caches, [.openLogsFolder]]
         }
+    }
+
+    func actions(in model: MenuBarModel) -> [PanelAction] {
+        sections(in: model).flatMap(\.self)
     }
 
     var title: Text {
@@ -176,6 +189,10 @@ enum PanelAction: Hashable, CaseIterable {
     case closeAllConnections
     case restartCore
     case updateGeoData
+    case updateRuleProviders
+    case updateProxyProviders
+    case clearDNSCache
+    case clearFakeIPCache
     case openLogsFolder
 
     /// The subscription flyout's actions, under its subscriptions.
@@ -192,6 +209,10 @@ enum PanelAction: Hashable, CaseIterable {
         case .closeAllConnections: Text("Close All Connections", bundle: .module)
         case .restartCore: Text("Restart Core", bundle: .module)
         case .updateGeoData: Text("Update GEO Database", bundle: .module)
+        case .updateRuleProviders: Text("Update Rule Providers", bundle: .module)
+        case .updateProxyProviders: Text("Update Proxy Providers", bundle: .module)
+        case .clearDNSCache: Text("Clear DNS Cache", bundle: .module)
+        case .clearFakeIPCache: Text("Clear Fake-IP Cache", bundle: .module)
         case .openLogsFolder: Text("Open Logs Folder", bundle: .module)
         }
     }
@@ -205,7 +226,22 @@ enum PanelAction: Hashable, CaseIterable {
         case .closeAllConnections: "xmark.circle"
         case .restartCore: "arrow.clockwise"
         case .updateGeoData: "globe.asia.australia"
+        case .updateRuleProviders: "checklist"
+        case .updateProxyProviders: "server.rack"
+        case .clearDNSCache: "eraser"
+        case .clearFakeIPCache: "eraser.line.dashed"
         case .openLogsFolder: "folder"
+        }
+    }
+
+    /// Works through the running core's API, so it waits while the core is stopped.
+    var needsRunningCore: Bool {
+        switch self {
+        case .closeAllConnections, .updateRuleProviders, .updateProxyProviders, .clearDNSCache, .clearFakeIPCache:
+            true
+        case .copyProxyCommand, .updateAllSubscriptions, .addSubscriptionFromClipboard, .manageSubscriptions,
+            .restartCore, .updateGeoData, .openLogsFolder:
+            false
         }
     }
 }
@@ -246,16 +282,33 @@ struct ActionRow: View {
                     }
                 }
                 .font(PanelFont.row)
+            } value: {
+                if let updatedAgo {
+                    SubscriptionText.ago(updatedAgo)
+                }
             }
         }
         .buttonStyle(PanelRowButtonStyle())
-        .disabled(action == .closeAllConnections && !model.isCoreRunning)
+        .disabled(action.needsRunningCore && !model.isCoreRunning)
         .help(tooltip)
     }
 
     /// The copy row shows the command it copies; other rows have no tooltip.
     private var tooltip: String {
         action == .copyProxyCommand ? PrototypeData.terminalProxyCommand : ""
+    }
+
+    /// How long ago an update row's data was last updated: 3 天前 beside 更新 GEO 数据库.
+    private var updatedAgo: SubscriptionText.Ago? {
+        let resources = PrototypeData.coreResources(for: model.scenario)
+        let since: Duration? =
+            switch action {
+            case .updateGeoData: resources.geoUpdatedAt
+            case .updateRuleProviders: resources.ruleProvidersUpdatedAt
+            case .updateProxyProviders: resources.proxyProvidersUpdatedAt
+            default: nil
+            }
+        return since.map { SubscriptionText.Ago(model.now - $0) }
     }
 
     private var isConfirmingCopy: Bool {
@@ -282,6 +335,14 @@ struct ActionRow: View {
             model.runPrototypeAction("restart core")
         case .updateGeoData:
             model.runPrototypeAction("update GEO data")
+        case .updateRuleProviders:
+            model.runPrototypeAction("update rule providers")
+        case .updateProxyProviders:
+            model.runPrototypeAction("update proxy providers")
+        case .clearDNSCache:
+            model.runPrototypeAction("clear DNS cache")
+        case .clearFakeIPCache:
+            model.runPrototypeAction("clear fake-ip cache")
         case .openLogsFolder:
             model.runPrototypeAction("open logs folder")
             dismiss()
