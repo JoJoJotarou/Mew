@@ -99,7 +99,6 @@ public struct FlyoutView: View {
                     insertion: .opacity.animation(Self.listIn),
                     removal: .opacity.animation(Self.listOut)))
         }
-        .clipped()
         .frame(width: PanelMetrics.flyoutWidth, height: presentation.height, alignment: .top)
         .panelChrome(material: model.material, isDark: colorScheme == .dark)
         .offset(x: placement.panelFrame.minX - window.minX, y: window.maxY - placement.panelFrame.maxY)
@@ -115,9 +114,9 @@ public struct FlyoutView: View {
 }
 
 /// What the flyout window shows: the open list, where its card goes and whether it shows.
-/// The card fades (and slides) in on a first `show`, glides and cross-fades on a swap, and
-/// fades out on `dismiss`, after which it holds no list. A hidden card is not in the view
-/// at all, so nothing of it follows the model.
+/// The card fades (and slides) in on a first `show`, glides on a swap while its lists fade
+/// through, and fades out on `dismiss`, after which it holds no list. A hidden card is not
+/// in the view at all, so nothing of it follows the model.
 @Observable
 public final class FlyoutPresentation {
     /// Runs a change with `animation` (none: at once) and calls back once it has settled.
@@ -134,7 +133,7 @@ public final class FlyoutPresentation {
         withAnimation(animation, change, completion: settled)
     }
 
-    /// The card's motion: its fade, slide, glide and cross-fade.
+    /// The card's motion: its fade, slide and glide.
     public static let motion = PanelMotion.expand
 
     /// The window the card is drawn in, on screen.
@@ -182,7 +181,7 @@ public final class FlyoutPresentation {
 
     /// Shows `detail` at `placement`. With no card yet, it is put there at once and fades
     /// in; otherwise (a swap, or a card still fading out) the card glides to its new place
-    /// and height and the lists cross-fade inside it.
+    /// and height and the lists fade through inside it.
     public func show(_ detail: MenuBarModel.Detail, at placement: FlyoutPlacement) {
         generation += 1
         guard self.detail != nil else {
