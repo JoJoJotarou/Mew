@@ -223,9 +223,9 @@ enum PanelFont {
 extension Latency.Tone {
     var color: Color {
         switch self {
-        case .good: PanelColor.good
-        case .fair: PanelColor.fair
-        case .timeout: .secondary
+        case .fast: PanelColor.good
+        case .slow: PanelColor.warning
+        case .failed: PanelColor.critical
         }
     }
 }

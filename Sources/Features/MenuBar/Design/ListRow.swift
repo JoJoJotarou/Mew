@@ -77,7 +77,7 @@ enum RowAccessory: Equatable {
     case disclosure(isExpanded: Bool)
 }
 
-/// "86 ms" in its tone's color, or 超时 in grey; digits tabular so the column reads cleanly.
+/// "86 ms" or 超时 in its tone's color; digits tabular so the column reads cleanly.
 struct LatencyText: View {
     let latency: Latency
 

@@ -68,6 +68,14 @@ struct NodeFlyoutTests {
 
     /// Fastest first; timeouts after the numbers, untested last; equal rows keep the
     /// subscription's order.
+    @Test func delaysReadFastUnder300SlowAboveAndRedWhenTheyFail() {
+        #expect(Latency.milliseconds(0).tone == .fast)
+        #expect(Latency.milliseconds(299).tone == .fast)
+        #expect(Latency.milliseconds(300).tone == .slow)
+        #expect(Latency.milliseconds(4_000).tone == .slow)
+        #expect(Latency.timeout.tone == .failed)
+    }
+
     @Test func latencyOrderPutsTimeoutsThenUntestedLast() throws {
         let model = MenuBarModel(platform: .mock())
         model.cycleNodeOrder()

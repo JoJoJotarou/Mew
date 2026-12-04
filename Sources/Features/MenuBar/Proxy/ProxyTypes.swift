@@ -13,18 +13,20 @@ enum Latency: Hashable, Sendable {
     case milliseconds(Int)
     case timeout
 
+    /// How a delay reads, after the grading mihomo clients share: fast in green, slow in
+    /// orange, failed in red. They split fast from slow between 250 ms (Clash Verge Rev)
+    /// and 600 ms (FlClash); Mew takes ClashX Meta's 300.
     enum Tone {
-        case good
-        case fair
-        case timeout
+        case fast
+        case slow
+        case failed
     }
 
     var tone: Tone {
         switch self {
-        case .milliseconds(let value) where value < 150: .good
-        case .milliseconds(let value) where value < 400: .fair
-        case .milliseconds: .timeout
-        case .timeout: .timeout
+        case .milliseconds(let value) where value < 300: .fast
+        case .milliseconds: .slow
+        case .timeout: .failed
         }
     }
 
