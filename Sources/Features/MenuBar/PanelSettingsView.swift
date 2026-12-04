@@ -77,7 +77,6 @@ enum PanelAppearanceNames {
         case .step: Text("Step", bundle: .module)
         case .mirroredPulse: Text("Mirrored Pulse", bundle: .module)
         case .flightArc: Text("Flight Arc", bundle: .module)
-        case .stackedDots: Text("Stacked Dots", bundle: .module)
         }
     }
 

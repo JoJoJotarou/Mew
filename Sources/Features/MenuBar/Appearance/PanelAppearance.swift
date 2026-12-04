@@ -7,8 +7,6 @@ public enum ChartStyle: String, CaseIterable, Sendable, PreferenceValue {
     case step
     case mirroredPulse
     case flightArc
-    /// The dot matrix unmirrored, to compare with `dotMatrix`: one of the two goes.
-    case stackedDots
 }
 
 /// What the panel is made of. All four are opaque or nearly so; none is glass.

@@ -1064,7 +1064,7 @@ public final class MenuBarModel {
             case control
         }
 
-        /// ⌘1–⌘6 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state. Returns whether the
+        /// ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state. Returns whether the
         /// key was one of them.
         public func handleDebugShortcut(digit: Int, modifier: ShortcutModifier) -> Bool {
             let index = digit - 1

@@ -142,7 +142,7 @@ struct MenuBarViewRenderTests {
             count: TrafficSimulator.historyLength
         )
         var lines: [String] = []
-        for style in [ChartStyle.dotMatrix, .stackedDots, .curve, .flightArc] {
+        for style in [ChartStyle.dotMatrix, .curve, .flightArc] {
             for treatment in HeroTextTreatment.allCases {
                 for theme in Theme.allCases {
                     let model = makeModel(style: style, treatment: treatment)
