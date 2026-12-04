@@ -23,6 +23,8 @@ public struct FlyoutPlacement: Equatable, Sendable {
     }
 
     public let side: Side
+    /// The top of the row that opened it, on screen.
+    public let rowTop: CGFloat
     /// The flyout itself, without its shadow.
     public let panelFrame: NSRect
     /// The window: `panelFrame` plus `windowInsets`.
@@ -44,6 +46,7 @@ public struct FlyoutPlacement: Equatable, Sendable {
         let width = PanelMetrics.flyoutWidth
         let (side, x) = Self.column(beside: mainPanelFrame, in: visibleFrame)
         self.side = side
+        self.rowTop = rowTop
 
         let height = min(contentHeight, maxHeight)
         var top = min(rowTop + DetailList.firstRowTop, visibleFrame.maxY)

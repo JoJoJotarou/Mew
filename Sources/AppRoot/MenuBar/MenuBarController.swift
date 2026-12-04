@@ -13,7 +13,7 @@ import SwiftUI
 /// panel jumping; inside a fixed window, SwiftUI animates every expand and collapse
 /// smoothly. The flyouts work the same way: one window per panel session, the whole column
 /// beside the panel, in which SwiftUI draws one card (`FlyoutView`). Swapping lists glides
-/// that card to the new row and cross-fades its content, so it never turns see-through.
+/// that card to the new row and fades its lists through, so it never turns see-through.
 @MainActor
 public final class MenuBarController: NSObject {
     private let model: MenuBarModel
@@ -37,6 +37,8 @@ public final class MenuBarController: NSObject {
     private var openDetail: MenuBarModel.Detail?
     /// Runs the flyout card's changes with its motion; tests settle them by hand.
     var flyoutAnimator: FlyoutPresentation.Animator = FlyoutPresentation.panelMotion
+    /// Waits out a new list's first frame before the card moves; tests run it by hand.
+    var flyoutHop: FlyoutPresentation.Hop = FlyoutPresentation.nextTurn
     /// Whether a swap drops the card's glide; tests turn it on.
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// Off in tests: windows are placed and sized, never put on screen.
@@ -263,7 +265,8 @@ public final class MenuBarController: NSObject {
             visibleFrame: placement.visibleFrame
         )
         let flyout = Flyout(
-            presentation: FlyoutPresentation(windowFrame: frame, animator: flyoutAnimator, reduceMotion: reduceMotion)
+            presentation: FlyoutPresentation(
+                windowFrame: frame, animator: flyoutAnimator, hop: flyoutHop, reduceMotion: reduceMotion)
         )
         let hosting = PanelHostingView(
             rootView: FlyoutView(
