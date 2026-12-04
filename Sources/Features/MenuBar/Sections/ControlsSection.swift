@@ -1,51 +1,71 @@
 import ServiceManagement
 import SwiftUI
 
-/// The two switches side by side and the mode control below them. An available update
-/// shows on the bottom menu's 检查更新… row, not here.
+/// Three rows in the list row grammar, icon | title … control: the system proxy and TUN
+/// switches, then the outbound mode. Only the controls take clicks and the rows never
+/// highlight: a highlighted row reads as a menu item that acts on click, and the mode row
+/// has three targets. An available update shows on the bottom menu's 检查更新… row, not here.
 struct ControlsSection: View {
     @Bindable var model: MenuBarModel
 
+    /// Fits 规则 / 全局 / 直连 and Rule / Global / Direct, the segments equally wide.
+    static let modeControlWidth: CGFloat = 168
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                switchCell(icon: "network", isOn: $model.isSystemProxyOn) {
-                    Text("System Proxy", bundle: .module)
-                }
-                switchCell(icon: "shield.lefthalf.filled", isOn: $model.isTunOn) {
-                    Text("TUN Mode", bundle: .module)
-                }
-                .disabled(model.tunNeedsApproval)
+            controlRow(icon: "network") {
+                Text("System Proxy", bundle: .module)
+            } control: { label in
+                Toggle(isOn: $model.isSystemProxyOn) { label }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
             }
-            .padding(.horizontal, PanelMetrics.gutter)
-            .frame(height: PanelMetrics.controlRowHeight)
+            controlRow(icon: "shield.lefthalf.filled") {
+                Text("TUN Mode", bundle: .module)
+            } control: { label in
+                Toggle(isOn: $model.isTunOn) { label }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+            }
+            .disabled(model.tunNeedsApproval)
             if model.tunNeedsApproval {
                 tunApproval
             }
-            PanelSegmentedControl(options: OutboundMode.allCases, selection: $model.mode, label: ModeName.text)
-                .padding(.horizontal, PanelMetrics.gutter)
-                .padding(.top, 4)
+            controlRow(icon: "arrow.triangle.branch") {
+                Text("Outbound Mode", bundle: .module)
+            } control: { label in
+                PanelSegmentedControl(options: OutboundMode.allCases, selection: $model.mode, label: ModeName.text)
+                    .frame(width: Self.modeControlWidth)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(label)
+            }
         }
         .disabled(!model.isCoreRunning)
         .padding(.vertical, PanelMetrics.sectionSpacing)
     }
 
-    /// Half a row: icon, label, then the switch at the half's trailing edge.
-    private func switchCell(icon: String, isOn: Binding<Bool>, @ViewBuilder label: () -> Text) -> some View {
-        HStack(spacing: 0) {
+    /// A row like the menu rows below it: the icon column, the title at `titleInset`, and
+    /// the control on the trailing gutter, where their chevrons end. The control carries
+    /// the title as its accessibility label, so VoiceOver reads each control once.
+    private func controlRow(
+        icon: String,
+        title: () -> Text,
+        @ViewBuilder control: (Text) -> some View
+    ) -> some View {
+        let label = title()
+        return HStack(spacing: PanelMetrics.columnSpacing) {
             RowIcon(systemName: icon)
-                .padding(.trailing, PanelMetrics.columnSpacing)
-            label()
+            label
                 .font(PanelFont.row)
                 .lineLimit(1)
-                .layoutPriority(1)
-            Spacer(minLength: 6)
-            Toggle(isOn: isOn, label: label)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            control(label)
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: PanelMetrics.rowHeight)
+        .padding(.horizontal, PanelMetrics.gutter)
     }
 
     private var tunApproval: some View {

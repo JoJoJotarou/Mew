@@ -77,7 +77,7 @@ struct MenuBarViewLayoutTests {
     }
 
     /// Folded, the panel is its fixed parts plus the middle's menu rows: two in 规则 and
-    /// 全局, one in 直连. About 480pt, well under the 13" cap.
+    /// 全局, one in 直连. About 500pt, well under the 13" cap.
     @Test(arguments: OutboundMode.allCases)
     func theCollapsedPanelHeight(_ mode: OutboundMode) throws {
         let model = MenuBarModel(platform: .mock())
@@ -87,7 +87,7 @@ struct MenuBarViewLayoutTests {
         let rows: CGFloat = mode == .direct ? 1 : 2
         let middle = 2 * PanelMiddle.verticalPadding + rows * PanelMetrics.rowHeight
         #expect(try #require(panel.parts[.middle]).height == middle)
-        let expected: [OutboundMode: CGFloat] = [.rule: 482, .global: 482, .direct: 454]
+        let expected: [OutboundMode: CGFloat] = [.rule: 504, .global: 504, .direct: 476]
         #expect(height == expected[mode], "\(mode): \(height)")
     }
 

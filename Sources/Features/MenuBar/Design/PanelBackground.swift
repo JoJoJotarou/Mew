@@ -29,11 +29,13 @@ struct PanelBackground: View {
             }
         case .tinted:
             ZStack {
-                PanelColor.tintedBase
-                // The brand color pools under the hero and fades out by mid-panel.
+                // The system accent washes the solid base and pools under the hero, fading
+                // out by mid-panel.
+                PanelColor.solidBase
+                Color.accentColor.opacity(0.06)
                 GeometryReader { proxy in
                     LinearGradient(
-                        colors: [PanelColor.brand.opacity(0.16), PanelColor.brand.opacity(0)],
+                        colors: [Color.accentColor.opacity(0.16), Color.accentColor.opacity(0)],
                         startPoint: point(0, in: proxy.size.height),
                         endPoint: point(Self.gradientLength / 2, in: proxy.size.height)
                     )

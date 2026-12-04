@@ -78,7 +78,8 @@ struct PanelInlineButtonStyle: ButtonStyle {
     }
 }
 
-/// A row-wide segmented control with a sliding squircle thumb; no native menu.
+/// A compact segmented control with a sliding squircle thumb, 24pt tall to sit in a list
+/// row; no native menu. The caller sets its width; the segments share it equally.
 struct PanelSegmentedControl<Value: Hashable>: View {
     let options: [Value]
     @Binding var selection: Value
@@ -97,7 +98,7 @@ struct PanelSegmentedControl<Value: Hashable>: View {
                         .font(.system(size: 12, weight: selection == option ? .semibold : .regular))
                         .foregroundStyle(selection == option ? .primary : .secondary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 24)
+                        .frame(height: 20)
                         .background {
                             if selection == option {
                                 RoundedRectangle(cornerRadius: PanelMetrics.controlCornerRadius - 2, style: .continuous)
@@ -141,8 +142,8 @@ struct DisclosureChevron: View {
 /// a subscription's state. One shape and type everywhere; the tone picks the fill.
 struct PanelBadge: View {
     enum Tone {
-        /// Mew's own news: an update.
-        case brand
+        /// Mew's own news, in the system accent: an update.
+        case accent
         /// Something failed.
         case critical
         /// Something needs attention soon.
@@ -165,7 +166,7 @@ struct PanelBadge: View {
 
     private var fill: Color {
         switch tone {
-        case .brand: PanelColor.brand
+        case .accent: Color.accentColor
         case .critical: PanelColor.critical
         case .warning: PanelColor.warning
         }
@@ -173,7 +174,7 @@ struct PanelBadge: View {
 
     private var ink: Color {
         switch tone {
-        case .brand: PanelColor.onBrand
+        case .accent: PanelColor.onAccent
         case .critical: PanelColor.onCritical
         case .warning: PanelColor.onWarning
         }

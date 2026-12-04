@@ -51,7 +51,7 @@ struct BottomMenu: View {
                     Text("Check for Updates…", bundle: .module).font(PanelFont.row)
                 } value: {
                     if let version = model.availableUpdate {
-                        PanelBadge(text: Text(verbatim: version), tone: .brand)
+                        PanelBadge(text: Text(verbatim: version), tone: .accent)
                     }
                 }
             }

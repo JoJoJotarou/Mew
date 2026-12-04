@@ -525,7 +525,7 @@ struct MenuBarViewRenderTests {
     }
 
     /// The subscription flyout beside its row, with an update available, so the selection
-    /// mark shows next to the brand badge.
+    /// mark shows next to the accent badge.
     @Test(arguments: Theme.allCases)
     func onScreenSubscriptions(_ theme: Theme) throws {
         let model = makeModel()
@@ -564,11 +564,20 @@ struct MenuBarViewRenderTests {
             name: "onscreen-menu-\(submenu)-\(theme.rawValue)")
     }
 
-    /// The update badge sits on 检查更新… only while an update is available: the brand
-    /// color shows in the bottom menu then, and nowhere in it otherwise.
+    /// The update badge sits on 检查更新… only while an update is available: the system
+    /// accent shows in the bottom menu then, and nowhere in it otherwise.
     @Test func theUpdateBadgeShowsOnlyWithAnUpdate() throws {
         for theme in Theme.allCases {
-            var brandPixels: [Bool: Int] = [:]
+            var accentPixels: [Bool: Int] = [:]
+            var resolved: NSColor?
+            try #require(NSAppearance(named: theme.appearance)).performAsCurrentDrawingAppearance {
+                resolved = NSColor.controlAccentColor.usingColorSpace(.sRGB)
+            }
+            let accent = try #require(resolved)
+            let accentHex =
+                UInt32((accent.redComponent * 255).rounded()) << 16
+                | UInt32((accent.greenComponent * 255).rounded()) << 8
+                | UInt32((accent.blueComponent * 255).rounded())
             for hasUpdate in [false, true] {
                 let model = makeModel()
                 if hasUpdate { model.scenario = .updateAvailable }
@@ -577,11 +586,25 @@ struct MenuBarViewRenderTests {
                     .environment(\.colorScheme, theme == .dark ? .dark : .light)
                 let size = CGSize(width: PanelMetrics.width, height: BottomMenu.height)
                 let bitmap = try rasterize(menu, size: size, appearance: theme.appearance)
-                brandPixels[hasUpdate] = countPixels(in: bitmap, near: theme == .dark ? 0x8D89FF : 0x5B57D9)
+                accentPixels[hasUpdate] = countPixels(in: bitmap, near: accentHex)
             }
-            #expect(brandPixels[false] == 0, "\(theme)")
-            #expect((brandPixels[true] ?? 0) > 200, "\(theme): \(brandPixels)")
+            #expect(accentPixels[false] == 0, "\(theme)")
+            #expect((accentPixels[true] ?? 0) > 200, "\(theme): \(accentPixels)")
         }
+    }
+
+    /// Text on an accent fill is white, like a selected menu item, on the deep accents, and
+    /// turns dark where white would drop under 3:1: macOS's accents, light and dark.
+    @Test func accentInkStaysLegibleOnEveryAccent() {
+        let white: [UInt32] = [0x007AFF, 0x0A84FF, 0x953D96, 0xA550A7, 0xF74F9E, 0xE0383E, 0xFF453A, 0x8C8C8C]
+        let dark: [UInt32] = [0xFFC600, 0xFFD60A, 0xF7821B, 0x62BA46, 0x989898]
+        func usesDarkInk(_ hex: UInt32) -> Bool {
+            let channel = { (shift: UInt32) in CGFloat((hex >> shift) & 0xFF) / 255 }
+            return PanelColor.usesDarkInk(
+                onLuminance: PanelColor.relativeLuminance(red: channel(16), green: channel(8), blue: channel(0)))
+        }
+        for hex in white { #expect(!usesDarkInk(hex), "\(String(hex, radix: 16))") }
+        for hex in dark { #expect(usesDarkInk(hex), "\(String(hex, radix: 16))") }
     }
 
     // MARK: Subscription row
@@ -820,7 +843,7 @@ struct MenuBarViewRenderTests {
     /// The panel cut off below the controls, so hero styles and states compare side by side.
     private func renderHero(_ model: MenuBarModel, _ theme: Theme, name: String) throws {
         try render(
-            MenuBarView(model: model, maxHeight: 240, panelHeightChanged: { _ in }, dismiss: {}),
+            MenuBarView(model: model, maxHeight: 264, panelHeightChanged: { _ in }, dismiss: {}),
             appearance: theme.appearance,
             function: name
         )
@@ -932,7 +955,7 @@ struct MenuBarViewRenderTests {
         return count
     }
 
-    /// Pixels within a small distance of `hex`, e.g. the brand color.
+    /// Pixels within a small distance of `hex`, e.g. the system accent.
     private func countPixels(in bitmap: NSBitmapImageRep, near hex: UInt32) -> Int {
         guard let data = bitmap.bitmapData else { return 0 }
         let target = [Int((hex >> 16) & 0xFF), Int((hex >> 8) & 0xFF), Int(hex & 0xFF)]

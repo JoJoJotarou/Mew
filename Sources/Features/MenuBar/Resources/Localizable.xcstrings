@@ -615,6 +615,16 @@
         }
       }
     },
+    "Outbound Mode" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出站模式"
+          }
+        }
+      }
+    },
     "Pinned" : {
       "localizations" : {
         "zh-Hans" : {

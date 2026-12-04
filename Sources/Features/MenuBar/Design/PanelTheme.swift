@@ -28,8 +28,6 @@ public enum PanelMetrics {
     static let dividerInset: CGFloat = gutter
     /// Row highlights sit this far in from the panel edge.
     static let highlightInset: CGFloat = 6
-    /// A row holding a control (the switches).
-    static let controlRowHeight: CGFloat = 30
     /// Every one-line list row: groups, the chain, menu rows.
     static let rowHeight: CGFloat = 28
     /// A row of two lines, a name over a caption: a subscription entry, a node.
@@ -88,11 +86,21 @@ enum PanelColor {
     static let good = dynamic(light: 0x1A8A4A, dark: 0x3FB950)
     static let fair = dynamic(light: 0xB86E00, dark: 0xE3B341)
     static let critical = dynamic(light: 0xD7372F, dark: 0xFF6B61)
-    /// Mew's own accent: the update badge and the tinted material.
-    static let brand = dynamic(light: 0x5B57D9, dark: 0x8D89FF)
-    /// Text on a `brand` fill: white on the deep light-mode brand, ink on the pale dark one.
-    static let onBrand = dynamic(light: 0xFFFFFF, dark: 0x17153A)
-    /// Text on a `critical` fill, like `onBrand`.
+    /// Text on an accent fill (`Color.accentColor`, the person's choice in System Settings):
+    /// white, like a selected macOS menu item, unless the accent is too light for white
+    /// to read (yellow, orange, green, dark-mode graphite); then near-black ink.
+    static let onAccent = Color(
+        nsColor: NSColor(name: nil) { appearance in
+            var fill = NSColor.controlAccentColor
+            appearance.performAsCurrentDrawingAppearance {
+                fill = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? NSColor.controlAccentColor
+            }
+            let luminance = relativeLuminance(
+                red: fill.redComponent, green: fill.greenComponent, blue: fill.blueComponent)
+            return usesDarkInk(onLuminance: luminance) ? rgb(0x1D1D1F, alpha: 1) : .white
+        }
+    )
+    /// Text on a `critical` fill: white in light mode, dark ink on the pale dark-mode red.
     static let onCritical = dynamic(light: 0xFFFFFF, dark: 0x3A0A07)
     /// Orange for what needs attention soon: a plan about to end, traffic nearly gone.
     static let warning = dynamic(light: 0xC85A0C, dark: 0xF2913F)
@@ -101,7 +109,6 @@ enum PanelColor {
     static let solidBase = dynamic(light: 0xF6F6F7, dark: 0x1E1E21)
     static let gradientTop = dynamic(light: 0xFFFFFF, dark: 0x3A3A40)
     static let gradientBottom = dynamic(light: 0xDFE0E6, dark: 0x121214)
-    static let tintedBase = dynamic(light: 0xECEBFA, dark: 0x1E1C30)
 
     /// Section dividers.
     static let hairline = dynamic(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.08)
@@ -116,6 +123,18 @@ enum PanelColor {
     static let topHighlight = dynamic(light: 0xFFFFFF, lightAlpha: 0.9, dark: 0xFFFFFF, darkAlpha: 0.14)
     /// Secondary text in the hero, strong enough to hold ≥ 4.5:1 over a faded chart.
     static let heroSecondary = dynamic(light: 0x000000, lightAlpha: 0.62, dark: 0xFFFFFF, darkAlpha: 0.68)
+
+    /// White text below 3:1 against a fill (the WCAG floor for bold UI text) switches to dark ink.
+    static func usesDarkInk(onLuminance luminance: CGFloat) -> Bool {
+        (1.05 / (luminance + 0.05)) < 3
+    }
+
+    static func relativeLuminance(red: CGFloat, green: CGFloat, blue: CGFloat) -> CGFloat {
+        func linear(_ c: CGFloat) -> CGFloat {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
 
     private static func dynamic(
         light: UInt32,
