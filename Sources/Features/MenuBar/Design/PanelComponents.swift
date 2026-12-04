@@ -281,16 +281,3 @@ struct RowIcon: View {
             .frame(width: PanelMetrics.iconColumn)
     }
 }
-
-/// Fades a scrolling list's clipped top and bottom edges.
-struct EdgeFade: View {
-    var length: CGFloat = 10
-
-    var body: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: length)
-            Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: length)
-        }
-    }
-}

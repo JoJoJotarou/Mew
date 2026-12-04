@@ -56,13 +56,22 @@ public enum PanelMetrics {
     /// The leading column: a menu row's symbol or the selection mark; empty on group rows.
     static let iconColumn: CGFloat = 20
     static let columnSpacing: CGFloat = 8
-    /// Where every title starts, from the row's leading gutter: member names, the search
-    /// field and subscription names line up under group names.
+    /// Where a `ListRow`'s title starts, from the row's leading gutter. A flyout's node and
+    /// subscription names start at the gutter itself (`FlyoutRow`).
     static let titleInset: CGFloat = iconColumn + columnSpacing
-    /// "186 ms" or 超时, right-aligned, so delays line up across group and member rows.
+    /// "186 ms" or 超时, right-aligned, so delays line up across rows.
     static let latencyColumn: CGFloat = 46
     /// A chevron, a checkmark or nothing, reserved on every row.
     static let accessoryColumn: CGFloat = 12
+
+    // A flyout's node and subscription rows (`FlyoutRow`): the content from the gutter,
+    // then a status area ending at the trailing gutter: … | delay | selection.
+
+    /// The current pick's `checkmark.circle.fill`, or the empty slot it would take, so
+    /// delays line up whether or not a row is picked.
+    static let selectionColumn: CGFloat = 16
+    /// Between the pieces of a flyout row's status area.
+    static let statusSpacing: CGFloat = 6
 }
 
 /// How the panel moves. One curve for every expand and collapse, with no bounce: at the

@@ -294,9 +294,10 @@ struct MenuBarViewRenderTests {
             model, theme, maxHeight: cap, scrollAnchor: .bottom, name: "many-groups-scrolled-\(theme.rawValue)")
     }
 
-    /// Group and node names show verbatim, flags and rates inside them; group and member
-    /// rows draw nothing in the icon column (an unselected member's checkmark is hidden)
-    /// and nothing in the old multiplier column left of the delay.
+    /// Group and node names show verbatim, flags and rates inside them; group rows draw
+    /// nothing in the icon column, a flyout's member row starts its name at the gutter
+    /// (no column before it), and nothing draws in the old multiplier column left of the
+    /// delay.
     @Test func namesShowVerbatimWithNoIconOrMultiplier() throws {
         for scenario in [PrototypeScenario.normal, .manyGroups] {
             let names = PrototypeData.groups(for: scenario).map(\.name) + PrototypeData.nodeNames(for: scenario)
@@ -308,24 +309,24 @@ struct MenuBarViewRenderTests {
         let size = CGSize(width: PanelMetrics.width, height: PanelMetrics.rowHeight)
         let gutter = PanelMetrics.gutter
         let iconColumn = CGRect(x: gutter, y: 0, width: PanelMetrics.iconColumn, height: size.height)
-        let latencyLeading =
-            size.width - gutter - PanelMetrics.accessoryColumn - PanelMetrics.columnSpacing - PanelMetrics.latencyColumn
         for group in model.groups {
             let row = GroupRow(model: model, group: group, scroll: MiddleScrollState())
             let bitmap = try rasterize(onWhite(row), size: size, appearance: .aqua)
             #expect(inkPixels(in: bitmap, rect: iconColumn) == 0, "\(group.name)")
         }
-        let member = MemberRow(model: model, name: "A【2x】", latency: .milliseconds(80), isSelected: false) {}
+        let member = MemberRow(name: "A【2x】", caption: "", latency: .milliseconds(80), isSelected: false)
         let memberSize = CGSize(width: size.width, height: PanelMetrics.twoLineRowHeight)
         let bitmap = try rasterize(onWhite(member, height: memberSize.height), size: memberSize, appearance: .aqua)
-        let memberIconColumn = CGRect(x: gutter, y: 0, width: PanelMetrics.iconColumn, height: memberSize.height)
+        let memberLatencyLeading =
+            size.width - gutter - PanelMetrics.selectionColumn - PanelMetrics.statusSpacing - PanelMetrics.latencyColumn
         let memberMultiplierColumn = CGRect(
-            x: latencyLeading - PanelMetrics.columnSpacing - 30, y: 0, width: 30, height: memberSize.height)
-        #expect(inkPixels(in: bitmap, rect: memberIconColumn) == 0)
+            x: memberLatencyLeading - PanelMetrics.columnSpacing - 30, y: 0, width: 30, height: memberSize.height)
         #expect(inkPixels(in: bitmap, rect: memberMultiplierColumn) == 0)
-        // The name itself, 【2x】 included, does draw.
-        #expect(
-            inkPixels(in: bitmap, rect: CGRect(x: gutter + PanelMetrics.titleInset, y: 0, width: 80, height: 28)) > 50)
+        // The name itself, 【2x】 included, draws from the gutter: its first letter is in
+        // the old icon column.
+        let oldIconColumn = CGRect(x: gutter, y: 0, width: PanelMetrics.iconColumn, height: memberSize.height)
+        #expect(inkPixels(in: bitmap, rect: oldIconColumn) > 10)
+        #expect(inkPixels(in: bitmap, rect: CGRect(x: 0, y: 0, width: gutter - 1, height: memberSize.height)) == 0)
     }
 
     /// A node row's second line is drawn from the data: its type, and UDP when it relays
@@ -333,7 +334,7 @@ struct MenuBarViewRenderTests {
     @Test func aNodeRowDrawsItsTypeAndUDPOnTheSecondLine() throws {
         let model = makeModel()
         let size = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
-        let titleLeading = PanelMetrics.gutter + PanelMetrics.titleInset
+        let titleLeading = PanelMetrics.gutter
         let firstLine = CGRect(
             x: titleLeading, y: PanelMetrics.twoLineVerticalPadding, width: 150, height: PanelMetrics.firstLineHeight)
         let secondLine = CGRect(
@@ -341,10 +342,12 @@ struct MenuBarViewRenderTests {
             y: PanelMetrics.twoLineVerticalPadding + PanelMetrics.firstLineHeight + PanelMetrics.lineSpacing,
             width: 200, height: PanelMetrics.captionHeight)
         func ink(_ name: String) throws -> (first: Int, second: Int) {
-            let row = MemberRow(model: model, name: name, latency: nil, isSelected: false) {}
-                .frame(width: size.width, height: size.height)
-                .background(Color.white)
-                .environment(\.colorScheme, .light)
+            let row = MemberRow(
+                name: name, caption: NodeRows.caption(of: name, in: model), latency: nil, isSelected: false
+            )
+            .frame(width: size.width, height: size.height)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
             let bitmap = try rasterize(row, size: size, appearance: .aqua)
             return (inkPixels(in: bitmap, rect: firstLine), inkPixels(in: bitmap, rect: secondLine))
         }
@@ -421,7 +424,7 @@ struct MenuBarViewRenderTests {
         let model = makeModel(clock: clock)
         let detail = MenuBarModel.Detail.group(PrototypeData.mainGroupName)
         model.testAll(in: detail)
-        await clock.waitForSleepers(26)
+        await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(700))
         for _ in 0..<10_000 where model.testingNodes.count > 14 { await Task.yield() }
         try #require(model.testingNodes.count <= 14)

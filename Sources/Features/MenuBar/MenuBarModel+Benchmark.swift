@@ -7,6 +7,13 @@
         /// The stress scenario's 1000-node group.
         public static let benchmarkGroupName = StressData.mainGroupName
 
+        /// How many node rows have evaluated their body, in every list: each `MemberRow`
+        /// body counts itself once (`MemberRow.countBody`).
+        static var benchmarkRowBodies = 0
+
+        /// `benchmarkRowBodies`, for the panel benchmark.
+        public var benchmarkRowBodyCount: Int { Self.benchmarkRowBodies }
+
         /// Opens `detail` as its row in the middle would; 全局's list opens in 全局 mode.
         public func benchmarkOpen(_ detail: Detail, anchor: CGFloat) {
             mode = detail == .global ? .global : .rule

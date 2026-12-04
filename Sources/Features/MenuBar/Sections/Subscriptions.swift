@@ -81,107 +81,119 @@ struct SubscriptionBadgeView: View {
     }
 }
 
-/// One subscription in the subscription flyout, two lines in the row grammar's columns:
-///
-///     ✓ 机场 A                     2 小时前更新
-///       1.9 / 60 GB · 12-31 到期
-///
-/// A click switches to it. Under the pointer, a ↻ replaces the status and updates just
-/// this subscription; it sits over the row, so its click never switches.
-struct SubscriptionEntry: View {
+/// The subscription flyout's entries. It reads the model once (its clock ticks every
+/// second while the panel is open) and hands each entry plain values, so an entry redraws
+/// only when what it shows changes.
+struct SubscriptionRows: View {
     let model: MenuBarModel
-    let subscription: Subscription
-    var isHoveredOverride = false
-    @State private var isHovered = false
+    var hoveredEntryID: String?
 
     var body: some View {
-        let isCurrent = subscription.id == model.currentSubscriptionID
-        let isUpdating = model.isUpdating(subscription)
+        let actions = SubscriptionEntryActions(model: model)
+        let now = model.now
+        let currentID = model.currentSubscriptionID
+        VStack(spacing: 0) {
+            ForEach(model.subscriptions) { subscription in
+                let since = subscription.failure?.at ?? subscription.updatedAt
+                SubscriptionEntry(
+                    subscription: subscription,
+                    isCurrent: subscription.id == currentID,
+                    badge: model.badge(for: subscription),
+                    ago: SubscriptionText.Ago(now - since),
+                    isHoveredOverride: hoveredEntryID == subscription.id,
+                    actions: actions
+                )
+                .equatable()
+                .frame(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
+            }
+        }
+    }
+}
+
+/// What a subscription entry's clicks do, by its id.
+struct SubscriptionEntryActions {
+    let model: MenuBarModel
+
+    func select(_ id: String) { model.selectSubscription(id) }
+    func update(_ id: String) { model.updateSubscription(id) }
+}
+
+/// One subscription in the subscription flyout, in a flyout's row (`FlyoutRow`):
+///
+///     机场 A                                     ⓥ
+///     1.9 / 60 GB · 12-31 到期 · 2 小时前更新
+///
+/// The second line holds the usage, plan end and last update; or why and when the last
+/// update failed. The status area shows the state: a spinner while it updates, or the
+/// failed, expired or running-low badge. A click switches to it. Under the pointer, a ↻
+/// covers the status's end and updates just this subscription; it sits over the row, so
+/// its click never switches.
+struct SubscriptionEntry: View, Equatable {
+    let subscription: Subscription
+    let isCurrent: Bool
+    let badge: SubscriptionBadge?
+    /// Since the last update, or since it failed.
+    let ago: SubscriptionText.Ago
+    var isHoveredOverride = false
+    let actions: SubscriptionEntryActions
+    @State private var isHovered = false
+
+    static func == (lhs: SubscriptionEntry, rhs: SubscriptionEntry) -> Bool {
+        lhs.subscription == rhs.subscription && lhs.isCurrent == rhs.isCurrent && lhs.badge == rhs.badge
+            && lhs.ago == rhs.ago && lhs.isHoveredOverride == rhs.isHoveredOverride
+    }
+
+    var body: some View {
+        let isUpdating = badge == .updating
         let showsHover = isHovered || isHoveredOverride
         let showsRefresh = showsHover && !isUpdating
         Button {
-            model.selectSubscription(subscription.id)
+            actions.select(subscription.id)
         } label: {
-            HStack(alignment: .top, spacing: PanelMetrics.columnSpacing) {
-                SelectionMark(isOn: isCurrent)
-                    .frame(width: PanelMetrics.iconColumn, height: PanelMetrics.firstLineHeight)
-                VStack(alignment: .leading, spacing: PanelMetrics.lineSpacing) {
-                    HStack(spacing: 8) {
-                        Text(verbatim: subscription.name)
-                            .font(PanelFont.row)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer(minLength: 0)
-                        if !showsRefresh {
-                            status(isUpdating: isUpdating)
-                        }
+            FlyoutRow(isSelected: isCurrent) {
+                Text(verbatim: subscription.name)
+                    .font(PanelFont.row)
+            } caption: {
+                caption
+                    .monospacedDigit()
+            } status: {
+                ZStack(alignment: .trailing) {
+                    if let badge {
+                        SubscriptionBadgeView(badge: badge)
+                            .opacity(showsRefresh ? 0 : 1)
                     }
-                    .frame(height: PanelMetrics.firstLineHeight)
-                    caption
-                        .frame(height: PanelMetrics.captionHeight)
                 }
+                .frame(minWidth: RowActionButton.statusWidth, alignment: .trailing)
+                .fixedSize()
             }
-            .padding(.vertical, PanelMetrics.twoLineVerticalPadding)
-            .frame(height: PanelMetrics.twoLineRowHeight)
         }
         .buttonStyle(PanelRowButtonStyle(isHovered: showsHover))
         .overlay(alignment: .topTrailing) {
             if showsRefresh {
                 RowActionButton(systemName: "arrow.clockwise", label: Text("Update", bundle: .module)) {
-                    model.updateSubscription(subscription.id)
+                    actions.update(subscription.id)
                 }
-                .padding(.trailing, PanelMetrics.gutter - RowActionButton.outset)
-                .padding(
-                    .top,
-                    PanelMetrics.twoLineVerticalPadding + (PanelMetrics.firstLineHeight - RowActionButton.size) / 2)
+                .placedAsFlyoutStatusButton()
             }
         }
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .accessibilityAction(named: Text("Update", bundle: .module)) {
-            model.updateSubscription(subscription.id)
+            actions.update(subscription.id)
         }
         .help(Text(verbatim: subscription.name))
     }
 
-    /// 2 小时前更新, 更新失败 in red, or 更新中… with a spinner.
-    @ViewBuilder private func status(isUpdating: Bool) -> some View {
-        Group {
-            if isUpdating {
-                HStack(spacing: 5) {
-                    SmallSpinner()
-                    Text("Updating…", bundle: .module)
-                }
-            } else if subscription.failure != nil {
-                Text("Update Failed", bundle: .module)
-                    .foregroundStyle(PanelColor.critical)
-            } else {
-                SubscriptionText.updated(ago: model.now - subscription.updatedAt)
-            }
+    /// The usage, plan end and last update; or why and when the last update failed.
+    private var caption: Text {
+        if let failure = subscription.failure {
+            return SubscriptionText.reason(failure.reason) + Text(verbatim: " · ") + SubscriptionText.ago(ago)
         }
-        .font(PanelFont.detail)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .fixedSize()
-    }
-
-    /// The usage and plan end; or why and when the last update failed.
-    @ViewBuilder private var caption: some View {
-        Group {
-            if let failure = subscription.failure {
-                SubscriptionText.reason(failure.reason)
-                    + Text(verbatim: " · ")
-                    + SubscriptionText.ago(model.now - failure.at)
-            } else if let usage = subscription.usage {
-                Text(verbatim: SubscriptionText.usage(usage) + " · ")
-                    + Text("Expires \(usage.expiryDate)", bundle: .module)
-            }
-        }
-        .font(PanelFont.caption.monospacedDigit())
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .truncationMode(.tail)
+        let updated = SubscriptionText.updated(ago)
+        guard let usage = subscription.usage else { return updated }
+        return Text(verbatim: SubscriptionText.usage(usage) + " · ")
+            + Text("Expires \(usage.expiryDate)", bundle: .module) + Text(verbatim: " · ") + updated
     }
 }
 
@@ -197,16 +209,33 @@ enum SubscriptionText {
         value.formatted(.number.precision(.fractionLength(0...1)).grouping(.never))
     }
 
+    /// How long ago something happened, as the panel words it: worked out once per clock
+    /// tick by the list, so an entry compares equal while the words stay the same.
+    enum Ago: Equatable {
+        /// Within the last minute.
+        case justNow
+        /// "3 hours ago" in the app's language.
+        case relative(String)
+
+        init(_ ago: Duration) {
+            self = ago < SubscriptionText.justNow ? .justNow : .relative(SubscriptionText.relative(ago))
+        }
+    }
+
     /// 2 小时前更新, or 刚刚更新 within the last minute.
-    static func updated(ago: Duration) -> Text {
-        ago < justNow
-            ? Text("Updated just now", bundle: .module)
-            : Text("Updated \(relative(ago))", bundle: .module)
+    static func updated(_ ago: Ago) -> Text {
+        switch ago {
+        case .justNow: Text("Updated just now", bundle: .module)
+        case .relative(let relative): Text("Updated \(relative)", bundle: .module)
+        }
     }
 
     /// 3 小时前, or 刚刚 within the last minute.
-    static func ago(_ ago: Duration) -> Text {
-        ago < justNow ? Text("Just now", bundle: .module) : Text(verbatim: relative(ago))
+    static func ago(_ ago: Ago) -> Text {
+        switch ago {
+        case .justNow: Text("Just now", bundle: .module)
+        case .relative(let relative): Text(verbatim: relative)
+        }
     }
 
     static func reason(_ reason: Subscription.Failure.Reason) -> Text {
@@ -216,7 +245,7 @@ enum SubscriptionText {
         }
     }
 
-    private static let justNow: Duration = .seconds(60)
+    fileprivate static let justNow: Duration = .seconds(60)
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
@@ -224,7 +253,7 @@ enum SubscriptionText {
         return formatter
     }()
 
-    private static func relative(_ ago: Duration) -> String {
+    fileprivate static func relative(_ ago: Duration) -> String {
         let language = Bundle.main.preferredLocalizations.first ?? "en"
         if relativeFormatter.locale.identifier != language {
             // The app's language, not the Mac's region: the sentence around it is in that language.

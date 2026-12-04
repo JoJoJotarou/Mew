@@ -70,21 +70,41 @@ public final class MenuBarModel {
             reseedExitTraffic()
         }
     }
-    private(set) var groups: [ProxyGroup] = PrototypeData.groups
+    private(set) var groups: [ProxyGroup] = PrototypeData.groups {
+        didSet { groupsVersion &+= 1 }
+    }
     private(set) var chain = PrototypeData.chain(for: .normal)
     private(set) var subscriptions: [Subscription] = PrototypeData.subscriptions(for: .normal)
     private(set) var currentSubscriptionID = PrototypeData.subscriptionName
     private(set) var updatingSubscriptionIDs: Set<String> = [PrototypeData.updatingSubscriptionName]
     /// The last delay of every node that has been tested.
-    private(set) var nodeLatencies = PrototypeData.initialLatencies
+    private(set) var nodeLatencies = PrototypeData.initialLatencies {
+        didSet { nodeLatenciesVersion &+= 1 }
+    }
     /// The nodes under test right now; each shows a spinner in its latency column.
     private(set) var testingNodes: Set<String> = []
+    /// Whether a test of a whole list is running: the test button spins and waits. Stored,
+    /// not derived from `testAllRemaining`, so a landing result changes it only at the end.
+    private(set) var isTestingAll = false
     /// The nodes the running test-all has not heard from yet. Empty when none runs.
-    private var testAllRemaining: Set<String> = []
+    @ObservationIgnored private var testAllRemaining: Set<String> = []
     /// Every node's delay as it was before the running tests began. `.latency` order sorts
     /// by it, so rows never move under the pointer while results arrive and settle once the
     /// last one is in.
-    private var latenciesBeforeTests: [String: Latency]?
+    private var latenciesBeforeTests: [String: Latency]? {
+        didSet { latenciesBeforeTestsVersion &+= 1 }
+    }
+    /// Bumped on every change of the property they follow, so the caches below can tell
+    /// whether their inputs moved without comparing them.
+    @ObservationIgnored private var groupsVersion = 0
+    @ObservationIgnored private var nodeLatenciesVersion = 0
+    @ObservationIgnored private var latenciesBeforeTestsVersion = 0
+    /// Each group's index in `groups` by name, for `groupsVersion`.
+    @ObservationIgnored private var groupIndexCache: (version: Int, index: [String: Int])?
+    /// The open node list's rows, for their key.
+    @ObservationIgnored private var listedMembersCache: (key: ListedMembersKey, names: [String])?
+    /// A node list's node count, for the footer.
+    @ObservationIgnored private var nodeCountCache: (key: NodeCountKey, count: Int)?
     /// Time on the injected clock since the model started; subscription times are on the
     /// same timeline. Refreshed every second while the panel is open.
     private(set) var now: Duration = .zero
@@ -124,14 +144,11 @@ public final class MenuBarModel {
     @ObservationIgnored private var connections = PrototypeConnections()
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var updateTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var testTasks: [String: Task<Void, Never>] = [:]
+    /// The running test runs (`startTests`), by number.
+    @ObservationIgnored private var testRuns: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var nextTestRun = 0
     /// How many times each node has been tested, for the prototype's outcomes.
     @ObservationIgnored private var testRounds: [String: Int] = [:]
-    #if DEBUG
-        /// How many node rows have evaluated their body, for the panel benchmark: each
-        /// `MemberRow` body reads `isTesting(_:)` exactly once.
-        @ObservationIgnored public private(set) var benchmarkRowBodyCount = 0
-    #endif
     /// Reads the time since the model started off the injected clock.
     @ObservationIgnored private let elapsed: () -> Duration
     /// 本机, looked up once: nil inside when the zone table does not list the Mac's zone.
@@ -383,7 +400,7 @@ public final class MenuBarModel {
     func pick(of groupName: String) -> Pick {
         var path: [String] = []
         var name = groupName
-        while let group = groups.first(where: { $0.name == name }), let next = group.selected,
+        while let group = group(named: name), let next = group.selected,
             !path.contains(next), next != groupName
         {
             path.append(next)
@@ -393,7 +410,16 @@ public final class MenuBarModel {
     }
 
     func group(named name: String) -> ProxyGroup? {
-        groups.first { $0.name == name }
+        // Reading `groups` registers it for observation, cache hit or not.
+        let groups = groups
+        if groupIndexCache?.version != groupsVersion {
+            var index: [String: Int] = [:]
+            for (offset, group) in groups.enumerated() where index[group.name] == nil {
+                index[group.name] = offset
+            }
+            groupIndexCache = (groupsVersion, index)
+        }
+        return groupIndexCache?.index[name].map { groups[$0] }
     }
 
     func isGroup(_ name: String) -> Bool {
@@ -428,6 +454,60 @@ public final class MenuBarModel {
     private func ordered(_ names: [String]) -> [String] {
         let latencies = latenciesBeforeTests ?? nodeLatencies
         return nodeOrder.sorted(names) { latency(of: $0, in: latencies) }
+    }
+
+    /// The open node list's rows: `detail`'s members (`selectableMembers` or
+    /// `globalMembers`) matching `memberQuery`, in the chosen order. Worked out once per
+    /// change of what they depend on, not per view update; a hit still reads every input,
+    /// so a view calling it is observed for each of them.
+    func listedMembers(of detail: Detail) -> [String] {
+        let key = ListedMembersKey(
+            detail: detail,
+            query: memberQuery.trimmingCharacters(in: .whitespaces),
+            order: nodeOrder,
+            scenario: scenario,
+            groupsVersion: observedGroupsVersion,
+            latencies: nodeOrder == .latency ? observedOrderLatencies : nil
+        )
+        if let cache = listedMembersCache, cache.key == key { return cache.names }
+        let names: [String]
+        switch detail {
+        case .group(let name): names = group(named: name).map { selectableMembers(of: $0, matching: key.query) } ?? []
+        case .global: names = globalMembers(matching: key.query)
+        case .subscriptions, .menu: names = []
+        }
+        listedMembersCache = (key, names)
+        return names
+    }
+
+    /// What `listedMembers(of:)` depends on.
+    private struct ListedMembersKey: Equatable {
+        let detail: Detail
+        let query: String
+        let order: NodeOrder
+        let scenario: PrototypeScenario
+        let groupsVersion: Int
+        /// The delays `.latency` order sorts by; nil in the other orders, which ignore them.
+        let latencies: OrderLatencies?
+    }
+
+    private enum OrderLatencies: Equatable {
+        case beforeTests(version: Int)
+        case current(version: Int)
+    }
+
+    /// `groupsVersion`, with `groups` read so the caller observes it.
+    private var observedGroupsVersion: Int {
+        _ = groups
+        return groupsVersion
+    }
+
+    /// Which delays `ordered(_:)` sorts by now, read so the caller observes them: while
+    /// tests run, only the snapshot from before them, so landing results change nothing.
+    private var observedOrderLatencies: OrderLatencies {
+        if latenciesBeforeTests != nil { return .beforeTests(version: latenciesBeforeTestsVersion) }
+        _ = nodeLatencies
+        return .current(version: nodeLatenciesVersion)
     }
 
     /// Whether a member is a node, not a group or a built-in: what a delay test measures
@@ -546,35 +626,33 @@ public final class MenuBarModel {
 
     // MARK: Delay tests
 
-    /// Whether a test of a whole list is running: the test button spins and waits.
-    var isTestingAll: Bool { !testAllRemaining.isEmpty }
-
     func isTesting(_ member: String) -> Bool {
-        #if DEBUG
-            benchmarkRowBodyCount += 1
-        #endif
-        return testingNodes.contains(member)
+        testingNodes.contains(member)
     }
 
     /// Tests every node of the open list, not only those the search leaves showing. Each
     /// result lands as it arrives.
     func testAll(in detail: Detail) {
         guard !isTestingAll else { return }
-        let names: [String]
-        switch detail {
-        case .group(let name):
-            names = group(named: name).map { selectableMembers(of: $0).filter(isNode) } ?? []
-        case .global:
-            names = globalMembers().filter(isNode)
-        case .subscriptions, .menu:
-            names = []
-        }
+        let names = allMembers(of: detail).filter(isNode)
         guard !names.isEmpty else {
             Log.menuBar.error("nothing to test in \(String(describing: detail), privacy: .public)")
             return
         }
         testAllRemaining = Set(names)
+        isTestingAll = true
         startTests(of: names)
+    }
+
+    /// Every member of a node list, unfiltered, in the chosen order: the list as it shows
+    /// when nothing is searched (`listedMembers`), worked out afresh only during a search.
+    private func allMembers(of detail: Detail) -> [String] {
+        if memberQuery.trimmingCharacters(in: .whitespaces).isEmpty { return listedMembers(of: detail) }
+        switch detail {
+        case .group(let name): return group(named: name).map { selectableMembers(of: $0) } ?? []
+        case .global: return globalMembers()
+        case .subscriptions, .menu: return []
+        }
     }
 
     /// Tests one node. It does not pick it.
@@ -587,40 +665,92 @@ public final class MenuBarModel {
     }
 
     /// The prototype's test: waits on the injected clock, staggered by place in the run,
-    /// then reports what `PrototypeData.testOutcome` says. One task per node; a node
-    /// already under test joins the run it is in.
+    /// then reports what `PrototypeData.testOutcome` says; a node already under test joins
+    /// the run it is in. One task per run, not per node, sleeping until each next result
+    /// is due: a run of a thousand nodes costs the main thread one task, and the results
+    /// due by the same moment land in one change.
     private func startTests(of names: [String]) {
-        if latenciesBeforeTests == nil { latenciesBeforeTests = nodeLatencies }
-        for (index, name) in names.enumerated() where testTasks[name] == nil {
+        var testing = testingNodes
+        var schedule: [ScheduledTest] = []
+        for (index, name) in names.enumerated() where testing.insert(name).inserted {
             let outcome = PrototypeData.testOutcome(of: name, round: testRounds[name, default: 0])
-            let duration = PrototypeData.testDuration(placeInRun: index, outcome: outcome)
-            testingNodes.insert(name)
-            testTasks[name] = Task { [weak self, clock] in
-                do {
-                    try await clock.sleep(for: duration)
-                } catch {
-                    return  // Cancelled: the scenario changed.
-                }
-                self?.finishTest(of: name, outcome: outcome)
+            let due = PrototypeData.testDuration(placeInRun: index, outcome: outcome)
+            schedule.append(ScheduledTest(due: due, name: name, outcome: outcome))
+        }
+        guard !schedule.isEmpty else { return }
+        if latenciesBeforeTests == nil { latenciesBeforeTests = nodeLatencies }
+        // One change to `testingNodes` for the whole run, not one per node.
+        testingNodes = testing
+        // By due time; the sort is stable, so equal times keep their place in the run.
+        schedule.sort { $0.dueMilliseconds < $1.dueMilliseconds }
+        let run = nextTestRun
+        nextTestRun += 1
+        testRuns[run] = Task { [weak self, clock] in
+            await Self.perform(schedule, on: clock) { [weak self] results in
+                self?.finishTests(results)
             }
+            self?.testRuns[run] = nil
         }
     }
 
-    private func finishTest(of name: String, outcome: Latency) {
-        testTasks[name] = nil
-        testRounds[name, default: 0] += 1
-        nodeLatencies[name] = outcome
-        testingNodes.remove(name)
-        testAllRemaining.remove(name)
+    private struct ScheduledTest {
+        /// After the run's start.
+        let due: Duration
+        let name: String
+        let outcome: Latency
+        /// `due` as a plain number, worked out once, for sorting a thousand of them cheaply.
+        let dueMilliseconds: Int64
+
+        init(due: Duration, name: String, outcome: Latency) {
+            self.due = due
+            self.name = name
+            self.outcome = outcome
+            dueMilliseconds = due.components.seconds * 1000 + due.components.attoseconds / 1_000_000_000_000_000
+        }
+    }
+
+    /// Sleeps until each result in `schedule` is due, then lands every result due by then.
+    /// Returns early when cancelled: the scenario changed.
+    private static func perform(
+        _ schedule: [ScheduledTest], on clock: some Clock<Duration>, land: @MainActor ([ScheduledTest]) -> Void
+    ) async {
+        let start = clock.now
+        var next = 0
+        while next < schedule.count {
+            do {
+                try await clock.sleep(until: start.advanced(by: schedule[next].due), tolerance: nil)
+            } catch {
+                return
+            }
+            let elapsed = start.duration(to: clock.now)
+            var due: [ScheduledTest] = []
+            while next < schedule.count, schedule[next].due <= elapsed {
+                due.append(schedule[next])
+                next += 1
+            }
+            land(due)
+        }
+    }
+
+    private func finishTests(_ results: [ScheduledTest]) {
+        for result in results {
+            testRounds[result.name, default: 0] += 1
+            testAllRemaining.remove(result.name)
+        }
+        // One change to each, however many results land together.
+        nodeLatencies.merge(results.lazy.map { ($0.name, $0.outcome) }) { _, new in new }
+        testingNodes.subtract(results.lazy.map(\.name))
+        if isTestingAll, testAllRemaining.isEmpty { isTestingAll = false }
         if testingNodes.isEmpty { latenciesBeforeTests = nil }
     }
 
     private func resetNodeTests() {
-        for task in testTasks.values { task.cancel() }
-        testTasks = [:]
+        for run in testRuns.values { run.cancel() }
+        testRuns = [:]
         testRounds = [:]
         testingNodes = []
         testAllRemaining = []
+        isTestingAll = false
         latenciesBeforeTests = nil
         nodeLatencies = PrototypeData.initialLatencies
     }
@@ -669,18 +799,38 @@ public final class MenuBarModel {
         case .group(let name):
             guard let group = group(named: name) else { return nil }
             return NodeFooter(
-                kind: group.kind, nodeCount: group.members.count(where: isNode), isPinned: group.pinned != nil,
+                kind: group.kind, nodeCount: nodeCount(of: detail), isPinned: group.pinned != nil,
                 order: nodeOrder)
         case .global:
-            let nodeCount = PrototypeData.nodeNames(for: scenario).count {
-                !ProxyName.isInfoEntry($0) && isNode($0)
-            }
             return NodeFooter(
-                kind: PrototypeData.globalKind, nodeCount: nodeCount, isPinned: false,
+                kind: PrototypeData.globalKind, nodeCount: nodeCount(of: detail), isPinned: false,
                 order: nodeOrder)
         case .subscriptions, .menu:
             return nil
         }
+    }
+
+    private struct NodeCountKey: Equatable {
+        let detail: Detail
+        let scenario: PrototypeScenario
+        let groupsVersion: Int
+    }
+
+    /// How many nodes a node list holds, counted once per change of its members.
+    private func nodeCount(of detail: Detail) -> Int {
+        let key = NodeCountKey(detail: detail, scenario: scenario, groupsVersion: observedGroupsVersion)
+        if let cache = nodeCountCache, cache.key == key { return cache.count }
+        let count: Int
+        switch detail {
+        case .group(let name):
+            count = group(named: name)?.members.count(where: isNode) ?? 0
+        case .global:
+            count = PrototypeData.nodeNames(for: scenario).count { !ProxyName.isInfoEntry($0) && isNode($0) }
+        case .subscriptions, .menu:
+            count = 0
+        }
+        nodeCountCache = (key, count)
+        return count
     }
 
     // MARK: Second-level lists

@@ -48,7 +48,6 @@ struct PanelMiddle: View {
         } action: { top in
             scroll.top = top
         }
-        .mask(EdgeFade(length: 6))
     }
 }
 

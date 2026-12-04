@@ -50,6 +50,14 @@ public final class MenuBarController: NSObject {
             height = placement.panelFrame.height
         }
 
+        /// Takes the window off screen and drops its SwiftUI content. AppKit may keep an
+        /// ordered-out window alive; without its content, a closed flyout's rows no longer
+        /// follow the model.
+        func tearDown() {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
         /// The flyout itself in window coordinates; the rest of the window is transparent.
         var frameInWindow: NSRect {
             let insets = placement.windowInsets
@@ -244,13 +252,13 @@ public final class MenuBarController: NSObject {
         guard let closing = flyout else { return }
         flyout = nil
         guard animated, closing.window.isVisible else {
-            closing.window.orderOut(nil)
+            closing.tearDown()
             return
         }
         // Clicks pass through it while it fades.
         closing.window.ignoresMouseEvents = true
         closing.presentation.dismiss {
-            closing.window.orderOut(nil)
+            closing.tearDown()
         }
     }
 

@@ -237,7 +237,8 @@
             start.rowBodies.append(model.benchmarkRowBodyCount - bodiesBeforeStart)
             record(start)
             let tests = model.benchmarkTestsRunning
-            await clock.waitForSleepers(sleepers + tests)
+            // The run sleeps as one task until each next result is due.
+            await clock.waitForSleepers(sleepers + 1)
             await pause()
 
             var results = Metric(
@@ -280,7 +281,10 @@
         /// Hovers down the visible rows and back, one row a step, through the hover state the
         /// rows already take from their list (`FlyoutPresentation.benchmarkHoveredEntryID`).
         /// Synthesized mouse-moved events never reach SwiftUI's `onHover`, which follows the
-        /// real pointer, and moving that pointer is off limits.
+        /// real pointer, and moving that pointer is off limits. The override costs a little
+        /// more than the pointer: the flyout and list bodies re-run to hand it down, and the
+        /// rows compare equal except the two whose hover changed; a real pointer changes
+        /// only those two rows' own state.
         private func measureHover(_ detail: MenuBarModel.Detail, name: String, steps: Int = 200) async throws {
             let scrollView = try scrollView(of: detail)
             guard let presentation = controller.flyoutPresentation, let document = scrollView.documentView else {
@@ -295,8 +299,9 @@
             var metric = Metric(
                 name: name,
                 includes: "the hovered row moves one row (down \(visibleRows) visible rows and back) through the "
-                    + "list's hover override, not a mouse event: the list's body re-runs with its rows, where a "
-                    + "real pointer changes only two rows' own hover state; then laying out and displaying")
+                    + "list's hover override, not a mouse event: the list's body re-runs and redraws the two rows "
+                    + "whose hover changed, where a real pointer changes only those two rows' own hover state; then "
+                    + "laying out and displaying")
             for step in 0..<steps {
                 let cycle = step % (2 * visibleRows)
                 let row = cycle < visibleRows ? cycle : 2 * visibleRows - cycle

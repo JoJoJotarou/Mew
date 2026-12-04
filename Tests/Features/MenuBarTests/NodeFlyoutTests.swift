@@ -114,7 +114,7 @@ struct NodeFlyoutTests {
         let before = Dictionary(uniqueKeysWithValues: nodes.map { ($0, model.latency(of: $0)) })
 
         model.testAll(in: .group(ai))
-        await clock.waitForSleepers(nodes.count)
+        await clock.waitForSleepers(1)
         #expect(model.isTestingAll)
         #expect(nodes.allSatisfy(model.isTesting))
         #expect(!model.isTesting(group.members[0]), "a group is not a node")
@@ -186,6 +186,45 @@ struct NodeFlyoutTests {
         #expect(model.group(named: ai)?.selected == japan)
     }
 
+    /// The flyout's rows are worked out once per change of their inputs (`listedMembers`),
+    /// yet always match a fresh computation: after a search, a new order, a new pick, and
+    /// test results, which reorder 按延迟 only once the last one is in.
+    @Test func theListedRowsFollowEveryInput() async throws {
+        let clock = MockClock()
+        let model = MenuBarModel(platform: .mock(clock: clock))
+        let detail = MenuBarModel.Detail.group(streaming)
+        func fresh() throws -> [String] {
+            model.selectableMembers(of: try #require(model.group(named: streaming)), matching: model.memberQuery)
+        }
+        let byDefault = model.listedMembers(of: detail)
+        #expect(byDefault == (try fresh()))
+        model.memberQuery = "日本"
+        #expect(model.listedMembers(of: detail) == (try fresh()))
+        #expect(model.listedMembers(of: detail).count < byDefault.count)
+        model.memberQuery = ""
+        model.cycleNodeOrder()
+        let byDelay = model.listedMembers(of: detail)
+        #expect(byDelay == (try fresh()))
+        #expect(byDelay != byDefault)
+        // 节点选择 is a member whose delay is its pick's.
+        model.select(usNative, in: PrototypeData.mainGroupName)
+        #expect(model.listedMembers(of: detail) == (try fresh()))
+        let beforeTests = model.listedMembers(of: detail)
+
+        model.testAll(in: detail)
+        let tests = model.testingNodes.count
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(300))
+        await wait { model.testingNodes.count < tests }
+        try #require(model.isTestingAll)
+        // Results are landing, but rows keep their places until the last one is in.
+        #expect(model.listedMembers(of: detail) == beforeTests)
+        clock.advance(by: PrototypeData.testTimeout)
+        await wait { !model.isTestingAll }
+        #expect(model.listedMembers(of: detail) == (try fresh()))
+        #expect(model.listedMembers(of: .global) == model.globalMembers())
+    }
+
     // MARK: Top row
 
     /// The search field fills the row, level with the clicked row, and the two buttons sit
@@ -205,7 +244,7 @@ struct NodeFlyoutTests {
         flyout.click(at: CGPoint(x: Self.sortButtonCenter, y: y))
         #expect(model.nodeOrder == .latency)
         #expect(!model.isTestingAll)
-        flyout.click(at: CGPoint(x: Self.delayColumnCenter, y: y))
+        flyout.click(at: CGPoint(x: Self.testAllButtonCenter, y: y))
         #expect(model.isTestingAll)
     }
 
@@ -240,8 +279,8 @@ struct NodeFlyoutTests {
         }
     }
 
-    /// The footer is under the list, not in it: a scrolled list never moves it, and nothing
-    /// of the list shows through its line.
+    /// The footer is under the list, not in it: a scrolled list never moves it, and the
+    /// scrolled rows stop at its divider.
     @Test func theFooterStaysWhileTheListScrolls() throws {
         let model = MenuBarModel(platform: .mock())
         let detail = MenuBarModel.Detail.group(ai)
@@ -254,7 +293,7 @@ struct NodeFlyoutTests {
         let footerTop = cap - DetailList.bottomPadding - NodeFooterView.height
         let divider = footerTop - DetailList.dividerSpacing - 1
         let listBefore = flyout.frame(of: scroll)
-        #expect(listBefore.maxY <= divider - DetailList.dividerSpacing + 0.5)
+        #expect(abs(listBefore.maxY - divider) <= 0.5)
         for offset in [0, document.frame.height] {
             scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, offset - scroll.contentView.bounds.height)))
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -352,7 +391,7 @@ struct NodeFlyoutTests {
         let model = MenuBarModel(platform: .mock(clock: clock))
         model.select(japan, in: auto)
         model.testAll(in: .group(auto))
-        await clock.waitForSleepers(26)
+        await clock.waitForSleepers(1)
         clock.advance(by: PrototypeData.testTimeout)
         await wait { !model.isTestingAll }
         #expect(model.group(named: auto)?.pinned == japan)
@@ -360,12 +399,18 @@ struct NodeFlyoutTests {
 
     // MARK: Geometry
 
+    /// The bolt on a hovered row: at the end of the delay, before the selection slot.
     private static var delayColumnCenter: CGFloat {
-        PanelMetrics.flyoutWidth - PanelMetrics.gutter - PanelMetrics.accessoryColumn - PanelMetrics.columnSpacing
+        PanelMetrics.flyoutWidth - PanelMetrics.gutter - PanelMetrics.selectionColumn - PanelMetrics.statusSpacing
             + RowActionButton.outset - RowActionButton.size / 2
     }
 
-    private static var sortButtonCenter: CGFloat { delayColumnCenter - RowActionButton.size - 4 }
+    /// The toolbar ends where the rows' status areas end, at the trailing gutter.
+    private static var testAllButtonCenter: CGFloat {
+        PanelMetrics.flyoutWidth - PanelMetrics.gutter + RowActionButton.outset - RowActionButton.size / 2
+    }
+
+    private static var sortButtonCenter: CGFloat { testAllButtonCenter - RowActionButton.size - 4 }
 
     private static func rowTop(_ index: Int) -> CGFloat {
         DetailList.firstRowTop + MemberSearchField.height + MemberSearchField.bottomSpacing

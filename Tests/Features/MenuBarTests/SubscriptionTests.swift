@@ -98,10 +98,14 @@ struct SubscriptionTests {
         model.toggleDetail(.subscriptions, anchor: 0)
         let flyout = FlyoutHarness(
             model: model, detail: .subscriptions, maxHeight: TestScreen.thirteenInch.cap, hovering: "机场 B")
-        // 机场 B is the second entry; its ↻ sits at the end of its first line.
+        // 机场 B is the second entry; its ↻ sits at the end of its status, before the
+        // selection slot.
         let entryTop = DetailList.firstRowTop + PanelMetrics.twoLineRowHeight
         let lineMid = entryTop + PanelMetrics.twoLineVerticalPadding + PanelMetrics.firstLineHeight / 2
-        flyout.click(at: CGPoint(x: PanelMetrics.flyoutWidth - PanelMetrics.gutter - 6, y: lineMid))
+        let refresh =
+            PanelMetrics.flyoutWidth - PanelMetrics.gutter - PanelMetrics.selectionColumn - PanelMetrics.statusSpacing
+            - 6
+        flyout.click(at: CGPoint(x: refresh, y: lineMid))
         #expect(model.updatingSubscriptionIDs.contains("机场 B"))
         #expect(model.currentSubscriptionID == PrototypeData.subscriptionName)
         flyout.click(at: CGPoint(x: PanelMetrics.flyoutWidth / 2, y: lineMid))

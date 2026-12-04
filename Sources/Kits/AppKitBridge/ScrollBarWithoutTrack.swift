@@ -19,6 +19,14 @@ extension View {
     ) -> some View {
         background(InitialScrollProbe(trigger: trigger, offset: offset))
     }
+
+    /// Calls `action` with how far the enclosing `ScrollView` has scrolled from its top,
+    /// straight from its clip view, whenever that changes: on every scroll, and when
+    /// `initialScrollOffset` moves it. Not called for the starting offset. Apply it to the
+    /// scroll view's content.
+    public func onScrollOffsetChange(_ action: @escaping (CGFloat) -> Void) -> some View {
+        background(ScrollOffsetProbe(action: action))
+    }
 }
 
 /// An overlay scroller that draws its knob but not the track behind it.
@@ -144,6 +152,64 @@ private final class InitialScrollView<Trigger: Equatable>: NSView {
             scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct ScrollOffsetProbe: NSViewRepresentable {
+    let action: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> ScrollOffsetView {
+        ScrollOffsetView(action: action)
+    }
+
+    func updateNSView(_ nsView: ScrollOffsetView, context: Context) {
+        nsView.action = action
+    }
+}
+
+private final class ScrollOffsetView: NSView {
+    var action: (CGFloat) -> Void
+    private var observer: NSObjectProtocol?
+
+    init(action: @escaping (CGFloat) -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        guard window != nil, let scrollView = enclosingScrollView else { return }
+        let clip = scrollView.contentView
+        clip.postsBoundsChangedNotifications = true
+        observer = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: clip, queue: nil
+        ) { [weak self, weak scrollView] _ in
+            MainActor.assumeIsolated {
+                guard let self, let scrollView else { return }
+                self.action(Self.offsetFromTop(of: scrollView))
+            }
+        }
+    }
+
+    private static func offsetFromTop(of scrollView: NSScrollView) -> CGFloat {
+        let clip = scrollView.contentView
+        guard let document = scrollView.documentView, !document.isFlipped else { return clip.bounds.minY }
+        return document.frame.height - clip.bounds.maxY
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
