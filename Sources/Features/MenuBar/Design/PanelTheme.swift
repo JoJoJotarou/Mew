@@ -21,7 +21,7 @@ public enum PanelMetrics {
         let room = max(panelTop - visibleFrame.minY - screenMargin, 0)
         return min((visibleFrame.height * heightFraction).rounded(.down), room)
     }
-    static let cornerRadius: CGFloat = 22
+    public static let cornerRadius: CGFloat = 22
     /// Leading and trailing padding of every row and header.
     static let gutter: CGFloat = 16
     /// Every divider stops this far short of both side edges.
@@ -73,13 +73,10 @@ public enum PanelMetrics {
     static let statusSpacing: CGFloat = 6
 }
 
-/// How the panel moves.
+/// How the panel moves. One curve for every expand and collapse, with no bounce: at the
+/// screen's cap an overshoot would be cut off by the window's edge.
 enum PanelMotion {
-    /// Every expand and collapse, with no bounce: at the screen's cap an overshoot would be
-    /// cut off by the window's edge.
     static let expand = Animation.smooth(duration: 0.25)
-    /// A flyout swap: springy, with a little bounce, so the card lands on its new row.
-    static let swap = Animation.snappy(duration: 0.3)
 }
 
 /// Colors as one dynamic `NSColor` each, so `swift test` renders them right (asset

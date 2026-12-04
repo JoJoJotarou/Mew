@@ -84,9 +84,6 @@ public struct MenuBarView: View {
                 )
             )
             .frame(maxHeight: .infinity, alignment: .top)
-            // A menu-like surface: its controls look active whether or not its window is
-            // key, so they don't blink while a row click hands the keyboard to the flyout.
-            .environment(\.controlActiveState, .key)
     }
 
     /// Hero, switches, middle and bottom menu. Hero, switches and bottom menu keep one

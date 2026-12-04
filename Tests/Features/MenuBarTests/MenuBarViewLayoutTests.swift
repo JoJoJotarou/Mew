@@ -585,7 +585,7 @@ final class FlyoutHarness {
         var record: (CGFloat) -> Void = { _ in }
         hosting = NSHostingView(
             rootView: FlyoutView(
-                model: model, presentation: FlyoutPresentation(showing: detail, at: placement),
+                model: model, detail: detail, placement: placement, presentation: FlyoutPresentation(isShown: true),
                 hoveredEntryID: hovering, heightChanged: { record($0) }, dismiss: {}))
         hosting.sizingOptions = []
         window = NSWindow(

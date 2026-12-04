@@ -169,8 +169,8 @@
         private func measureOpen(_ detail: MenuBarModel.Detail, name: String, repeats: Int = 10) async throws {
             var metric = Metric(
                 name: name,
-                includes: "the row's request until the new flyout window's first frame, its list built and laid out "
-                    + "in the still hidden card, is displayed (the card's fade-in starts on the next turn, untimed)")
+                includes: "the row's request until the new flyout window's first frame is laid out and displayed "
+                    + "(its fade-in animation runs afterwards, untimed)")
             for index in 0..<repeats {
                 let bodies = model.benchmarkRowBodyCount
                 let elapsed = try time {
@@ -197,9 +197,8 @@
         ) async throws {
             var metric = Metric(
                 name: name,
-                includes: "a click on another list's row while one is open, until the frame that builds and lays out "
-                    + "the new list, hidden in the card, is displayed (the glide and the lists' fades start on the "
-                    + "next turn, untimed); both ways in turn")
+                includes: "a click on another list's row while one is open, until the card's first frame is laid out "
+                    + "and displayed (its glide and the lists' fades run afterwards, untimed); both ways in turn")
             for index in 0..<repeats {
                 let target = index.isMultiple(of: 2) ? other : open
                 let bodies = model.benchmarkRowBodyCount

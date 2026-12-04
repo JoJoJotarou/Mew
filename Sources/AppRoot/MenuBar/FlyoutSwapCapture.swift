@@ -493,9 +493,8 @@
 
         static let spikeLimit = 0.03
         static let excursionLimit = 0.01
-        /// The fades have settled by then: the 0.3s swap spring, after under 100ms to build
-        /// the new list and a turn of the run loop.
-        static let settledAfterMs = 450.0
+        /// The fades have settled by then: 0.25s of motion after a click lag under 100ms.
+        static let settledAfterMs = 400.0
 
         func write(to folder: URL, line: (String) -> Void) {
             var series: [Series] = []
