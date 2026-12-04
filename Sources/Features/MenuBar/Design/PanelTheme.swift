@@ -81,7 +81,10 @@ enum PanelMotion {
 
 /// Colors as one dynamic `NSColor` each, so `swift test` renders them right (asset
 /// catalogs are not compiled there). Upload and download keep their hue in every chart.
-enum PanelColor {
+///
+/// `nonisolated`: SwiftUI resolves colors on its display-link thread while it animates
+/// (`NSHostingView.renderFromAsyncDisplayLink`). Main-actor providers trap there.
+nonisolated enum PanelColor {
     static let download = dynamic(light: 0x2F6FEB, dark: 0x4C8DFF)
     static let upload = dynamic(light: 0xE8692E, dark: 0xE8692E)
     static let good = dynamic(light: 0x1A8A4A, dark: 0x3FB950)
