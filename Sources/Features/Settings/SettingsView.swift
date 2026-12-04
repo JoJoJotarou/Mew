@@ -2,12 +2,14 @@ import Platform
 import SwiftUI
 
 /// The Settings window: one tab per pane in the toolbar, as in Safari or TextEdit. General
-/// is the first; an app's next pane is another tab after it.
-public struct SettingsView: View {
+/// is the first; the panel's pane comes from its own feature through `AppRoot`.
+public struct SettingsView<PanelPane: View>: View {
     private let model: SettingsModel
+    private let panelPane: PanelPane
 
-    public init(model: SettingsModel) {
+    public init(model: SettingsModel, @ViewBuilder panelPane: () -> PanelPane) {
         self.model = model
+        self.panelPane = panelPane()
     }
 
     public var body: some View {
@@ -22,12 +24,22 @@ public struct SettingsView: View {
                         Image(systemName: "gearshape")
                     }
                 }
+            panelPane
+                .tabItem {
+                    Label {
+                        Text("Panel", bundle: .module)
+                    } icon: {
+                        Image(systemName: "menubar.rectangle")
+                    }
+                }
         }
     }
 }
 
 #if DEBUG
     #Preview {
-        SettingsView(model: SettingsModel(platform: .mock()))
+        SettingsView(model: SettingsModel(platform: .mock())) {
+            Text(verbatim: "Panel")
+        }
     }
 #endif

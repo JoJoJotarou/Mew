@@ -1,6 +1,4 @@
 import AppRoot
-import Notes
-import NotesLive
 import Platform
 import PlatformLive
 import SwiftUI
@@ -13,8 +11,13 @@ struct MainApp: App {
 
     init() {
         let model = AppModel(services: makeServices())
+        // Built here, installed after launch: the status item is a system side effect.
+        let menuBar = MenuBarController(model: model.menuBar)
         _model = State(initialValue: model)
-        appDelegate.onLaunch = { model.start() }
+        appDelegate.onLaunch = {
+            model.start()
+            menuBar.install()
+        }
     }
 
     var body: some Scene {
@@ -33,8 +36,9 @@ private func makeServices() -> AppServices {
         platform: PlatformServices(
             updater: LiveUpdaterService(),
             preferences: LivePreferencesStore(),
-            appearance: LiveAppearanceService()
-        ),
-        noteService: LiveNoteService()
+            appearance: LiveAppearanceService(),
+            clock: LiveClock.make(),
+            timeZones: LiveTimeZoneLocationService()
+        )
     )
 }

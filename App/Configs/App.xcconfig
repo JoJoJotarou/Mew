@@ -14,6 +14,8 @@ APPCAST_ARCH = $(NATIVE_ARCH_ACTUAL)
 INFOPLIST_KEY_CFBundleDisplayName = $(APP_DISPLAY_NAME)
 INFOPLIST_KEY_LSApplicationCategoryType = $(APP_CATEGORY)
 INFOPLIST_KEY_NSPrincipalClass = NSApplication
+// Menu-bar only: no Dock icon and no app menu; the panel carries Settings and Quit.
+INFOPLIST_KEY_LSUIElement = YES
 CODE_SIGN_ENTITLEMENTS = Configs/App.entitlements
 
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon

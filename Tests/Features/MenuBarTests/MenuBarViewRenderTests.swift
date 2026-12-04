@@ -1,0 +1,958 @@
+import AppKit
+import Platform
+import RenderSupport
+import SwiftUI
+import Testing
+
+@testable import MenuBarFeature
+
+/// The panel as the menu bar shows it, shadow included. Each image is
+/// `.build/renders/MenuBarViewRenderTests/<name>.png`.
+@MainActor
+struct MenuBarViewRenderTests {
+    enum Theme: String, CaseIterable {
+        case light
+        case dark
+
+        var appearance: NSAppearance.Name { self == .light ? .aqua : .darkAqua }
+    }
+
+    // MARK: Hero styles × treatments
+
+    @Test(arguments: ChartStyle.allCases, HeroTextTreatment.allCases)
+    func chartStyleAndTreatment(_ style: ChartStyle, _ treatment: HeroTextTreatment) throws {
+        for theme in Theme.allCases {
+            let model = makeModel(style: style, treatment: treatment)
+            try renderHero(model, theme, name: "chart-\(style.rawValue)-\(treatment.rawValue)-\(theme.rawValue)")
+        }
+    }
+
+    // MARK: Flight arc states
+
+    /// Single measured exit (100% Hong Kong).
+    @Test(arguments: Theme.allCases)
+    func flightArcSingleExit(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.mode = .global
+        try renderHero(model, theme, name: "chart-flightArc-single-\(theme.rawValue)")
+    }
+
+    /// Multiple simultaneous exits in 规则, with thickness and brightness weighted by share.
+    @Test(arguments: Theme.allCases)
+    func flightArcMultipleExits(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.select("🇯🇵【亚洲】东京06丨原生【2x】", in: "📱 社交媒体")
+        try renderHero(model, theme, name: "chart-flightArc-multiExit-\(theme.rawValue)")
+    }
+
+    /// Relay chain: 本机 → first hop (香港) → landing exit (圣何塞), plus secondary exit.
+    @Test(arguments: Theme.allCases)
+    func flightArcThroughChain(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.isChainActive = true
+        try renderHero(model, theme, name: "chart-flightArc-chain-\(theme.rawValue)")
+    }
+
+    /// Probe failed / unprobed: hollow dot, dashed arc, estimated place.
+    @Test(arguments: Theme.allCases)
+    func flightArcApproximate(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.mode = .global
+        model.selectGlobal("🇯🇵【亚洲】日本01丨直连")
+        try renderHero(model, theme, name: "chart-flightArc-approximate-\(theme.rawValue)")
+    }
+
+    /// IP country ≠ colo country (US IP reaching Cloudflare in Singapore).
+    @Test(arguments: Theme.allCases)
+    func flightArcIpColoMismatch(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.mode = .global
+        model.selectGlobal("🇺🇸【北美洲】美国01原生丨直连【2x】")
+        try renderHero(model, theme, name: "chart-flightArc-mismatch-ipColo-\(theme.rawValue)")
+    }
+
+    /// Node name ≠ measurement (named Korea, measured in Tokyo).
+    @Test(arguments: Theme.allCases)
+    func flightArcNameMismatch(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.mode = .global
+        model.selectGlobal("🇰🇷【亚洲】韩国02丨直连")
+        try renderHero(model, theme, name: "chart-flightArc-mismatch-name-\(theme.rawValue)")
+    }
+
+    /// Load-balanced across multiple servers (`hasSeveralExits`).
+    @Test(arguments: Theme.allCases)
+    func flightArcSeveralExits(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.mode = .global
+        model.selectGlobal("🇸🇬【亚洲】新加坡03丨直连")
+        try renderHero(model, theme, name: "chart-flightArc-severalExits-\(theme.rawValue)")
+    }
+
+    /// Idle standby route: quiet text and dashed standby arc, no packets.
+    @Test(arguments: Theme.allCases)
+    func flightArcIdleStandby(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.scenario = .idle
+        try renderHero(model, theme, name: "chart-flightArc-idle-\(theme.rawValue)")
+    }
+
+    /// Direct mode on the map: no big title, framed around 本机 only.
+    @Test(arguments: Theme.allCases)
+    func flightArcDirect(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.mode = .direct
+        try renderHero(model, theme, name: "chart-flightArc-direct-\(theme.rawValue)")
+    }
+
+    /// First, mid and last frames of a pan-and-zoom framing transition (Hong Kong → San Jose chain).
+    @Test(arguments: Theme.allCases)
+    func flightArcFramingChange(_ theme: Theme) throws {
+        let heroSize = CGSize(width: PanelMetrics.width, height: PanelMetrics.heroHeight)
+        let startModel = makeModel(style: .flightArc)
+        startModel.mode = .global
+        let startFrame = FlightArcMap.targetFrame(
+            home: startModel.homePoint, routes: startModel.mapRoutes, in: heroSize)
+
+        let endModel = makeModel(style: .flightArc)
+        endModel.mode = .global
+        endModel.selectGlobal("落地 · 我的 VPS")
+        let endFrame = FlightArcMap.targetFrame(
+            home: endModel.homePoint, routes: endModel.mapRoutes, in: heroSize)
+
+        var midFrame = startFrame
+        midFrame.centerLongitude = (startFrame.centerLongitude + endFrame.centerLongitude) / 2
+        midFrame.centerLatitude = (startFrame.centerLatitude + endFrame.centerLatitude) / 2
+        midFrame.degreesPerPointX = (startFrame.degreesPerPointX + endFrame.degreesPerPointX) / 2
+        midFrame.degreesPerPointY = (startFrame.degreesPerPointY + endFrame.degreesPerPointY) / 2
+
+        try renderHeroWithMapFrame(endModel, frame: startFrame, theme, name: "framing-change-first-\(theme.rawValue)")
+        try renderHeroWithMapFrame(endModel, frame: midFrame, theme, name: "framing-change-mid-\(theme.rawValue)")
+        try renderHeroWithMapFrame(endModel, frame: endFrame, theme, name: "framing-change-last-\(theme.rawValue)")
+    }
+
+    // MARK: Contrast verification
+
+    /// Samples rendered pixels behind the hero's title and secondary line at the busiest
+    /// chart moment (peak download + upload) across both treatments and both color schemes,
+    /// asserting secondary text reaches ≥ 4.5:1 contrast.
+    @Test func heroTextContrastAtBusiestMoment() throws {
+        let busySamples = Array(
+            repeating: TrafficSample(upload: 650_000, download: 8_000_000),
+            count: TrafficSimulator.historyLength
+        )
+        var lines: [String] = []
+        for style in [ChartStyle.dotMatrix, .curve, .flightArc] {
+            for treatment in HeroTextTreatment.allCases {
+                for theme in Theme.allCases {
+                    let model = makeModel(style: style, treatment: treatment)
+                    let headline = HeroHeadline.resolve(for: model)
+                    let rects = HeroView.estimatedRects(for: headline, model: model)
+                    let titleRect = try #require(rects[.title])
+                    let subtitleRect = try #require(rects[.subtitle])
+                    let legibility = HeroLegibility(
+                        treatment: treatment,
+                        textRects: Array(rects.values)
+                    )
+                    let isDark = theme == .dark
+                    let chartPlate = ZStack(alignment: .topLeading) {
+                        TrafficChart(
+                            style: style,
+                            samples: busySamples,
+                            home: model.homePoint,
+                            routes: model.mapRoutes,
+                            legibility: legibility,
+                            isStopped: false
+                        )
+                    }
+                    .frame(width: PanelMetrics.width, height: PanelMetrics.heroHeight)
+                    .background(PanelBackground(material: model.material))
+                    .environment(\.colorScheme, isDark ? .dark : .light)
+
+                    let bitmap = try rasterize(
+                        chartPlate, size: CGSize(width: PanelMetrics.width, height: PanelMetrics.heroHeight),
+                        appearance: theme.appearance)
+                    let titleStats = sampleContrast(
+                        in: bitmap,
+                        rect: titleRect,
+                        foreground: isDark ? (1, 1, 1, 0.85) : (0, 0, 0, 0.85)
+                    )
+                    let subtitleStats = sampleContrast(
+                        in: bitmap,
+                        rect: subtitleRect,
+                        foreground: isDark ? (1, 1, 1, 0.68) : (0, 0, 0, 0.62)
+                    )
+                    lines.append(
+                        String(
+                            format:
+                                "%@ | %@ | %@ -> title mean %.2f:1 (min %.2f:1), secondary mean %.2f:1 (min %.2f:1)",
+                            style.rawValue, treatment.rawValue, theme.rawValue,
+                            titleStats.mean, titleStats.p10, subtitleStats.mean, subtitleStats.p10
+                        )
+                    )
+                    #expect(
+                        titleStats.mean >= 7.0,
+                        "Title contrast too low (\(titleStats.mean)) for \(style) \(treatment) \(theme)"
+                    )
+                    #expect(
+                        subtitleStats.mean >= 4.5 && subtitleStats.p10 >= 4.4,
+                        "Secondary contrast too low (mean \(subtitleStats.mean), p10 \(subtitleStats.p10)) for \(style) \(treatment) \(theme)"
+                    )
+                }
+            }
+        }
+        let reportURL = try rendersDirectory().appending(path: "contrast-report.txt")
+        try lines.joined(separator: "\n").write(to: reportURL, atomically: true, encoding: .utf8)
+    }
+
+    /// The hero's second line with long verbatim exit names, at about the width the hero
+    /// gives it: the names give way at their tails, every share and 直连's piece stay whole,
+    /// and the line never runs past its room.
+    @Test(arguments: Theme.allCases)
+    func heroSharesStayWholeWithLongNames(_ theme: Theme) throws {
+        let parts: [HeroSubtitlePart] = [
+            .exit(name: "🇺🇸【北美洲】美国01原生丨直连【2x】超长的备注文字 Premium", share: "22%"),
+            .exit(name: "🇯🇵【亚洲】东京06丨原生【2x】另一个很长的节点名字", share: "8%"),
+            .whole("Direct 10%"),
+        ]
+        let room: CGFloat = 230
+        final class Widths {
+            var line: CGFloat = 0
+            var ideal: CGFloat = 0
+        }
+        let widths = Widths()
+        let line = HeroSubtitleLine(parts: parts)
+        let view = VStack(alignment: .leading, spacing: 4) {
+            line
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { widths.line = $0 }
+                .frame(width: room, alignment: .leading)
+            // Each share alone, for the width it takes whole.
+            HeroSubtitleLine(parts: [.whole("22%"), .whole("8%"), .whole("Direct 10%")])
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { widths.ideal = $0 }
+        }
+        .padding(8)
+        .frame(width: room + 16, alignment: .leading)
+        .background(theme == .dark ? Color.black : Color.white)
+        .environment(\.colorScheme, theme == .dark ? .dark : .light)
+        try render(view, appearance: theme.appearance, function: "hero-long-exit-names-\(theme.rawValue)")
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = CGRect(x: 0, y: 0, width: room + 16, height: 60)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(widths.line > 0 && widths.line <= room, "line \(widths.line) in \(room)")
+        // Each share is fixed in size, so the line fits only if every one of them is whole.
+        #expect(widths.ideal > 0 && widths.ideal < room)
+        let idealLine = HeroSubtitlePart.joined(parts)
+        let full = (idealLine as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width
+        #expect(full > room, "the names must not fit, or nothing truncates: \(full)")
+    }
+
+    // MARK: Materials
+
+    @Test(arguments: PanelMaterial.allCases, Theme.allCases)
+    func material(_ material: PanelMaterial, _ theme: Theme) throws {
+        try renderPanel(makeModel(material: material), theme, name: "material-\(material.rawValue)-\(theme.rawValue)")
+    }
+
+    // MARK: States
+
+    @Test(
+        arguments: [
+            PrototypeScenario.updateAvailable, .portConflict, .tunPendingApproval, .idle,
+        ],
+        Theme.allCases)
+    func state(_ scenario: PrototypeScenario, _ theme: Theme) throws {
+        let model = makeModel()
+        model.scenario = scenario
+        try renderPanel(model, theme, name: "state-\(scenario.rawValue)-\(theme.rawValue)")
+    }
+
+    // MARK: Groups
+
+    /// The default panel: nothing open, the groups folded.
+    @Test(arguments: Theme.allCases)
+    func collapsed(_ theme: Theme) throws {
+        try renderPanel(makeModel(), theme, name: "collapsed-\(theme.rawValue)")
+    }
+
+    /// 代理组 unfolded: every group under it, then the relay chain.
+    @Test(arguments: Theme.allCases)
+    func groupsExpanded(_ theme: Theme) throws {
+        let model = makeModel()
+        model.isGroupsExpanded = true
+        try renderPanel(model, theme, name: "groups-expanded-\(theme.rawValue)")
+    }
+
+    /// The large provider's 22 groups unfolded at the 13" cap: top, and scrolled to the end.
+    @Test(arguments: Theme.allCases)
+    func manyGroups(_ theme: Theme) throws {
+        let model = makeModel()
+        model.scenario = .manyGroups
+        model.isGroupsExpanded = true
+        try renderPanel(model, theme, maxHeight: cap, name: "many-groups-\(theme.rawValue)")
+        try renderPanel(
+            model, theme, maxHeight: cap, scrollAnchor: .bottom, name: "many-groups-scrolled-\(theme.rawValue)")
+    }
+
+    /// Group and node names show verbatim, flags and rates inside them; group and member
+    /// rows draw nothing in the icon column (an unselected member's checkmark is hidden)
+    /// and nothing in the old multiplier column left of the delay.
+    @Test func namesShowVerbatimWithNoIconOrMultiplier() throws {
+        for scenario in [PrototypeScenario.normal, .manyGroups] {
+            let names = PrototypeData.groups(for: scenario).map(\.name) + PrototypeData.nodeNames(for: scenario)
+            for name in names where !ProxyName.builtIns.contains(name) {
+                #expect(ProxyName.string(name) == name)
+            }
+        }
+        let model = makeModel()
+        let size = CGSize(width: PanelMetrics.width, height: PanelMetrics.rowHeight)
+        let gutter = PanelMetrics.gutter
+        let iconColumn = CGRect(x: gutter, y: 0, width: PanelMetrics.iconColumn, height: size.height)
+        let latencyLeading =
+            size.width - gutter - PanelMetrics.accessoryColumn - PanelMetrics.columnSpacing - PanelMetrics.latencyColumn
+        for group in model.groups {
+            let row = GroupRow(model: model, group: group, scroll: MiddleScrollState())
+            let bitmap = try rasterize(onWhite(row), size: size, appearance: .aqua)
+            #expect(inkPixels(in: bitmap, rect: iconColumn) == 0, "\(group.name)")
+        }
+        let member = MemberRow(model: model, name: "A【2x】", latency: .milliseconds(80), isSelected: false) {}
+        let memberSize = CGSize(width: size.width, height: PanelMetrics.twoLineRowHeight)
+        let bitmap = try rasterize(onWhite(member, height: memberSize.height), size: memberSize, appearance: .aqua)
+        let memberIconColumn = CGRect(x: gutter, y: 0, width: PanelMetrics.iconColumn, height: memberSize.height)
+        let memberMultiplierColumn = CGRect(
+            x: latencyLeading - PanelMetrics.columnSpacing - 30, y: 0, width: 30, height: memberSize.height)
+        #expect(inkPixels(in: bitmap, rect: memberIconColumn) == 0)
+        #expect(inkPixels(in: bitmap, rect: memberMultiplierColumn) == 0)
+        // The name itself, 【2x】 included, does draw.
+        #expect(
+            inkPixels(in: bitmap, rect: CGRect(x: gutter + PanelMetrics.titleInset, y: 0, width: 80, height: 28)) > 50)
+    }
+
+    /// A node row's second line is drawn from the data: its type, and UDP when it relays
+    /// it (more ink, the first line unchanged); DIRECT draws no second line.
+    @Test func aNodeRowDrawsItsTypeAndUDPOnTheSecondLine() throws {
+        let model = makeModel()
+        let size = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
+        let titleLeading = PanelMetrics.gutter + PanelMetrics.titleInset
+        let firstLine = CGRect(
+            x: titleLeading, y: PanelMetrics.twoLineVerticalPadding, width: 150, height: PanelMetrics.firstLineHeight)
+        let secondLine = CGRect(
+            x: titleLeading,
+            y: PanelMetrics.twoLineVerticalPadding + PanelMetrics.firstLineHeight + PanelMetrics.lineSpacing,
+            width: 200, height: PanelMetrics.captionHeight)
+        func ink(_ name: String) throws -> (first: Int, second: Int) {
+            let row = MemberRow(model: model, name: name, latency: nil, isSelected: false) {}
+                .frame(width: size.width, height: size.height)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            let bitmap = try rasterize(row, size: size, appearance: .aqua)
+            return (inkPixels(in: bitmap, rect: firstLine), inkPixels(in: bitmap, rect: secondLine))
+        }
+        // Two Vless nodes whose names differ by one digit; only the first relays UDP.
+        let withUDP = try ink("🇸🇬 【亚洲】新加坡01丨Vless")
+        let withoutUDP = try ink("🇸🇬 【亚洲】新加坡02丨Vless")
+        #expect(withoutUDP.second > 40, "the type shows")
+        #expect(withUDP.second > withoutUDP.second * 5 / 4, "UDP adds to it: \(withUDP) \(withoutUDP)")
+        #expect(abs(withUDP.first - withoutUDP.first) < withoutUDP.first / 10)
+        #expect(try ink("DIRECT").second == 0)
+    }
+
+    /// The selection mark is a menu's checkmark: the label color, never the system accent,
+    /// in light and dark.
+    @Test func theSelectionMarkIsNotTheAccentColor() throws {
+        for theme in Theme.allCases {
+            let isDark = theme == .dark
+            let mark = SelectionMark(isOn: true)
+                .frame(width: 24, height: 24)
+                .background(isDark ? Color.black : Color.white)
+                .environment(\.colorScheme, isDark ? .dark : .light)
+            let bitmap = try rasterize(mark, size: CGSize(width: 24, height: 24), appearance: theme.appearance)
+            var accent: [Int] = []
+            NSAppearance(named: theme.appearance)?.performAsCurrentDrawingAppearance {
+                let color = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .systemBlue
+                accent = [color.redComponent, color.greenComponent, color.blueComponent].map { Int($0 * 255) }
+            }
+            let accentHex = UInt32(accent[0] << 16 | accent[1] << 8 | accent[2])
+            #expect(countPixels(in: bitmap, near: accentHex) == 0, "\(theme)")
+            #expect(countPixels(in: bitmap, near: 0x0A84FF) == 0, "\(theme)")
+            #expect(countPixels(in: bitmap, near: 0x007AFF) == 0, "\(theme)")
+            // It draws, in a neutral grey to full ink: no hue.
+            var drawn = 0
+            let data = try #require(bitmap.bitmapData)
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    let offset = y * bitmap.bytesPerRow + x * 4
+                    let rgb = (0..<3).map { Int(data[offset + $0]) }
+                    let background = isDark ? 0 : 255
+                    guard rgb.contains(where: { abs($0 - background) > 40 }) else { continue }
+                    drawn += 1
+                    #expect((rgb.max() ?? 0) - (rgb.min() ?? 0) <= 12, "\(theme): \(rgb)")
+                }
+            }
+            #expect(drawn > 20, "\(theme)")
+        }
+    }
+
+    // MARK: Flyout
+
+    /// The AI group's flyout alone, scrolled to its selected member, at the 13" cap: no
+    /// header, the search field first.
+    @Test(arguments: Theme.allCases)
+    func flyoutGroup(_ theme: Theme) throws {
+        try renderFlyout(makeModel(), opening: .group("🤖 AI 服务"), theme, name: "flyout-group-\(theme.rawValue)")
+    }
+
+    // MARK: Node flyout
+
+    /// The main group's nodes, two lines each (type and UDP), in the subscription's order;
+    /// the footer pinned under its divider.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesDefault(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .group(PrototypeData.mainGroupName), theme,
+            name: "flyout-nodes-default-\(theme.rawValue)")
+    }
+
+    /// Mid-test: the answers that are in show their delays, the rest still spin, and the
+    /// test button spins too.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesTesting(_ theme: Theme) async throws {
+        let clock = MockClock()
+        let model = makeModel(clock: clock)
+        let detail = MenuBarModel.Detail.group(PrototypeData.mainGroupName)
+        model.testAll(in: detail)
+        await clock.waitForSleepers(26)
+        clock.advance(by: .milliseconds(700))
+        for _ in 0..<10_000 where model.testingNodes.count > 14 { await Task.yield() }
+        try #require(model.testingNodes.count <= 14)
+        try renderFlyout(model, opening: detail, theme, name: "flyout-nodes-testing-\(theme.rawValue)")
+    }
+
+    /// 按延迟: fastest first, timeouts then untested last, and the sort button's timer.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesSortedByLatency(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(order: .latency), opening: .group(PrototypeData.mainGroupName), theme,
+            name: "flyout-nodes-sorted-latency-\(theme.rawValue)")
+    }
+
+    /// One row under the pointer: the gauge in place of its delay.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesHover(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .group(PrototypeData.mainGroupName), hovering: "🇭🇰【亚洲】香港04丨Vless", theme,
+            name: "flyout-nodes-hover-\(theme.rawValue)")
+    }
+
+    /// url-test: the node it uses now is marked.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesURLTest(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .group("♻️ 自动选择"), theme, name: "flyout-nodes-urltest-\(theme.rawValue)")
+    }
+
+    /// url-test with a node pinned, the longest footer.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesURLTestPinned(_ theme: Theme) throws {
+        let model = makeModel()
+        model.select("🇯🇵【亚洲】日本01丨直连", in: "♻️ 自动选择")
+        try renderFlyout(model, opening: .group("♻️ 自动选择"), theme, name: "flyout-nodes-urltest-pinned-\(theme.rawValue)")
+    }
+
+    /// load-balance: no mark; a hovered row shows only the gauge.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesLoadBalance(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .group("⚖️ 负载均衡"), hovering: "🇭🇰【亚洲】香港03丨IEPL【1.5x】", theme,
+            name: "flyout-nodes-loadbalance-\(theme.rawValue)")
+    }
+
+    /// 全局's flyout alone: the relay chain first, then every node.
+    @Test(arguments: Theme.allCases)
+    func flyoutGlobal(_ theme: Theme) throws {
+        let model = makeModel()
+        model.mode = .global
+        try renderFlyout(model, opening: .global, theme, name: "flyout-global-\(theme.rawValue)")
+    }
+
+    /// Searched: the flyout shortens inside its window, which keeps its size.
+    @Test(arguments: Theme.allCases)
+    func flyoutGroupSearched(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .group("🤖 AI 服务"), query: "日本", theme,
+            name: "flyout-group-search-\(theme.rawValue)")
+    }
+
+    @Test(arguments: Theme.allCases)
+    func flyoutGroupNoMatch(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .group("🤖 AI 服务"), query: "火星", theme,
+            name: "flyout-group-search-empty-\(theme.rawValue)")
+    }
+
+    /// The subscription flyout: the current entry checked, 机场 B failed, Nebula Cloud
+    /// updating, and 机场 B under the pointer, its ↻ in place of its status.
+    @Test(arguments: Theme.allCases)
+    func flyoutSubscriptions(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .subscriptions, hovering: "机场 B", theme,
+            name: "flyout-subscriptions-\(theme.rawValue)")
+    }
+
+    /// The panel and the AI group's flyout as they sit on a 13" screen, the flyout's
+    /// search field level with the open row: on the right where it fits, and on the left
+    /// for a panel near the screen's right edge.
+    @Test(arguments: Theme.allCases)
+    func onScreenGroup(_ theme: Theme) throws {
+        for spot in [PanelSpot.roomOnTheRight, .nearTheRightEdge] {
+            let model = makeModel()
+            model.isGroupsExpanded = true
+            try renderOnScreen(
+                model, opening: .group("🤖 AI 服务"), at: spot, theme,
+                name: "onscreen-group-\(spot == .roomOnTheRight ? "right" : "left")-\(theme.rawValue)")
+        }
+    }
+
+    /// The subscription flyout beside its row, with an update available, so the selection
+    /// mark shows next to the brand badge.
+    @Test(arguments: Theme.allCases)
+    func onScreenSubscriptions(_ theme: Theme) throws {
+        let model = makeModel()
+        model.scenario = .updateAvailable
+        try renderOnScreen(
+            model, opening: .subscriptions, at: .roomOnTheRight, hovering: "机场 B", theme,
+            name: "onscreen-subscriptions-\(theme.rawValue)")
+    }
+
+    /// The large provider: every group unfolded, the middle scrolled, and Netflix's 42
+    /// members in a flyout at the cap.
+    @Test(arguments: Theme.allCases)
+    func manyGroupsOnScreen(_ theme: Theme) throws {
+        let model = makeModel()
+        model.scenario = .manyGroups
+        model.isGroupsExpanded = true
+        try renderOnScreen(
+            model, opening: .group("🎬 Netflix"), scrolledTo: 200, theme, name: "many-onscreen-group-\(theme.rawValue)")
+    }
+
+    @Test(arguments: Theme.allCases)
+    func manyGroupsOnScreenSubscriptions(_ theme: Theme) throws {
+        let model = makeModel()
+        model.scenario = .manyGroups
+        try renderOnScreen(
+            model, opening: .subscriptions, theme, name: "many-onscreen-subscriptions-\(theme.rawValue)")
+    }
+
+    // MARK: Bottom menu
+
+    /// Each submenu's flyout beside its row.
+    @Test(arguments: PanelSubmenu.allCases, Theme.allCases)
+    func submenu(_ submenu: PanelSubmenu, _ theme: Theme) throws {
+        try renderOnScreen(
+            makeModel(), opening: .menu(submenu), at: .roomOnTheRight, theme,
+            name: "onscreen-menu-\(submenu)-\(theme.rawValue)")
+    }
+
+    /// The update badge sits on 检查更新… only while an update is available: the brand
+    /// color shows in the bottom menu then, and nowhere in it otherwise.
+    @Test func theUpdateBadgeShowsOnlyWithAnUpdate() throws {
+        for theme in Theme.allCases {
+            var brandPixels: [Bool: Int] = [:]
+            for hasUpdate in [false, true] {
+                let model = makeModel()
+                if hasUpdate { model.scenario = .updateAvailable }
+                let menu = BottomMenu(model: model, checkForUpdates: {}, openSettings: {}, quit: {}, dismiss: {})
+                    .frame(width: PanelMetrics.width)
+                    .environment(\.colorScheme, theme == .dark ? .dark : .light)
+                let size = CGSize(width: PanelMetrics.width, height: BottomMenu.height)
+                let bitmap = try rasterize(menu, size: size, appearance: theme.appearance)
+                brandPixels[hasUpdate] = countPixels(in: bitmap, near: theme == .dark ? 0x8D89FF : 0x5B57D9)
+            }
+            #expect(brandPixels[false] == 0, "\(theme)")
+            #expect((brandPixels[true] ?? 0) > 200, "\(theme): \(brandPixels)")
+        }
+    }
+
+    // MARK: Subscription row
+
+    /// The subscription row in each state, one under another on the panel's material:
+    /// usage, updating, failed, expiring soon, traffic nearly gone (with a long name that
+    /// gives way first).
+    @Test(arguments: Theme.allCases)
+    func subscriptionRowStates(_ theme: Theme) throws {
+        let names = [
+            PrototypeData.subscriptionName, PrototypeData.updatingSubscriptionName, "机场 B", "备用 · 低倍率",
+            "超长名字的备用订阅服务 Premium",
+        ]
+        let models = names.map { name in
+            let model = makeModel()
+            model.selectSubscription(name)
+            return model
+        }
+        #expect(
+            models.map { $0.currentSubscription.flatMap($0.badge) } == [
+                nil, .updating, .failed, .expiresSoon(days: 3), .lowTraffic(percentLeft: 6),
+            ])
+        let insets = PanelMetrics.shadowInsets
+        let view = VStack(spacing: 0) {
+            ForEach(models.indices, id: \.self) { index in
+                SubscriptionMenuRow(model: models[index], scroll: MiddleScrollState())
+            }
+        }
+        .padding(.vertical, PanelMiddle.verticalPadding)
+        .frame(width: PanelMetrics.width)
+        .panelChrome(material: .gradient, isDark: theme == .dark)
+        .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+        .environment(\.colorScheme, theme == .dark ? .dark : .light)
+        try render(view, appearance: theme.appearance, function: "subscription-row-states-\(theme.rawValue)")
+    }
+
+    /// A long-named current subscription: its name truncates, its badge never does.
+    @Test(arguments: Theme.allCases)
+    func longSubscriptionName(_ theme: Theme) throws {
+        let model = makeModel()
+        model.selectSubscription("超长名字的备用订阅服务 Premium")
+        try renderPanel(model, theme, maxHeight: cap, name: "subscription-long-name-\(theme.rawValue)")
+    }
+
+    // MARK: Modes
+
+    /// 全局: measured location in the hero, 节点 with the pick and its delay.
+    @Test(arguments: Theme.allCases)
+    func globalMode(_ theme: Theme) throws {
+        let model = makeModel()
+        model.mode = .global
+        try renderPanel(model, theme, maxHeight: cap, name: "mode-global-\(theme.rawValue)")
+    }
+
+    /// 节点's flyout beside its row: the search field first, the relay chain, then
+    /// every node.
+    @Test(arguments: Theme.allCases)
+    func globalFlyout(_ theme: Theme) throws {
+        let model = makeModel()
+        model.mode = .global
+        try renderOnScreen(
+            model, opening: .global, at: .roomOnTheRight, theme, name: "onscreen-global-\(theme.rawValue)")
+    }
+
+    @Test(arguments: Theme.allCases)
+    func directMode(_ theme: Theme) throws {
+        let model = makeModel()
+        model.mode = .direct
+        try renderPanel(model, theme, name: "mode-direct-\(theme.rawValue)")
+    }
+
+    // MARK: Settings
+
+    @Test(arguments: Theme.allCases)
+    func settingsPane(_ theme: Theme) throws {
+        try render(
+            PanelSettingsView(model: makeModel()),
+            appearance: theme.appearance,
+            function: "settings-panel-\(theme.rawValue)"
+        )
+    }
+
+    // MARK: Helpers
+
+    /// The panel's cap on a 13" screen.
+    private let cap = TestScreen.thirteenInch.cap
+
+    private func makeModel(
+        style: ChartStyle = .curve,
+        material: PanelMaterial = .gradient,
+        treatment: HeroTextTreatment = .topFade,
+        order: NodeOrder = .subscription,
+        clock: MockClock = MockClock()
+    ) -> MenuBarModel {
+        let preferences = MockPreferencesStore()
+        preferences[.chartStyle] = style
+        preferences[.panelMaterial] = material
+        preferences[.heroTextTreatment] = treatment
+        preferences[.nodeOrder] = order
+        return MenuBarModel(platform: .mock(preferences: preferences, clock: clock))
+    }
+
+    /// Renders the panel at its laid-out height (plus its shadow's room), measured first.
+    private func renderPanel(
+        _ model: MenuBarModel,
+        _ theme: Theme,
+        maxHeight: CGFloat = 2000,
+        scrollAnchor: UnitPoint? = nil,
+        name: String
+    ) throws {
+        let height = HeightProbe()
+        func view() -> MenuBarView {
+            MenuBarView(
+                model: model, maxHeight: maxHeight, scrollAnchor: scrollAnchor, partFramesChanged: nil,
+                panelHeightChanged: { height.value = $0 }, dismiss: {})
+        }
+        let insets = PanelMetrics.shadowInsets
+        let width = PanelMetrics.width + insets.left + insets.right
+        let probe = NSHostingView(rootView: view())
+        probe.frame = CGRect(x: 0, y: 0, width: width, height: maxHeight + insets.top + insets.bottom)
+        probe.layoutSubtreeIfNeeded()
+        try #require(height.value > 0)
+        try render(
+            view(),
+            size: CGSize(width: width, height: height.value + insets.top + insets.bottom),
+            appearance: theme.appearance,
+            inWindow: scrollAnchor != nil,
+            function: name
+        )
+    }
+
+    private struct Scene {
+        let mainWindow: NSRect
+        let placement: FlyoutPlacement
+        let scrollAnchor: UnitPoint?
+    }
+
+    /// Where the panel sits on the 13" screen, which decides the flyout's side.
+    enum PanelSpot {
+        /// Under a status item near the screen's right edge: the flyout opens on the left.
+        case nearTheRightEdge
+        /// Further left, with room for the flyout on the right.
+        case roomOnTheRight
+
+        var gapToTheRightEdge: CGFloat { self == .nearTheRightEdge ? 120 : 400 }
+    }
+
+    private func scene(
+        _ model: MenuBarModel, opening detail: MenuBarModel.Detail, at spot: PanelSpot = .nearTheRightEdge,
+        scrolledTo offset: CGFloat?
+    ) throws -> Scene {
+        let screen = TestScreen.thirteenInch
+        let scroll = MiddleScrollState()
+        let panel = PanelHarness(model: model, maxHeight: screen.cap, scroll: scroll)
+        var scrollAnchor: UnitPoint?
+        if let offset {
+            let scrollView = try #require(panel.scrollViews.first)
+            let range = (scrollView.documentView?.frame.height ?? 0) - scrollView.contentView.bounds.height
+            try #require(range > offset)
+            panel.scrollMiddle(to: offset)
+            scrollAnchor = UnitPoint(x: 0, y: offset / range)
+        }
+        let height = try #require(panel.reports.last)
+        if case .menu(let submenu) = detail {
+            let bottomMenu = try #require(panel.parts[.bottomMenu])
+            model.toggleDetail(detail, anchor: bottomMenu.minY + BottomMenu.rowOffset(of: submenu))
+        } else {
+            model.toggleDetail(detail, anchor: scroll.anchor(for: detail))
+        }
+        let insets = PanelMetrics.shadowInsets
+        let width = PanelMetrics.width
+        let main = NSRect(
+            x: screen.visibleFrame.maxX - PanelMetrics.screenMargin - width - spot.gapToTheRightEdge,
+            y: screen.panelTop - height,
+            width: width, height: height)
+        let placement = FlyoutPlacement(
+            mainPanelFrame: main, rowTop: main.maxY - model.detailAnchor,
+            contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model), maxHeight: screen.cap,
+            visibleFrame: screen.visibleFrame)
+        let mainWindow = NSRect(
+            x: main.minX - insets.left, y: main.minY - insets.bottom, width: width + insets.left + insets.right,
+            height: height + insets.top + insets.bottom)
+        #expect(placement.side == (spot == .roomOnTheRight ? .right : .left))
+        return Scene(mainWindow: mainWindow, placement: placement, scrollAnchor: scrollAnchor)
+    }
+
+    private func flyoutView(
+        _ model: MenuBarModel, _ detail: MenuBarModel.Detail, _ placement: FlyoutPlacement, hovering: String? = nil
+    )
+        -> FlyoutView
+    {
+        FlyoutView(
+            model: model, detail: detail, placement: placement, presentation: FlyoutPresentation(isShown: true),
+            hoveredEntryID: hovering, heightChanged: { _ in }, dismiss: {})
+    }
+
+    /// The flyout alone, its whole window: a search leaves transparent room below it.
+    private func renderFlyout(
+        _ model: MenuBarModel, opening detail: MenuBarModel.Detail, query: String = "", hovering: String? = nil,
+        _ theme: Theme, name: String
+    ) throws {
+        let scene = try scene(model, opening: detail, scrolledTo: nil)
+        model.memberQuery = query
+        try render(
+            flyoutView(model, detail, scene.placement, hovering: hovering), size: scene.placement.windowFrame.size,
+            appearance: theme.appearance, inWindow: query.isEmpty, function: name)
+    }
+
+    /// The panel and its flyout side by side, cropped to the two windows.
+    private func renderOnScreen(
+        _ model: MenuBarModel, opening detail: MenuBarModel.Detail, at spot: PanelSpot = .nearTheRightEdge,
+        scrolledTo offset: CGFloat? = nil, hovering: String? = nil, _ theme: Theme, name: String
+    ) throws {
+        let scene = try scene(model, opening: detail, at: spot, scrolledTo: offset)
+        let flyoutWindow = scene.placement.windowFrame
+        let canvas = scene.mainWindow.union(flyoutWindow)
+        let view = ZStack(alignment: .topLeading) {
+            MenuBarView(
+                model: model, maxHeight: TestScreen.thirteenInch.cap, scrollAnchor: scene.scrollAnchor,
+                partFramesChanged: nil, panelHeightChanged: { _ in }, dismiss: {}
+            )
+            .frame(width: scene.mainWindow.width, height: scene.mainWindow.height)
+            .offset(x: scene.mainWindow.minX - canvas.minX, y: canvas.maxY - scene.mainWindow.maxY)
+            flyoutView(model, detail, scene.placement, hovering: hovering)
+                .frame(width: flyoutWindow.width, height: flyoutWindow.height)
+                .offset(x: flyoutWindow.minX - canvas.minX, y: canvas.maxY - flyoutWindow.maxY)
+        }
+        .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
+        try render(view, size: canvas.size, appearance: theme.appearance, inWindow: true, function: name)
+    }
+
+    private final class HeightProbe {
+        var value: CGFloat = 0
+    }
+
+    /// The panel cut off below the controls, so hero styles and states compare side by side.
+    private func renderHero(_ model: MenuBarModel, _ theme: Theme, name: String) throws {
+        try render(
+            MenuBarView(model: model, maxHeight: 240, panelHeightChanged: { _ in }, dismiss: {}),
+            appearance: theme.appearance,
+            function: name
+        )
+    }
+
+    /// Renders the hero at a specific interpolated `MapFrame` for pan/zoom inspection.
+    private func renderHeroWithMapFrame(
+        _ model: MenuBarModel, frame: MapFrame, _ theme: Theme, name: String
+    ) throws {
+        let insets = PanelMetrics.shadowInsets
+        let isDark = theme == .dark
+        let view = VStack(spacing: 0) {
+            HeroView(model: model, openSettings: {}, mapFrameOverride: frame)
+            ControlsSection(model: model)
+        }
+        .frame(width: PanelMetrics.width)
+        .panelChrome(material: model.material, isDark: isDark)
+        .padding(
+            EdgeInsets(
+                top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right
+            )
+        )
+        .environment(\.colorScheme, isDark ? .dark : .light)
+        try render(view, appearance: theme.appearance, function: name)
+    }
+
+    // MARK: Pixel contrast helpers
+
+    private func rasterize(
+        _ view: some View, size: CGSize, appearance: NSAppearance.Name
+    ) throws -> NSBitmapImageRep {
+        let hosting = NSHostingView(rootView: view)
+        hosting.appearance = NSAppearance(named: appearance)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(size.width * 2),
+                pixelsHigh: Int(size.height * 2),
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        bitmap.size = size
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        return bitmap
+    }
+
+    private func sampleContrast(
+        in bitmap: NSBitmapImageRep,
+        rect: CGRect,
+        foreground: (r: Double, g: Double, b: Double, a: Double)
+    ) -> (mean: Double, p10: Double) {
+        guard let data = bitmap.bitmapData else { return (0, 0) }
+        let bytesPerRow = bitmap.bytesPerRow
+        let minX = max(Int((rect.minX * 2).rounded(.down)), 0)
+        let maxX = min(Int((rect.maxX * 2).rounded(.up)), bitmap.pixelsWide)
+        let minY = max(Int((rect.minY * 2).rounded(.down)), 0)
+        let maxY = min(Int((rect.maxY * 2).rounded(.up)), bitmap.pixelsHigh)
+        guard maxX > minX, maxY > minY else { return (0, 0) }
+
+        var ratios: [Double] = []
+        ratios.reserveCapacity((maxX - minX) * (maxY - minY))
+        for y in minY..<maxY {
+            let rowOffset = y * bytesPerRow
+            for x in minX..<maxX {
+                let offset = rowOffset + x * 4
+                let bgR = Double(data[offset]) / 255.0
+                let bgG = Double(data[offset + 1]) / 255.0
+                let bgB = Double(data[offset + 2]) / 255.0
+                let fgR = foreground.a * foreground.r + (1 - foreground.a) * bgR
+                let fgG = foreground.a * foreground.g + (1 - foreground.a) * bgG
+                let fgB = foreground.a * foreground.b + (1 - foreground.a) * bgB
+                let lBg = relativeLuminance(r: bgR, g: bgG, b: bgB)
+                let lFg = relativeLuminance(r: fgR, g: fgG, b: fgB)
+                let lighter = max(lBg, lFg)
+                let darker = min(lBg, lFg)
+                ratios.append((lighter + 0.05) / (darker + 0.05))
+            }
+        }
+        ratios.sort()
+        let mean = ratios.reduce(0, +) / Double(ratios.count)
+        let p10 = ratios[ratios.count / 10]
+        return (mean, p10)
+    }
+
+    private func onWhite(_ row: some View, height: CGFloat = PanelMetrics.rowHeight) -> some View {
+        row.frame(width: PanelMetrics.width, height: height)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+    }
+
+    /// Pixels in `rect` (points, top-left origin) visibly darker than white.
+    private func inkPixels(in bitmap: NSBitmapImageRep, rect: CGRect) -> Int {
+        guard let data = bitmap.bitmapData else { return 0 }
+        var count = 0
+        for y in Int(rect.minY * 2)..<min(Int(rect.maxY * 2), bitmap.pixelsHigh) {
+            for x in Int(rect.minX * 2)..<min(Int(rect.maxX * 2), bitmap.pixelsWide) {
+                let offset = y * bitmap.bytesPerRow + x * 4
+                if (0..<3).contains(where: { data[offset + $0] < 235 }) { count += 1 }
+            }
+        }
+        return count
+    }
+
+    /// Pixels within a small distance of `hex`, e.g. the brand color.
+    private func countPixels(in bitmap: NSBitmapImageRep, near hex: UInt32) -> Int {
+        guard let data = bitmap.bitmapData else { return 0 }
+        let target = [Int((hex >> 16) & 0xFF), Int((hex >> 8) & 0xFF), Int(hex & 0xFF)]
+        var count = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                let offset = y * bitmap.bytesPerRow + x * 4
+                let distance = (0..<3).map { abs(Int(data[offset + $0]) - target[$0]) }.max() ?? 255
+                if distance <= 24 { count += 1 }
+            }
+        }
+        return count
+    }
+
+    private func relativeLuminance(r: Double, g: Double, b: Double) -> Double {
+        func linear(_ c: Double) -> Double {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    private func rendersDirectory(filePath: String = #filePath) throws -> URL {
+        let file = URL(filePath: filePath)
+        var root = file.deletingLastPathComponent()
+        while root.lastPathComponent != "Tests" {
+            try #require(root.pathComponents.count > 1)
+            root.deleteLastPathComponent()
+        }
+        let directory = root.deletingLastPathComponent()
+            .appending(path: ".build/renders/\(file.deletingPathExtension().lastPathComponent)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+}

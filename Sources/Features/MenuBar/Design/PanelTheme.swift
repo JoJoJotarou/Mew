@@ -1,0 +1,155 @@
+import AppKit
+import SwiftUI
+
+/// The panel's sizes. Everything inside follows these; copy a token, never a number.
+public enum PanelMetrics {
+    /// The panel's own width; the window adds `shadowInsets` around it.
+    public static let width: CGFloat = 360
+    /// Room around the panel for its SwiftUI shadow; the window is this much larger.
+    public static let shadowInsets = NSEdgeInsets(top: 4, left: 12, bottom: 16, right: 12)
+    /// The closest the panel and its flyout come to the visible frame's sides and bottom.
+    public static let screenMargin: CGFloat = 8
+    /// Between the main panel and its flyout, shape to shape.
+    public static let flyoutGap: CGFloat = 6
+    /// The share of the screen's usable height the panel may take.
+    static let heightFraction: CGFloat = 0.8
+
+    /// The tallest the panel (and its flyout) may be on a screen: 80% of its usable height,
+    /// and never more than the room below `panelTop` down to the margin. About 660pt on a
+    /// 13" Mac, 950pt on a 24" one.
+    public static func heightCap(visibleFrame: NSRect, panelTop: CGFloat) -> CGFloat {
+        let room = max(panelTop - visibleFrame.minY - screenMargin, 0)
+        return min((visibleFrame.height * heightFraction).rounded(.down), room)
+    }
+    static let cornerRadius: CGFloat = 22
+    /// Leading and trailing padding of every row and header.
+    static let gutter: CGFloat = 16
+    /// Every divider stops this far short of both side edges.
+    static let dividerInset: CGFloat = gutter
+    /// Row highlights sit this far in from the panel edge.
+    static let highlightInset: CGFloat = 6
+    /// A row holding a control (the switches).
+    static let controlRowHeight: CGFloat = 30
+    /// Every one-line list row: groups, the chain, menu rows.
+    static let rowHeight: CGFloat = 28
+    /// A row of two lines, a name over a caption: a subscription entry, a node.
+    static let twoLineRowHeight: CGFloat = 44
+    static let firstLineHeight: CGFloat = 18
+    static let captionHeight: CGFloat = 14
+    static let lineSpacing: CGFloat = 2
+    /// Above and below the two lines, inside the row.
+    static let twoLineVerticalPadding = (twoLineRowHeight - firstLineHeight - lineSpacing - captionHeight) / 2
+    static let rowCornerRadius: CGFloat = 8
+    static let controlCornerRadius: CGFloat = 9
+    /// Space above a section header and below a section's last row.
+    static let sectionSpacing: CGFloat = 8
+    /// The hero's fixed height across every chart style, mode and text treatment.
+    static let heroHeight: CGFloat = 132
+    /// Where the lower plot band starts, clear of the hero's text rows above it.
+    static let heroPlotTop: CGFloat = 76
+    /// A flyout beside the panel, narrower than the panel itself.
+    public static let flyoutWidth: CGFloat = 320
+
+    // The list row grammar (`ListRow`), left to right inside the gutters:
+    // icon | title … value | latency | accessory.
+
+    /// The leading column: a menu row's symbol or the selection mark; empty on group rows.
+    static let iconColumn: CGFloat = 20
+    static let columnSpacing: CGFloat = 8
+    /// Where every title starts, from the row's leading gutter: member names, the search
+    /// field and subscription names line up under group names.
+    static let titleInset: CGFloat = iconColumn + columnSpacing
+    /// "186 ms" or 超时, right-aligned, so delays line up across group and member rows.
+    static let latencyColumn: CGFloat = 46
+    /// A chevron, a checkmark or nothing, reserved on every row.
+    static let accessoryColumn: CGFloat = 12
+}
+
+/// How the panel moves. One curve for every expand and collapse, with no bounce: at the
+/// screen's cap an overshoot would be cut off by the window's edge.
+enum PanelMotion {
+    static let expand = Animation.smooth(duration: 0.25)
+}
+
+/// Colors as one dynamic `NSColor` each, so `swift test` renders them right (asset
+/// catalogs are not compiled there). Upload and download keep their hue in every chart.
+enum PanelColor {
+    static let download = dynamic(light: 0x2F6FEB, dark: 0x4C8DFF)
+    static let upload = dynamic(light: 0xE8692E, dark: 0xE8692E)
+    static let good = dynamic(light: 0x1A8A4A, dark: 0x3FB950)
+    static let fair = dynamic(light: 0xB86E00, dark: 0xE3B341)
+    static let critical = dynamic(light: 0xD7372F, dark: 0xFF6B61)
+    /// Mew's own accent: the update badge and the tinted material.
+    static let brand = dynamic(light: 0x5B57D9, dark: 0x8D89FF)
+    /// Text on a `brand` fill: white on the deep light-mode brand, ink on the pale dark one.
+    static let onBrand = dynamic(light: 0xFFFFFF, dark: 0x17153A)
+    /// Text on a `critical` fill, like `onBrand`.
+    static let onCritical = dynamic(light: 0xFFFFFF, dark: 0x3A0A07)
+    /// Orange for what needs attention soon: a plan about to end, traffic nearly gone.
+    static let warning = dynamic(light: 0xC85A0C, dark: 0xF2913F)
+    static let onWarning = dynamic(light: 0xFFFFFF, dark: 0x351802)
+
+    static let solidBase = dynamic(light: 0xF6F6F7, dark: 0x1E1E21)
+    static let gradientTop = dynamic(light: 0xFFFFFF, dark: 0x3A3A40)
+    static let gradientBottom = dynamic(light: 0xDFE0E6, dark: 0x121214)
+    static let tintedBase = dynamic(light: 0xECEBFA, dark: 0x1E1C30)
+
+    /// Section dividers.
+    static let hairline = dynamic(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.08)
+    /// The panel's outline: keeps a dark panel apart from a dark desktop.
+    static let border = dynamic(light: 0x000000, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.13)
+    /// Hover and pressed rows, the segmented track, unlit dots.
+    static let fill = dynamic(light: 0x000000, lightAlpha: 0.05, dark: 0xFFFFFF, darkAlpha: 0.07)
+    static let fillStrong = dynamic(light: 0x000000, lightAlpha: 0.09, dark: 0xFFFFFF, darkAlpha: 0.12)
+    /// The selected segment's thumb.
+    static let elevated = dynamic(light: 0xFFFFFF, dark: 0x5A5A60)
+    /// The 1px light along the gradient material's top edge.
+    static let topHighlight = dynamic(light: 0xFFFFFF, lightAlpha: 0.9, dark: 0xFFFFFF, darkAlpha: 0.14)
+    /// Secondary text in the hero, strong enough to hold ≥ 4.5:1 over a faded chart.
+    static let heroSecondary = dynamic(light: 0x000000, lightAlpha: 0.62, dark: 0xFFFFFF, darkAlpha: 0.68)
+
+    private static func dynamic(
+        light: UInt32,
+        lightAlpha: CGFloat = 1,
+        dark: UInt32,
+        darkAlpha: CGFloat = 1
+    ) -> Color {
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                return isDark ? rgb(dark, alpha: darkAlpha) : rgb(light, alpha: lightAlpha)
+            }
+        )
+    }
+
+    private static func rgb(_ hex: UInt32, alpha: CGFloat) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: alpha
+        )
+    }
+}
+
+/// The panel's type ramp: system font throughout, digits monospaced where they tick.
+enum PanelFont {
+    static let heroTitleSize: CGFloat = 22
+    static let heroTitle = Font.system(size: heroTitleSize, weight: .semibold)
+    static let heroSpeed = Font.system(size: 13, weight: .medium).monospacedDigit()
+    static let row = Font.system(size: 13)
+    static let rowEmphasis = Font.system(size: 13, weight: .medium)
+    static let detail = Font.system(size: 12)
+    static let caption = Font.system(size: 11)
+    static let latency = Font.system(size: 12).monospacedDigit()
+}
+
+extension Latency.Tone {
+    var color: Color {
+        switch self {
+        case .good: PanelColor.good
+        case .fair: PanelColor.fair
+        case .timeout: .secondary
+        }
+    }
+}

@@ -1,0 +1,263 @@
+import SwiftUI
+
+/// A divider between sections; never a box around one. It stops `dividerInset` short of
+/// both side edges, like every divider in the panel.
+struct Hairline: View {
+    var body: some View {
+        Rectangle()
+            .fill(PanelColor.hairline)
+            .frame(height: 1)
+            .padding(.horizontal, PanelMetrics.dividerInset)
+    }
+}
+
+/// Every tappable row: full width, a squircle highlight inset from the panel edge on
+/// hover and press, like a menu item. `isOpen` keeps the pressed highlight on while the
+/// row's flyout is showing, like a menu item whose submenu is open. `isHovered` overrides
+/// the row's own hover tracking when an enclosing view tracks the row and an overlaid
+/// control together.
+struct PanelRowButtonStyle: ButtonStyle {
+    var isOpen = false
+    var isHovered: Bool?
+
+    func makeBody(configuration: Configuration) -> some View {
+        RowHighlight(isPressed: configuration.isPressed, isOpen: isOpen, externalHover: isHovered) {
+            configuration.label
+        }
+    }
+}
+
+private struct RowHighlight<Content: View>: View {
+    let isPressed: Bool
+    let isOpen: Bool
+    let externalHover: Bool?
+    @ViewBuilder let content: Content
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let hovered = externalHover ?? isHovered
+        let showsHighlight = isEnabled && (hovered || isPressed || isOpen)
+        let row =
+            content
+            .padding(.horizontal, PanelMetrics.gutter)
+            .contentShape(.rect)
+            .background {
+                if showsHighlight {
+                    RoundedRectangle(cornerRadius: PanelMetrics.rowCornerRadius, style: .continuous)
+                        .fill(isPressed || isOpen ? PanelColor.fillStrong : PanelColor.fill)
+                        .padding(.horizontal, PanelMetrics.highlightInset)
+                }
+            }
+            .focusable(false)
+        if externalHover == nil {
+            row.onHover { isHovered = $0 }
+        } else {
+            row
+        }
+    }
+}
+
+/// A small text button with a squircle wash, for actions inside a row (更新, 打开设置).
+struct PanelInlineButtonStyle: ButtonStyle {
+    var tint: Color = .accentColor
+    var isProminent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(isProminent ? Color.white : tint)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(
+                isProminent ? tint : tint.opacity(0.13),
+                in: .rect(cornerRadius: 7, style: .continuous)
+            )
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .contentShape(.rect(cornerRadius: 7, style: .continuous))
+    }
+}
+
+/// A row-wide segmented control with a sliding squircle thumb; no native menu.
+struct PanelSegmentedControl<Value: Hashable>: View {
+    let options: [Value]
+    @Binding var selection: Value
+    let label: (Value) -> Text
+    @Namespace private var thumb
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { selection = option }
+                } label: {
+                    label(option)
+                        .font(.system(size: 12, weight: selection == option ? .semibold : .regular))
+                        .foregroundStyle(selection == option ? .primary : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background {
+                            if selection == option {
+                                RoundedRectangle(cornerRadius: PanelMetrics.controlCornerRadius - 2, style: .continuous)
+                                    .fill(PanelColor.elevated)
+                                    .shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5)
+                                    .matchedGeometryEffect(id: "thumb", in: thumb)
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == option ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(PanelColor.fill, in: .rect(cornerRadius: PanelMetrics.controlCornerRadius, style: .continuous))
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+/// Says a row opens a flyout, like a menu item with a submenu (right), or unfolds a list
+/// under itself (down while folded, up while unfolded).
+struct DisclosureChevron: View {
+    enum Direction: String {
+        case right
+        case down
+        case up
+    }
+
+    var direction = Direction.right
+
+    var body: some View {
+        Image(systemName: "chevron.\(direction.rawValue)")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .frame(width: 12)
+    }
+}
+
+/// A capsule of short status beside a row's title: the available version on 检查更新…,
+/// a subscription's state. One shape and type everywhere; the tone picks the fill.
+struct PanelBadge: View {
+    enum Tone {
+        /// Mew's own news: an update.
+        case brand
+        /// Something failed.
+        case critical
+        /// Something needs attention soon.
+        case warning
+    }
+
+    let text: Text
+    let tone: Tone
+
+    var body: some View {
+        text
+            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .foregroundStyle(ink)
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .frame(height: 18)
+            .background(fill, in: .capsule)
+            .fixedSize()
+    }
+
+    private var fill: Color {
+        switch tone {
+        case .brand: PanelColor.brand
+        case .critical: PanelColor.critical
+        case .warning: PanelColor.warning
+        }
+    }
+
+    private var ink: Color {
+        switch tone {
+        case .brand: PanelColor.onBrand
+        case .critical: PanelColor.onCritical
+        case .warning: PanelColor.onWarning
+        }
+    }
+}
+
+/// A small spinner for work under way, sized to sit in a row's text.
+struct SmallSpinner: View {
+    var label = Text("Updating…", bundle: .module)
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.mini)
+            .accessibilityLabel(label)
+    }
+}
+
+/// A small borderless icon button, washed while under the pointer: the ↻ on a hovered
+/// subscription, the gauge on a hovered node, the buttons beside a flyout's search field.
+/// While `isBusy` it shows the spinner and takes no click.
+struct RowActionButton: View {
+    let systemName: String
+    let label: Text
+    var isBusy = false
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    static let size: CGFloat = 20
+    /// How far its wash reaches past the trailing text edge, so the glyph lines up with it.
+    static let outset: CGFloat = 4
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if isBusy {
+                    SmallSpinner(label: label)
+                } else {
+                    Image(systemName: systemName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: Self.size, height: Self.size)
+            .background {
+                if isHovered && !isBusy {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(PanelColor.fillStrong)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .disabled(isBusy)
+        .opacity(isEnabled ? 1 : 0.5)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+/// A plain SF Symbol in the icon column, for rows that are actions or controls.
+struct RowIcon: View {
+    let systemName: String
+    var color: Color = .secondary
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 13))
+            .foregroundStyle(color)
+            .frame(width: PanelMetrics.iconColumn)
+    }
+}
+
+/// Fades a scrolling list's clipped top and bottom edges.
+struct EdgeFade: View {
+    var length: CGFloat = 10
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: length)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: length)
+        }
+    }
+}

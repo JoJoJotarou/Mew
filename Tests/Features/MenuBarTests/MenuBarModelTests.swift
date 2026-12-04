@@ -1,0 +1,372 @@
+import Foundation
+import Platform
+import Testing
+
+@testable import MenuBarFeature
+
+@MainActor
+struct MenuBarModelTests {
+    private let hongKong = "🇭🇰【亚洲】香港01丨直连"
+    private let japan = "🇯🇵【亚洲】日本01丨直连"
+    private let usNative = "🇺🇸【北美洲】美国01原生丨直连【2x】"
+    private let koreaMisnamed = "🇰🇷【亚洲】韩国02丨直连"
+
+    @Test func heroReportsActualExitSharesInRuleMode() throws {
+        let model = MenuBarModel(platform: .mock())
+        let exits = model.activeExits
+        try #require(exits.count == 3)
+        #expect(exits[0].name == hongKong)
+        #expect(abs(exits[0].share - 0.68) < 0.01)
+        #expect(exits[1].name == usNative)
+        #expect(abs(exits[1].share - 0.22) < 0.01)
+        #expect(exits[2].isDirect)
+        #expect(abs(exits[2].share - 0.10) < 0.01)
+        #expect(
+            HeroHeadline.resolve(for: model)
+                == .exits(
+                    title: hongKong, share: "68%",
+                    subtitle: [.exit(name: usNative, share: "22%"), .whole("Direct 10%")])
+        )
+    }
+
+    @Test func selectingANodeUpdatesTheExitsAndMapRoutes() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.select(japan, in: "节点选择")
+        let top = try #require(model.activeExits.first)
+        #expect(top.name == japan)
+        #expect(abs(top.share - 0.68) < 0.01)
+        #expect(model.mapRoutes.first?.style == .approximate)
+    }
+
+    @Test func aGroupPickingAnotherGroupShowsTheWholePath() {
+        let model = MenuBarModel(platform: .mock())
+        #expect(model.pick(of: "📺 流媒体").path == ["节点选择", hongKong])
+        #expect(model.pick(of: "📺 流媒体").latency == .milliseconds(86))
+        #expect(model.pick(of: "🛑 广告拦截") == .init(path: ["REJECT"], latency: nil))
+        model.select(japan, in: "节点选择")
+        #expect(model.pick(of: "📺 流媒体").path == ["节点选择", japan])
+    }
+
+    @Test func chainRouteAddsItsExitLegAndCarriesFirstHopInExits() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.isChainActive = true
+        #expect(model.chainLatency == .milliseconds(182))
+        let top = try #require(model.activeExits.first)
+        #expect(top.name == "我的 VPS")
+        #expect(top.via == [hongKong])
+        #expect(model.mapRoutes.first?.hops.count == 2)
+        model.select(japan, in: "节点选择")
+        #expect(!model.isChainActive)
+    }
+
+    @Test func infoEntriesAreNeverSelectable() throws {
+        let model = MenuBarModel(platform: .mock())
+        let group = try #require(model.groups.first { $0.name == "🤖 AI 服务" })
+        let members = model.selectableMembers(of: group)
+        #expect(group.members.count == 33)
+        #expect(members.count == 27)
+        #expect(!members.contains { $0.contains("剩余流量") || $0.contains("官网") })
+
+        model.select("套餐到期：2027-01-12", in: group.name)
+        #expect(model.pick(of: group.name).path == [usNative])
+    }
+
+    @Test func searchFiltersMembersAsTyped() throws {
+        let model = MenuBarModel(platform: .mock())
+        let group = try #require(model.groups.first { $0.name == "🤖 AI 服务" })
+        #expect(model.selectableMembers(of: group, matching: "日本").count == 5)
+        #expect(model.selectableMembers(of: group, matching: "vless").count == 5)
+        #expect(model.selectableMembers(of: group, matching: "  ").count == 27)
+        #expect(model.selectableMembers(of: group, matching: "火星").isEmpty)
+    }
+
+    @Test func openingAnotherListSwapsItAndClearsTheSearch() {
+        let model = MenuBarModel(platform: .mock())
+        var changes = 0
+        model.onDetailChange = { changes += 1 }
+        model.toggleDetail(.group("📺 流媒体"), anchor: 120)
+        model.memberQuery = "香港"
+        model.toggleDetail(.subscriptions, anchor: 40)
+        #expect(model.detail == .subscriptions)
+        #expect(model.detailAnchor == 40)
+        #expect(model.memberQuery.isEmpty)
+        model.toggleDetail(.subscriptions, anchor: 40)
+        #expect(model.detail == nil)
+        #expect(changes == 3)
+        model.toggleDetail(.group("no such group"), anchor: 0)
+        #expect(model.detail == nil)
+    }
+
+    /// A click in the main panel closes the flyout before the clicked control acts; when
+    /// that control is the flyout's own row, it stays closed instead of opening again.
+    @Test func aClickInThePanelClosesTheFlyoutAndItsOwnRowKeepsItClosed() {
+        let model = MenuBarModel(platform: .mock())
+        model.toggleDetail(.group("🤖 AI 服务"), anchor: 100)
+        model.panelClickBegan()
+        #expect(model.detail == nil)
+        model.toggleDetail(.group("🤖 AI 服务"), anchor: 100)
+        #expect(model.detail == nil)
+
+        model.toggleDetail(.group("🤖 AI 服务"), anchor: 100)
+        model.panelClickBegan()
+        model.toggleDetail(.group("节点选择"), anchor: 60)
+        #expect(model.detail == .group("节点选择"))
+
+        model.panelClickBegan()
+        model.isTunOn.toggle()
+        #expect(model.detail == nil)
+        model.panelClickBegan()
+        model.toggleDetail(.group("节点选择"), anchor: 60)
+        #expect(model.detail == .group("节点选择"))
+    }
+
+    /// The groups row is folded whenever the panel opens, however it was left.
+    @Test func theGroupsAreFoldedEachTimeThePanelOpens() {
+        let model = MenuBarModel(platform: .mock())
+        #expect(!model.isGroupsExpanded)
+        model.panelDidOpen()
+        model.isGroupsExpanded = true
+        model.panelDidClose()
+        model.panelDidOpen()
+        #expect(!model.isGroupsExpanded)
+        model.isGroupsExpanded = true
+        model.panelDidOpen()
+        #expect(!model.isGroupsExpanded)
+        model.panelDidClose()
+    }
+
+    // MARK: Groups
+
+    @Test func mainGroupIsTheOneMostOtherGroupsList() {
+        #expect(MenuBarModel(platform: .mock()).mainGroupName == "节点选择")
+        let model = MenuBarModel(platform: .mock())
+        model.scenario = .manyGroups
+        #expect(model.mainGroupName == "🚀 节点选择")
+
+        func group(_ name: String, _ members: [String]) -> ProxyGroup {
+            ProxyGroup(name: name, members: members, selected: members.first ?? "DIRECT")
+        }
+        let tied = [
+            group("A", ["DIRECT"]), group("B", ["DIRECT"]), group("C", ["B", "A"]), group("D", ["A", "B"]),
+        ]
+        #expect(MenuBarModel.mainGroupName(in: tied) == "A")
+        #expect(MenuBarModel.mainGroupName(in: [group("Only", ["DIRECT"])]) == "Only")
+        #expect(MenuBarModel.mainGroupName(in: []) == nil)
+    }
+
+    /// Every group shows, in the subscription's order: nothing is folded away.
+    @Test func everyGroupShowsInSubscriptionOrder() {
+        let model = MenuBarModel(platform: .mock())
+        #expect(
+            model.groups.map(\.name) == [
+                "节点选择", "🤖 AI 服务", "📺 流媒体", "📲 Telegram", "📱 社交媒体", "🌐 Google 服务", "🎮 游戏平台",
+                "🍎 Apple 服务", "🪟 Microsoft 服务", "🛑 广告拦截", "♻️ 自动选择", "🔯 故障转移", "⚖️ 负载均衡",
+            ])
+        model.scenario = .manyGroups
+        #expect(model.groups.count == 22)
+        #expect(model.subscriptions.count == 7)
+        #expect(model.chain.via == "🚀 节点选择")
+    }
+
+    @Test func pickingKeepsTheListOpen() {
+        let model = MenuBarModel(platform: .mock())
+        model.toggleDetail(.group("🤖 AI 服务"), anchor: 0)
+        model.memberQuery = "日本"
+        model.select(japan, in: "🤖 AI 服务")
+        model.toggleDetail(.subscriptions, anchor: 0)
+        model.selectSubscription("机场 B")
+        #expect(model.detail == .subscriptions)
+    }
+
+    /// Esc closes an open list (a group, the subscriptions or a submenu) before the panel.
+    @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)])
+    func escapeClosesTheOpenListFirst(_ detail: MenuBarModel.Detail) {
+        let model = MenuBarModel(platform: .mock())
+        model.toggleDetail(detail, anchor: 0)
+        #expect(model.detail == detail)
+        #expect(model.goBack())
+        #expect(model.detail == nil)
+        #expect(!model.goBack())
+    }
+
+    /// Each action shows in exactly one place: the bottom menu's copy row, the subscription
+    /// flyout, or a submenu.
+    @Test func everyActionLivesInOnePlace() {
+        let listed =
+            [PanelAction.copyProxyCommand] + PanelAction.subscriptionActions + PanelSubmenu.allCases.flatMap(\.actions)
+        #expect(listed.count == PanelAction.allCases.count)
+        #expect(Set(listed) == Set(PanelAction.allCases))
+    }
+
+    // MARK: Modes
+
+    @Test func globalListsEveryProxyAndHeroShowsMeasuredFactsWithoutRepeatingRow() {
+        let model = MenuBarModel(platform: .mock())
+        #expect(model.globalSelection == hongKong)
+        let members = model.globalMembers()
+        #expect(members.first == "落地 · 我的 VPS")
+        #expect(members.count == 1 + 26)
+        #expect(!members.contains { ProxyName.isInfoEntry($0) })
+        #expect(model.globalMembers(matching: "日本").count == 5)
+
+        model.mode = .global
+        #expect(
+            HeroHeadline.resolve(for: model)
+                == .exits(title: "Hong Kong data center", subtitle: [.text("Exit IP 203.0.113.18")]))
+
+        model.selectGlobal(koreaMisnamed)
+        #expect(
+            HeroHeadline.resolve(for: model)
+                == .exits(title: "Measured in Japan", subtitle: [.text("Tokyo data center · 192.0.2.44")])
+        )
+
+        model.selectGlobal(usNative)
+        #expect(
+            HeroHeadline.resolve(for: model)
+                == .exits(
+                    title: "United States IP · Singapore data center",
+                    subtitle: [.text("Websites see United States · 198.51.100.7")]
+                )
+        )
+
+        model.selectGlobal(japan)
+        #expect(model.mapRoutes.first?.style == .approximate)
+        #expect(
+            HeroHeadline.resolve(for: model)
+                == .exits(title: "Near Japan", subtitle: [.text("Probe failed · Location estimated")])
+        )
+
+        model.selectGlobal("落地 · 我的 VPS")
+        #expect(model.chainLatency == .milliseconds(182))
+        #expect(model.activeExits.first?.name == "我的 VPS")
+        #expect(model.activeExits.first?.via == [hongKong])
+
+        model.selectGlobal("剩余流量：58.14 GB")
+        #expect(model.globalSelection == "落地 · 我的 VPS")
+
+        model.mode = .direct
+        #expect(HeroHeadline.resolve(for: model) == .direct)
+        #expect(model.mapRoutes.isEmpty)
+
+        model.scenario = .manyGroups
+        #expect(model.globalMembers().count == 1 + 40)
+        #expect(model.globalSelection == "🇭🇰【亚洲】香港03丨IEPL【1.5x】")
+    }
+
+    @Test func idleScenarioShowsStandbyRouteWithoutTraffic() {
+        let model = MenuBarModel(platform: .mock())
+        model.scenario = .idle
+        #expect(model.isIdle)
+        #expect(model.currentTraffic == .zero)
+        #expect(model.activeExits.isEmpty)
+        #expect(model.mapRoutes.count == 1)
+        #expect(model.mapRoutes.first?.style == .standby)
+        #expect(HeroHeadline.resolve(for: model) == .idle(hasStandby: true))
+    }
+
+    /// A node flyout belongs to its mode: switching closes it and its search. The
+    /// subscription flyout is in every mode and stays.
+    @Test func switchingModeClosesANodeFlyout() {
+        let model = MenuBarModel(platform: .mock())
+        model.toggleDetail(.group("🤖 AI 服务"), anchor: 0)
+        model.memberQuery = "日本"
+        model.mode = .global
+        #expect(model.detail == nil)
+        #expect(model.memberQuery.isEmpty)
+        model.toggleDetail(.global, anchor: 0)
+        model.memberQuery = "日本"
+        #expect(model.detail == .global)
+        model.mode = .direct
+        #expect(model.detail == nil)
+        #expect(model.memberQuery.isEmpty)
+        model.toggleDetail(.subscriptions, anchor: 0)
+        model.mode = .rule
+        #expect(model.detail == .subscriptions)
+    }
+
+    @Test func streamTicksOnTheInjectedClockAndStopsWhenThePanelCloses() async {
+        let clock = MockClock()
+        let model = MenuBarModel(platform: .mock(clock: clock))
+        let first = model.samples
+
+        // Two sleepers: the stream, and the update the prototype starts with.
+        model.panelDidOpen()
+        await clock.waitForSleepers(2)
+        #expect(model.samples == first)
+        clock.advance(by: .seconds(1))
+        await clock.waitForSleepers(2)  // Asleep again: the tick has run.
+        #expect(model.samples.count == first.count)
+        #expect(model.samples.dropLast() == first.dropFirst())
+        #expect(model.now == .seconds(1))
+        let afterOneTick = model.samples
+
+        // Closing stops the stream; the update goes on.
+        model.panelDidClose()
+        #expect(clock.sleeperCount == 1)
+        #expect(!model.isStreaming)
+        clock.advance(by: .seconds(5))
+        #expect(model.samples == afterOneTick)
+    }
+
+    @Test func stoppedCoreFlattensTraffic() {
+        let model = MenuBarModel(platform: .mock())
+        model.scenario = .portConflict
+        model.tick()
+        #expect(model.currentTraffic == .zero)
+        #expect(model.samples.last == .zero)
+        #expect(model.conflictingPort == 7890)
+    }
+
+    @Test func scenariosSwitchWhatThePanelReports() {
+        let model = MenuBarModel(platform: .mock())
+        #expect(model.availableUpdate == nil)
+        model.scenario = .updateAvailable
+        #expect(model.availableUpdate == "1.2.0")
+        model.scenario = .tunPendingApproval
+        #expect(model.tunNeedsApproval)
+        #expect(model.isCoreRunning)
+    }
+
+    @Test func debugShortcutsSwitchStyleMaterialAndState() {
+        let preferences = MockPreferencesStore()
+        let model = MenuBarModel(platform: .mock(preferences: preferences))
+        #expect(model.handleDebugShortcut(digit: 1, modifier: .command))
+        #expect(preferences[.chartStyle] == .dotMatrix)
+        #expect(model.handleDebugShortcut(digit: 5, modifier: .command))
+        #expect(model.chartStyle == .flightArc)
+        #expect(model.handleDebugShortcut(digit: 2, modifier: .option))
+        #expect(preferences[.panelMaterial] == .frosted)
+        #expect(!model.handleDebugShortcut(digit: 5, modifier: .option))
+        #expect(model.handleDebugShortcut(digit: 3, modifier: .control))
+        #expect(model.scenario == .portConflict)
+        #expect(model.handleDebugShortcut(digit: 6, modifier: .control))
+        #expect(model.scenario == .idle)
+        #expect(!model.handleDebugShortcut(digit: 7, modifier: .control))
+        #expect(!model.handleDebugShortcut(digit: 9, modifier: .control))
+    }
+
+    @Test func settingsWritesReachAnOpenPanel() {
+        let preferences = MockPreferencesStore()
+        let model = MenuBarModel(platform: .mock(preferences: preferences))
+        preferences[.chartStyle] = .step
+        #expect(model.chartStyle == .step)
+        preferences[.heroTextTreatment] = .dimUnderText
+        #expect(model.heroTextTreatment == .dimUnderText)
+    }
+
+    /// Names are never parsed: only mihomo's built-ins are localized.
+    @Test func onlyBuiltInsAreLocalized() {
+        for name in [hongKong, usNative, "🇰🇷【亚洲】韩国01三网优化 2x", "🛑 广告拦截", "节点选择"] {
+            #expect(ProxyName.string(name) == name)
+        }
+        #expect(ProxyName.string("DIRECT") == "Direct")
+        #expect(ProxyName.string("REJECT") == "Reject")
+    }
+
+    @Test func speedsFormatLikeTheMock() {
+        #expect(TrafficScale.format(12_000) == "12 KB/s")
+        #expect(TrafficScale.format(1_300_000) == "1.3 MB/s")
+        #expect(TrafficScale.format(0) == "0 B/s")
+        #expect(TrafficScale.level(12_000) < TrafficScale.level(1_300_000))
+    }
+}

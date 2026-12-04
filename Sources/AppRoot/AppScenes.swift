@@ -1,10 +1,9 @@
-import NotesFeature
+import MenuBarFeature
 import SettingsFeature
 import SwiftUI
 
-/// Every window, menu command and the Settings scene. For multi-window areas that need
-/// independent state per window, pass a view that owns `@State` created via a factory on
-/// `AppModel` (such as `model.makeNotesModel()`).
+/// The app's only scene: Settings. Mew lives in the menu bar; `MenuBarController` owns the
+/// status item and its panel, which AppKit hosts outside the scene graph.
 public struct AppScenes: Scene {
     private let model: AppModel
 
@@ -13,16 +12,10 @@ public struct AppScenes: Scene {
     }
 
     public var body: some Scene {
-        WindowGroup {
-            NotesView(model: model.notes)
-        }
-        .commands {
-            CommandGroup(after: .appInfo) {
-                CheckForUpdatesButton(updater: model.updater)
-            }
-        }
         Settings {
-            SettingsView(model: model.settings)
+            SettingsView(model: model.settings) {
+                PanelSettingsView(model: model.menuBar)
+            }
         }
     }
 }

@@ -1,0 +1,84 @@
+import AppKit
+import SwiftUI
+
+/// Where a flyout goes, in screen coordinates. Pure geometry, decided before its window
+/// shows and never changed while it is visible.
+///
+/// - Side: right of the main panel, like a macOS submenu, or left when the right lacks
+///   room; `PanelMetrics.flyoutGap` apart, shape to shape. With room on neither side (a
+///   very narrow screen), the side with more room, pushed back inside the visible frame.
+/// - Width: `PanelMetrics.flyoutWidth`, narrower than the panel.
+/// - Height: its list's, up to the same cap as the main panel.
+/// - Top: its first item level with the row that opened it, like a macOS submenu, then
+///   moved up as far as it must to stay inside the visible frame.
+///
+/// The window adds room for the shadow on every side but the one facing the main panel,
+/// where it stops at the gap: it never covers the main panel's edge, so no click meant
+/// for the main panel lands in the flyout's transparent room.
+public struct FlyoutPlacement: Equatable, Sendable {
+    public enum Side: Equatable, Sendable {
+        case left
+        case right
+    }
+
+    public let side: Side
+    /// The flyout itself, without its shadow.
+    public let panelFrame: NSRect
+    /// The window: `panelFrame` plus `windowInsets`.
+    public let windowFrame: NSRect
+    /// The room for the shadow on each side of the flyout, inside its window.
+    public let windowInsets: EdgeInsets
+
+    /// `mainPanelFrame` is the main panel's shape on screen; `rowTop` the top of the row
+    /// that opened the flyout; `contentHeight` the flyout's full list (`contentHeight(of:in:)`);
+    /// `maxHeight` the main panel's cap on this screen.
+    public init(
+        mainPanelFrame: NSRect,
+        rowTop: CGFloat,
+        contentHeight: CGFloat,
+        maxHeight: CGFloat,
+        visibleFrame: NSRect
+    ) {
+        let width = PanelMetrics.flyoutWidth
+        let gap = PanelMetrics.flyoutGap
+        let margin = PanelMetrics.screenMargin
+        let roomRight = visibleFrame.maxX - margin - (mainPanelFrame.maxX + gap)
+        let roomLeft = mainPanelFrame.minX - gap - (visibleFrame.minX + margin)
+        if roomRight >= width {
+            side = .right
+        } else if roomLeft >= width {
+            side = .left
+        } else {
+            side = roomRight >= roomLeft ? .right : .left
+        }
+        let x =
+            side == .right
+            ? min(mainPanelFrame.maxX + gap, visibleFrame.maxX - margin - width)
+            : max(mainPanelFrame.minX - gap - width, visibleFrame.minX + margin)
+
+        let height = min(contentHeight, maxHeight)
+        var top = min(rowTop + DetailList.firstRowTop, visibleFrame.maxY)
+        top = max(top, visibleFrame.minY + margin + height)
+        panelFrame = NSRect(x: x, y: top - height, width: width, height: height)
+
+        let shadow = PanelMetrics.shadowInsets
+        windowInsets = EdgeInsets(
+            top: shadow.top,
+            leading: side == .right ? min(shadow.left, gap) : shadow.left,
+            bottom: shadow.bottom,
+            trailing: side == .left ? min(shadow.right, gap) : shadow.right
+        )
+        windowFrame = NSRect(
+            x: panelFrame.minX - windowInsets.leading,
+            y: panelFrame.minY - windowInsets.bottom,
+            width: width + windowInsets.leading + windowInsets.trailing,
+            height: height + windowInsets.top + windowInsets.bottom
+        )
+    }
+
+    /// A second-level list's full height in a flyout, before any search narrows it.
+    @MainActor
+    public static func contentHeight(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> CGFloat {
+        DetailList.height(of: detail, in: model)
+    }
+}

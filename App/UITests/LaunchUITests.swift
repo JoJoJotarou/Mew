@@ -2,13 +2,13 @@ import XCTest
 
 @MainActor
 final class LaunchUITests: XCTestCase {
-    func testOpensAWindow() {
+    /// Mew is menu-bar only: launching puts its status item in the menu bar, no window.
+    func testInstallsTheStatusItem() {
         let app = XCUIApplication()
         app.launchEnvironment["UI_TESTING"] = "1"
-        // A fresh launch in English, not the windows of the last session.
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)"]
         app.launch()
 
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.statusItems["MewStatusItem"].waitForExistence(timeout: 10))
     }
 }

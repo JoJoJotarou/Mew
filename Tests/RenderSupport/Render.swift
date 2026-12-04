@@ -8,10 +8,15 @@ import Testing
 ///
 /// Renders at 2x on every Mac, whatever the main display's scale: a CI runner's virtual
 /// display would otherwise give 1x images.
+///
+/// `inWindow` hosts the view in an off-screen window and lets the run loop settle first:
+/// a scroll view set to start scrolled (and the lazy rows it reveals) only draws right
+/// there.
 public func render(
     _ view: some View,
     size: CGSize? = nil,
     appearance: NSAppearance.Name = .aqua,
+    inWindow: Bool = false,
     filePath: String = #filePath,
     function: String = #function
 ) throws {
@@ -33,6 +38,19 @@ public func render(
     let renderSize = size ?? hosting.fittingSize
     try #require(renderSize.width > 0 && renderSize.height > 0, "Render size must be non-empty: \(renderSize)")
     hosting.frame = CGRect(origin: .zero, size: renderSize)
+    var window: NSWindow?
+    if inWindow {
+        let host = NSWindow(
+            contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        host.appearance = hosting.appearance
+        host.contentView = hosting
+        window = host
+        for _ in 0..<4 {
+            _ = CFRunLoopRunInMode(.defaultMode, 0, true)
+            hosting.layoutSubtreeIfNeeded()
+        }
+    }
+    defer { window?.contentView = nil }
     hosting.layoutSubtreeIfNeeded()
     let bitmap = try #require(
         NSBitmapImageRep(

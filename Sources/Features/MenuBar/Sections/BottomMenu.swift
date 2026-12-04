@@ -1,0 +1,224 @@
+import AppKit
+import SwiftUI
+
+/// The panel's bottom: a short menu drawn like the last section of a macOS menu, with
+/// inset dividers between its groups:
+///
+///     复制终端代理命令
+///     内核          ›
+///     ─────────────
+///     检查更新…  1.2.0
+///     设置…
+///     ─────────────
+///     退出 Mew
+///
+/// Its height never changes (`height`), so only the middle grows, shrinks or scrolls.
+struct BottomMenu: View {
+    let model: MenuBarModel
+    let checkForUpdates: () -> Void
+    let openSettings: () -> Void
+    let quit: () -> Void
+    /// Closes the panel, for an action that hands over to another app.
+    let dismiss: () -> Void
+    /// Where the menu starts in the panel; changes with layout only.
+    @State private var top = Top()
+
+    private final class Top {
+        var value: CGFloat = 0
+    }
+
+    static let verticalPadding: CGFloat = 6
+    static let dividerSpacing: CGFloat = 4
+    static let height =
+        2 * verticalPadding + 5 * PanelMetrics.rowHeight + 2 * (1 + 2 * dividerSpacing)
+
+    /// Where a submenu's row starts, from the menu's top: the submenus follow the copy row.
+    static func rowOffset(of submenu: PanelSubmenu) -> CGFloat {
+        verticalPadding + CGFloat(1 + submenu.rawValue) * PanelMetrics.rowHeight
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ActionRow(model: model, action: .copyProxyCommand, dismiss: dismiss, openSettings: openSettings)
+            ForEach(PanelSubmenu.allCases, id: \.self) { submenu in
+                submenuRow(submenu)
+            }
+            divider
+            Button(action: checkForUpdates) {
+                ListRow {
+                    RowIcon(systemName: "arrow.down.circle")
+                } title: {
+                    Text("Check for Updates…", bundle: .module).font(PanelFont.row)
+                } value: {
+                    if let version = model.availableUpdate {
+                        PanelBadge(text: Text(verbatim: version), tone: .brand)
+                    }
+                }
+            }
+            .buttonStyle(PanelRowButtonStyle())
+            .accessibilityValue(model.availableUpdate.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+            menuRow("gearshape", Text("Settings…", bundle: .module), action: openSettings)
+            divider
+            menuRow("power", Text("Quit Mew", bundle: .module), action: quit)
+        }
+        .padding(.vertical, Self.verticalPadding)
+        .frame(height: Self.height, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .named(PanelSurface.coordinateSpace)).minY
+        } action: { minY in
+            top.value = minY
+        }
+    }
+
+    private var divider: some View {
+        Hairline()
+            .padding(.vertical, Self.dividerSpacing)
+    }
+
+    private func menuRow(_ icon: String, _ title: Text, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ListRow {
+                RowIcon(systemName: icon)
+            } title: {
+                title.font(PanelFont.row)
+            }
+        }
+        .buttonStyle(PanelRowButtonStyle())
+    }
+
+    /// A row that opens its submenu, highlighted while the flyout shows, like a menu item
+    /// whose submenu is open.
+    private func submenuRow(_ submenu: PanelSubmenu) -> some View {
+        let detail = MenuBarModel.Detail.menu(submenu)
+        return Button {
+            model.toggleDetail(detail, anchor: top.value + Self.rowOffset(of: submenu))
+        } label: {
+            ListRow(accessory: .chevron) {
+                RowIcon(systemName: submenu.icon)
+            } title: {
+                submenu.title.font(PanelFont.row)
+            }
+        }
+        .buttonStyle(PanelRowButtonStyle(isOpen: model.detail == detail))
+    }
+}
+
+/// The bottom menu's submenus: actions a person reaches for rarely, so the menu itself
+/// stays short.
+public enum PanelSubmenu: Int, Hashable, Sendable, CaseIterable {
+    /// Acts on the running mihomo core: the first stop when connections misbehave.
+    case core
+
+    var actions: [PanelAction] {
+        switch self {
+        case .core: [.closeAllConnections, .restartCore, .updateGeoData, .openLogsFolder]
+        }
+    }
+
+    var title: Text {
+        switch self {
+        case .core: Text("Core", bundle: .module)
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .core: "cpu"
+        }
+    }
+}
+
+/// One action row, wherever it shows: the bottom menu, a submenu, the subscription flyout.
+enum PanelAction: Hashable, CaseIterable {
+    case copyProxyCommand
+    case updateAllSubscriptions
+    case addSubscriptionFromClipboard
+    case manageSubscriptions
+    case closeAllConnections
+    case restartCore
+    case updateGeoData
+    case openLogsFolder
+
+    /// The subscription flyout's actions, under its subscriptions.
+    static let subscriptionActions: [PanelAction] = [
+        .updateAllSubscriptions, .addSubscriptionFromClipboard, .manageSubscriptions,
+    ]
+
+    var title: Text {
+        switch self {
+        case .copyProxyCommand: Text("Copy Terminal Proxy Command", bundle: .module)
+        case .updateAllSubscriptions: Text("Update All", bundle: .module)
+        case .addSubscriptionFromClipboard: Text("Import from Clipboard", bundle: .module)
+        case .manageSubscriptions: Text("Manage Subscriptions…", bundle: .module)
+        case .closeAllConnections: Text("Close All Connections", bundle: .module)
+        case .restartCore: Text("Restart Core", bundle: .module)
+        case .updateGeoData: Text("Update GEO Database", bundle: .module)
+        case .openLogsFolder: Text("Open Logs Folder", bundle: .module)
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .copyProxyCommand: "terminal"
+        case .updateAllSubscriptions: "arrow.clockwise"
+        case .addSubscriptionFromClipboard: "plus"
+        case .manageSubscriptions: "list.bullet"
+        case .closeAllConnections: "xmark.circle"
+        case .restartCore: "arrow.clockwise"
+        case .updateGeoData: "globe.asia.australia"
+        case .openLogsFolder: "folder"
+        }
+    }
+}
+
+/// An action's row. Like a menu item, picking it closes the open flyout; one that hands
+/// over to another app or window (the terminal, Finder, Settings) closes the panel too.
+/// 更新全部 keeps the subscription flyout open, so its spinners show.
+struct ActionRow: View {
+    let model: MenuBarModel
+    let action: PanelAction
+    /// Closes the panel.
+    let dismiss: () -> Void
+    /// Closes the panel and opens Settings.
+    let openSettings: () -> Void
+
+    var body: some View {
+        Button {
+            if action != .updateAllSubscriptions { model.closeDetail() }
+            perform()
+        } label: {
+            ListRow {
+                RowIcon(systemName: action.icon)
+            } title: {
+                action.title.font(PanelFont.row)
+            }
+        }
+        .buttonStyle(PanelRowButtonStyle())
+        .disabled(action == .closeAllConnections && !model.isCoreRunning)
+    }
+
+    private func perform() {
+        switch action {
+        case .copyProxyCommand:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(PrototypeData.terminalProxyCommand, forType: .string)
+            dismiss()
+        case .updateAllSubscriptions:
+            model.updateAllSubscriptions()
+        case .addSubscriptionFromClipboard:
+            model.runPrototypeAction("add subscription from clipboard")
+        case .manageSubscriptions:
+            // Settings has no subscriptions pane yet; it opens on its first tab.
+            openSettings()
+        case .closeAllConnections:
+            model.runPrototypeAction("close all connections")
+        case .restartCore:
+            model.runPrototypeAction("restart core")
+        case .updateGeoData:
+            model.runPrototypeAction("update GEO data")
+        case .openLogsFolder:
+            model.runPrototypeAction("open logs folder")
+            dismiss()
+        }
+    }
+}
