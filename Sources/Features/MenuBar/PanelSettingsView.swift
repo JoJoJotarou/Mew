@@ -50,7 +50,7 @@ public struct PanelSettingsView: View {
                     Text("Debug", bundle: .module)
                 } footer: {
                     Text(
-                        "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state.",
+                        "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃7 prototype state.",
                         bundle: .module
                     )
                     .font(.caption)
@@ -94,6 +94,9 @@ enum PanelAppearanceNames {
         case .tunPendingApproval: Text("TUN Awaiting Approval", bundle: .module)
         case .manyGroups: Text("Many Groups and Subscriptions", bundle: .module)
         case .idle: Text("Idle", bundle: .module)
+        #if DEBUG
+            case .stress: Text("Stress Test (2000 Nodes)", bundle: .module)
+        #endif
         }
     }
 

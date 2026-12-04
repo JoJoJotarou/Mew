@@ -815,6 +815,16 @@
         }
       }
     },
+    "Stress Test (2000 Nodes)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "压力测试（2000 个节点）"
+          }
+        }
+      }
+    },
     "Subscription" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1041,12 +1051,12 @@
         }
       }
     },
-    "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state." : {
+    "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃7 prototype state." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "面板打开时：⌘1–⌘5 切换图表样式，⌥1–⌥4 切换材质，⌃1–⌃6 切换原型状态。"
+            "value" : "面板打开时：⌘1–⌘5 切换图表样式，⌥1–⌥4 切换材质，⌃1–⌃7 切换原型状态。"
           }
         }
       }

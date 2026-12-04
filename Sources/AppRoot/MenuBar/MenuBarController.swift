@@ -186,6 +186,10 @@ public final class MenuBarController: NSObject {
     var flyoutWindow: NSWindow? { flyout?.window }
     var flyoutPlacement: FlyoutPlacement? { flyout?.placement }
     var flyoutFrameInWindow: NSRect? { flyout?.frameInWindow }
+    #if DEBUG
+        /// For `PanelBenchmark`, which hovers rows through it.
+        var flyoutPresentation: FlyoutPresentation? { flyout?.presentation }
+    #endif
 
     /// Keeps the flyout in step with the model's open list: shows it, swaps it, or closes
     /// it and hands the keyboard back to the panel.

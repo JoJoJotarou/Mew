@@ -59,10 +59,14 @@ enum PrototypeData {
         node("🇳🇱【欧洲】荷兰01丨直连", "Hysteria2", udp: true, 278),
     ]
 
-    /// Every node either provider lists, for delay lookups.
-    static let nodes: [String: ProxyNode] = Dictionary(
-        uniqueKeysWithValues: (nodeList + extraNodeList).map { ($0.name, $0) }
-    )
+    /// Every node any scenario lists, for delay lookups.
+    static let nodes: [String: ProxyNode] = {
+        var all = nodeList + extraNodeList
+        #if DEBUG
+            all += StressData.nodes
+        #endif
+        return Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
+    }()
 
     /// The provider's account facts, listed as fake nodes in every group.
     static let infoEntries = [
@@ -76,11 +80,17 @@ enum PrototypeData {
 
     /// Every node the scenario's subscription lists, in its order.
     static func nodeNames(for scenario: PrototypeScenario) -> [String] {
-        (scenario == .manyGroups ? nodeList + extraNodeList : nodeList).map(\.name)
+        #if DEBUG
+            if scenario == .stress { return StressData.nodes.map(\.name) }
+        #endif
+        return (scenario == .manyGroups ? nodeList + extraNodeList : nodeList).map(\.name)
     }
 
     static func groups(for scenario: PrototypeScenario) -> [ProxyGroup] {
-        scenario == .manyGroups ? manyGroups : groups
+        #if DEBUG
+            if scenario == .stress { return StressData.groups }
+        #endif
+        return scenario == .manyGroups ? manyGroups : groups
     }
 
     static var groups: [ProxyGroup] {
@@ -188,9 +198,13 @@ enum PrototypeData {
 
     /// The relay chain dials through the scenario's main group.
     static func chain(for scenario: PrototypeScenario) -> ProxyChain {
-        ProxyChain(
+        var via = scenario == .manyGroups ? manyGroupsMainName : mainGroupName
+        #if DEBUG
+            if scenario == .stress { via = StressData.mainGroupName }
+        #endif
+        return ProxyChain(
             name: "落地 · 我的 VPS",
-            via: scenario == .manyGroups ? manyGroupsMainName : mainGroupName,
+            via: via,
             exitName: "我的 VPS",
             exitLegLatency: .milliseconds(96)
         )
@@ -201,6 +215,9 @@ enum PrototypeData {
     static func subscriptions(for scenario: PrototypeScenario) -> [Subscription] {
         let hour: Duration = .seconds(3600)
         let day: Duration = .seconds(86_400)
+        #if DEBUG
+            if scenario == .stress { return StressData.subscriptions }
+        #endif
         func usage(_ used: Double, of total: Double, expiresIn: Duration, on date: String) -> Subscription.Usage {
             Subscription.Usage(usedGigabytes: used, totalGigabytes: total, expiresAt: expiresIn, expiryDate: date)
         }
@@ -271,6 +288,11 @@ enum PrototypeData {
     /// comes out at about 68% 香港 01, 22% 美国 01 and 10% 直连; the ad block's
     /// connections move nothing anyone sees, and are left out.
     static func ruleFlows(for scenario: PrototypeScenario) -> [(group: String, weight: Double, connections: Int)] {
+        #if DEBUG
+            if scenario == .stress {
+                return [("📺 YouTube", 0.5, 12), ("🧠 Claude", 0.3, 8), ("🍎 Apple", 0.2, 6), ("🛑 广告拦截", 0, 2)]
+            }
+        #endif
         if scenario == .manyGroups {
             return [
                 ("📺 YouTube", 0.40, 8), ("🌐 Google", 0.28, 10), ("🧠 Claude", 0.22, 6), ("🍎 Apple", 0.10, 6),

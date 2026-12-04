@@ -127,6 +127,11 @@ public final class MenuBarModel {
     @ObservationIgnored private var testTasks: [String: Task<Void, Never>] = [:]
     /// How many times each node has been tested, for the prototype's outcomes.
     @ObservationIgnored private var testRounds: [String: Int] = [:]
+    #if DEBUG
+        /// How many node rows have evaluated their body, for the panel benchmark: each
+        /// `MemberRow` body reads `isTesting(_:)` exactly once.
+        @ObservationIgnored public private(set) var benchmarkRowBodyCount = 0
+    #endif
     /// Reads the time since the model started off the injected clock.
     @ObservationIgnored private let elapsed: () -> Duration
     /// 本机, looked up once: nil inside when the zone table does not list the Mac's zone.
@@ -545,7 +550,10 @@ public final class MenuBarModel {
     var isTestingAll: Bool { !testAllRemaining.isEmpty }
 
     func isTesting(_ member: String) -> Bool {
-        testingNodes.contains(member)
+        #if DEBUG
+            benchmarkRowBodyCount += 1
+        #endif
+        return testingNodes.contains(member)
     }
 
     /// Tests every node of the open list, not only those the search leaves showing. Each
@@ -835,7 +843,7 @@ public final class MenuBarModel {
             case control
         }
 
-        /// ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state. Returns whether the
+        /// ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃7 prototype state. Returns whether the
         /// key was one of them.
         public func handleDebugShortcut(digit: Int, modifier: ShortcutModifier) -> Bool {
             let index = digit - 1

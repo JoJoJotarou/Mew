@@ -10,6 +10,19 @@ struct MainApp: App {
     @State private var model: AppModel
 
     init() {
+        #if DEBUG
+            // scripts/dev/bench-panel.sh: mocks only, no status item; quits when done.
+            if ProcessInfo.processInfo.environment[PanelBenchmark.environmentKey] == "1" {
+                let clock = MockClock()
+                let model = AppModel(services: .mock(platform: .mock(clock: clock)))
+                let benchmark = PanelBenchmark(model: model.menuBar, clock: clock, stopwatch: LiveClock.make())
+                _model = State(initialValue: model)
+                appDelegate.onLaunch = {
+                    Task { await benchmark.run() }
+                }
+                return
+            }
+        #endif
         let model = AppModel(services: makeServices())
         // Built here, installed after launch: the status item is a system side effect.
         let menuBar = MenuBarController(model: model.menuBar)

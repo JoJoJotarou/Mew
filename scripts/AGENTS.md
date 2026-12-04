@@ -6,7 +6,7 @@ Conventions for bash scripts behind the Makefile, CI and releases. Supplements [
 
 - `common.sh`: shared core (`set -euo pipefail`, repo root, `Identity.xcconfig` exports, `die`, `log`, `say`, `version_lt`, `SWIFT_PATHS`, Xcode paths).
 - `setup/`: one-time setup (`doctor.sh`, `status.sh`, `github-settings.sh`, `sparkle-key.sh`).
-- `dev/`: daily loop (`lint.sh`, `lint-assets.sh`, `build-debug-app.sh`, `run.sh`, `smoke-test-app.sh`, `add-feature.sh`) + `templates/`.
+- `dev/`: daily loop (`lint.sh`, `lint-assets.sh`, `build-debug-app.sh`, `run.sh`, `smoke-test-app.sh`, `add-feature.sh`, `bench-panel.sh`) + `templates/`.
 - `lint/`: `_helpers.sh` + one self-contained check file per rule domain in `lint/checks/NN-check-*.sh`.
 - `release/`: `_common.sh` (paths, signing and notarization helpers), `prepare.sh`, `build.sh <arch>`, `appcast.sh <arch>`, `publish.sh <tag>`, `ci-keychain.sh`, `verify-appcast.swift`.
 

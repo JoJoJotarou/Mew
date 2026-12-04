@@ -9,4 +9,8 @@ public enum PrototypeScenario: String, CaseIterable, Sendable {
     case manyGroups
     /// Connections open, nothing moving.
     case idle
+    #if DEBUG
+        /// A provider far larger than any real one, for measuring the lists (`StressData`).
+        case stress
+    #endif
 }

@@ -168,6 +168,24 @@ struct MenuBarModelTests {
         #expect(model.chain.via == "🚀 节点选择")
     }
 
+    /// The benchmark's stress scenario (⌃7) has the sizes it advertises.
+    @Test func stressScenarioHasItsAdvertisedSizes() throws {
+        let model = MenuBarModel(platform: .mock())
+        #expect(model.handleDebugShortcut(digit: 7, modifier: .control))
+        #expect(model.scenario == .stress)
+        #expect(model.groups.count == 40)
+        #expect(model.mainGroupName == MenuBarModel.benchmarkGroupName)
+        let main = try #require(model.group(named: MenuBarModel.benchmarkGroupName))
+        #expect(model.selectableMembers(of: main).count == 1000)
+        #expect(main.members.count(where: ProxyName.isInfoEntry) == PrototypeData.infoEntries.count)
+        #expect(model.globalMembers().count == 2001)  // the relay chain and every node
+        #expect(model.subscriptions.count == 30)
+        let types = Set(StressData.nodes.map(\.type))
+        #expect(types == ["Shadowsocks", "Vless", "Trojan", "Hysteria2", "Tuic", "AnyTLS", "Vmess"])
+        #expect(Set(StressData.nodes.map(\.supportsUDP)) == [true, false])
+        #expect(model.footer(for: .group(MenuBarModel.benchmarkGroupName))?.nodeCount == 1000)
+    }
+
     @Test func pickingKeepsTheListOpen() {
         let model = MenuBarModel(platform: .mock())
         model.toggleDetail(.group("🤖 AI 服务"), anchor: 0)
@@ -341,7 +359,7 @@ struct MenuBarModelTests {
         #expect(model.scenario == .portConflict)
         #expect(model.handleDebugShortcut(digit: 6, modifier: .control))
         #expect(model.scenario == .idle)
-        #expect(!model.handleDebugShortcut(digit: 7, modifier: .control))
+        #expect(!model.handleDebugShortcut(digit: 8, modifier: .control))
         #expect(!model.handleDebugShortcut(digit: 9, modifier: .control))
     }
 

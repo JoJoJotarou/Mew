@@ -65,6 +65,9 @@ public struct FlyoutView: View {
     public var body: some View {
         // It starts nearer the main panel and slides away from it.
         let slide = placement.side == .left ? Self.slideDistance : -Self.slideDistance
+        #if DEBUG
+            let hoveredEntryID = hoveredEntryID ?? presentation.benchmarkHoveredEntryID
+        #endif
         DetailList(
             model: model,
             detail: detail,
@@ -93,6 +96,10 @@ public struct FlyoutView: View {
 @Observable
 public final class FlyoutPresentation {
     var isShown: Bool
+    #if DEBUG
+        /// The row the panel benchmark hovers, as the list's own hover override would.
+        public var benchmarkHoveredEntryID: String?
+    #endif
 
     public convenience init() {
         self.init(isShown: false)
