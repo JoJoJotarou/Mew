@@ -75,22 +75,6 @@
         }
       }
     },
-    "%@. Next: %@." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@。下一个：%2$@。"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@. Next: %2$@."
-          }
-        }
-      }
-    },
     "%lld connections" : {
       "localizations" : {
         "en" : {
@@ -787,26 +771,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "实色"
-          }
-        }
-      }
-    },
-    "Sort by delay" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按延迟排序"
-          }
-        }
-      }
-    },
-    "Sort by name" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按名称排序"
           }
         }
       }

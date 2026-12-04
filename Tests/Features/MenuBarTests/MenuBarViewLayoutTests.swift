@@ -45,10 +45,10 @@ struct MenuBarViewLayoutTests {
     }
 
     /// Every combination of the 5 chart styles × 3 modes × 2 text treatments (plus idle and
-    /// stopped) keeps the hero at one identical height, <= 140pt, so switching never moves
+    /// stopped) keeps the hero at one identical height, <= 164pt, so switching never moves
     /// the controls or middle below it.
     @Test func heroHeightIsIdenticalAcrossEveryStyleModeAndTreatment() throws {
-        #expect(PanelMetrics.heroHeight <= 140)
+        #expect(PanelMetrics.heroHeight <= 164)
         var heights: Set<CGFloat> = []
         for style in ChartStyle.allCases {
             for mode in OutboundMode.allCases {
@@ -77,7 +77,7 @@ struct MenuBarViewLayoutTests {
     }
 
     /// Folded, the panel is its fixed parts plus the middle's menu rows: two in 规则 and
-    /// 全局, one in 直连. About 450pt, well under the 13" cap.
+    /// 全局, one in 直连. About 480pt, well under the 13" cap.
     @Test(arguments: OutboundMode.allCases)
     func theCollapsedPanelHeight(_ mode: OutboundMode) throws {
         let model = MenuBarModel(platform: .mock())
@@ -87,7 +87,7 @@ struct MenuBarViewLayoutTests {
         let rows: CGFloat = mode == .direct ? 1 : 2
         let middle = 2 * PanelMiddle.verticalPadding + rows * PanelMetrics.rowHeight
         #expect(try #require(panel.parts[.middle]).height == middle)
-        let expected: [OutboundMode: CGFloat] = [.rule: 450, .global: 450, .direct: 422]
+        let expected: [OutboundMode: CGFloat] = [.rule: 482, .global: 482, .direct: 454]
         #expect(height == expected[mode], "\(mode): \(height)")
     }
 

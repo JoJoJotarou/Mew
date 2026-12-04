@@ -44,7 +44,7 @@ public enum PanelMetrics {
     /// Space above a section header and below a section's last row.
     static let sectionSpacing: CGFloat = 8
     /// The hero's fixed height across every chart style, mode and text treatment.
-    static let heroHeight: CGFloat = 132
+    static let heroHeight: CGFloat = 164
     /// Where the lower plot band starts, clear of the hero's text rows above it.
     static let heroPlotTop: CGFloat = 76
     /// A flyout beside the panel, narrower than the panel itself.

@@ -91,7 +91,7 @@ struct NoMatchingNodes: View {
 /// line is the node's type as mihomo reports it, or how a member that is a group picks. No
 /// flag or rate is pulled out of the name.
 ///
-/// Under the pointer, a gauge replaces a node's delay and tests just this node; it sits
+/// Under the pointer, a bolt replaces a node's delay and tests just this node; it sits
 /// over the row, so its click never picks. While the node is under test, a spinner takes
 /// the delay's place.
 struct MemberRow: View {
@@ -177,7 +177,7 @@ struct MemberRow: View {
         .help(Text(verbatim: name))
     }
 
-    static let testIcon = "gauge.with.dots.needle.67percent"
+    static let testIcon = "bolt"
 
     /// The delay, or a spinner while it is measured; the test button covers it on hover.
     @ViewBuilder private func delayColumn(isTesting: Bool, showsTest: Bool) -> some View {
@@ -202,10 +202,15 @@ struct NodeToolbar: View {
     var body: some View {
         HStack(spacing: 4) {
             MemberSearchField(query: $model.memberQuery)
-            RowActionButton(
-                systemName: model.nodeOrder.systemImage, label: Text(verbatim: model.nodeOrder.buttonLabel)
-            ) {
-                model.cycleNodeOrder()
+            let order = model.nodeOrder
+            if let systemName = order.systemImage {
+                RowActionButton(systemName: systemName, label: Text(verbatim: order.stateLabel)) {
+                    model.cycleNodeOrder()
+                }
+            } else {
+                RowActionButton(label: Text(verbatim: order.stateLabel), action: model.cycleNodeOrder) {
+                    AlphabeticalSortGlyph()
+                }
             }
             RowActionButton(
                 systemName: MemberRow.testIcon, label: Text("Test delay", bundle: .module),

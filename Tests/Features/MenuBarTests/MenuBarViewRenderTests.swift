@@ -436,7 +436,15 @@ struct MenuBarViewRenderTests {
             name: "flyout-nodes-sorted-latency-\(theme.rawValue)")
     }
 
-    /// One row under the pointer: the gauge in place of its delay.
+    /// Sorted by name: the sort button shows the drawn A→Z glyph, never 甲乙丙.
+    @Test(arguments: Theme.allCases)
+    func flyoutNodesSortedByName(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(order: .name), opening: .group(PrototypeData.mainGroupName), theme,
+            name: "flyout-nodes-sorted-name-\(theme.rawValue)")
+    }
+
+    /// One row under the pointer: the bolt in place of its delay.
     @Test(arguments: Theme.allCases)
     func flyoutNodesHover(_ theme: Theme) throws {
         try renderFlyout(
@@ -459,7 +467,7 @@ struct MenuBarViewRenderTests {
         try renderFlyout(model, opening: .group("♻️ 自动选择"), theme, name: "flyout-nodes-urltest-pinned-\(theme.rawValue)")
     }
 
-    /// load-balance: no mark; a hovered row shows only the gauge.
+    /// load-balance: no mark; a hovered row shows only the bolt.
     @Test(arguments: Theme.allCases)
     func flyoutNodesLoadBalance(_ theme: Theme) throws {
         try renderFlyout(

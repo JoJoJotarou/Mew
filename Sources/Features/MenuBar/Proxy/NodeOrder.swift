@@ -19,35 +19,23 @@ enum NodeOrder: String, CaseIterable, Sendable, PreferenceValue {
         }
     }
 
-    var systemImage: String {
+    /// The sort button's icon: an SF Symbol, or for `.name` the drawn
+    /// `AlphabeticalSortGlyph`, since every lettered symbol turns CJK in Chinese.
+    var systemImage: String? {
         switch self {
         case .subscription: "arrow.up.arrow.down"
         case .latency: "timer"
-        case .name: "textformat.abc"
+        case .name: nil
         }
     }
 
-    /// The order as a state: the footer's, and the sort button's current order.
+    /// The order as a state: the footer's, and the sort button's tooltip and label.
     @MainActor var stateLabel: String {
         switch self {
         case .subscription: String(localized: "Default order", bundle: .module)
         case .latency: String(localized: "Sorted by delay", bundle: .module)
         case .name: String(localized: "Sorted by name", bundle: .module)
         }
-    }
-
-    /// The order as what a click does: the sort button's next order.
-    @MainActor var actionLabel: String {
-        switch self {
-        case .subscription: String(localized: "Default order", bundle: .module)
-        case .latency: String(localized: "Sort by delay", bundle: .module)
-        case .name: String(localized: "Sort by name", bundle: .module)
-        }
-    }
-
-    /// The sort button's tooltip and accessibility label: the current order and the next.
-    @MainActor var buttonLabel: String {
-        String(localized: "\(stateLabel). Next: \(next.actionLabel).", bundle: .module)
     }
 
     /// `names` in this order. Equal rows keep their subscription order.

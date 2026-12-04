@@ -31,21 +31,21 @@ struct NodeFlyoutTests {
 
     // MARK: Order
 
-    /// Each click moves on: 默认, 按延迟, 按名称, 默认. The button's words and glyph follow,
-    /// and name the order it shows and the one the next click makes.
-    @Test func theSortButtonCyclesAndNamesTheCurrentAndNextOrder() {
+    /// Each click moves on: 默认, 按延迟, 按名称, 默认. The button's words and glyph follow
+    /// and name only the order it shows; 按名称 draws its glyph (`systemImage` is nil).
+    @Test func theSortButtonCyclesAndNamesTheCurrentOrder() {
         let model = MenuBarModel(platform: .mock())
         #expect(model.nodeOrder == .subscription)
         #expect(model.nodeOrder.systemImage == "arrow.up.arrow.down")
-        #expect(model.nodeOrder.buttonLabel == "Default order. Next: Sort by delay.")
+        #expect(model.nodeOrder.stateLabel == "Default order")
         model.cycleNodeOrder()
         #expect(model.nodeOrder == .latency)
         #expect(model.nodeOrder.systemImage == "timer")
-        #expect(model.nodeOrder.buttonLabel == "Sorted by delay. Next: Sort by name.")
+        #expect(model.nodeOrder.stateLabel == "Sorted by delay")
         model.cycleNodeOrder()
         #expect(model.nodeOrder == .name)
-        #expect(model.nodeOrder.systemImage == "textformat.abc")
-        #expect(model.nodeOrder.buttonLabel == "Sorted by name. Next: Default order.")
+        #expect(model.nodeOrder.systemImage == nil)
+        #expect(model.nodeOrder.stateLabel == "Sorted by name")
         model.cycleNodeOrder()
         #expect(model.nodeOrder == .subscription)
     }
@@ -148,7 +148,7 @@ struct NodeFlyoutTests {
         #expect(silent.allSatisfy { model.latency(of: $0) == .timeout })
     }
 
-    /// The row's gauge tests that node alone, and does not pick it.
+    /// The row's bolt tests that node alone, and does not pick it.
     @Test func testingARowTestsOnlyThatNodeAndDoesNotSelectIt() async throws {
         let clock = MockClock()
         let model = MenuBarModel(platform: .mock(clock: clock))
@@ -167,7 +167,7 @@ struct NodeFlyoutTests {
         #expect(model.group(named: ai)?.selected == usNative)
     }
 
-    /// In the flyout: a hovered row shows the gauge in its delay column; a click on it
+    /// In the flyout: a hovered row shows the bolt in its delay column; a click on it
     /// tests that node and leaves the pick where it was, while a click elsewhere on the row
     /// still picks.
     @Test func theHoveredRowsGaugeTestsWithoutPicking() throws {
@@ -181,7 +181,7 @@ struct NodeFlyoutTests {
         flyout.click(at: CGPoint(x: Self.delayColumnCenter, y: row + Self.firstLineCenter))
         #expect(model.isTesting(japan))
         #expect(model.group(named: ai)?.selected == usNative)
-        // The same row, off the gauge, picks it.
+        // The same row, off the bolt, picks it.
         flyout.click(at: CGPoint(x: 120, y: row + Self.firstLineCenter))
         #expect(model.group(named: ai)?.selected == japan)
     }
@@ -327,7 +327,7 @@ struct NodeFlyoutTests {
     }
 
     /// Load-balance takes no pick: a click does nothing, and the row's hover shows only
-    /// the gauge.
+    /// the bolt.
     @Test func loadBalanceRowsAreNotClickableButCanBeTested() throws {
         let model = MenuBarModel(platform: .mock())
         model.select(hongKong, in: balanced)

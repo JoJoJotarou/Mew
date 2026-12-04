@@ -184,7 +184,8 @@ struct HeroLogicTests {
     // MARK: MapFrame
 
     @Test func mapFrameFitsEveryPointRespectsMinimumSpanAndAspectRange() {
-        let plot = CGRect(x: 0, y: 76, width: 360, height: 56)
+        let plot = CGRect(
+            x: 0, y: PanelMetrics.heroPlotTop, width: 360, height: PanelMetrics.heroHeight - PanelMetrics.heroPlotTop)
         let padding = CGSize(width: 44, height: 11)
         let inset = plot.insetBy(dx: padding.width, dy: padding.height).insetBy(dx: -0.5, dy: -0.5)
 

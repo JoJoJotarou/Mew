@@ -192,13 +192,13 @@ struct SmallSpinner: View {
 }
 
 /// A small borderless icon button, washed while under the pointer: the ↻ on a hovered
-/// subscription, the gauge on a hovered node, the buttons beside a flyout's search field.
+/// subscription, the bolt on a hovered node, the buttons beside a flyout's search field.
 /// While `isBusy` it shows the spinner and takes no click.
 struct RowActionButton: View {
-    let systemName: String
     let label: Text
     var isBusy = false
     let action: () -> Void
+    private let glyph: AnyView
     @State private var isHovered = false
     @Environment(\.isEnabled) private var isEnabled
 
@@ -206,13 +206,28 @@ struct RowActionButton: View {
     /// How far its wash reaches past the trailing text edge, so the glyph lines up with it.
     static let outset: CGFloat = 4
 
+    init(systemName: String, label: Text, isBusy: Bool = false, action: @escaping () -> Void) {
+        self.init(label: label, isBusy: isBusy, action: action) { Image(systemName: systemName) }
+    }
+
+    /// A drawn glyph, for an icon no SF Symbol shows; it takes the button's font and colour.
+    init(
+        label: Text, isBusy: Bool = false, action: @escaping () -> Void,
+        @ViewBuilder glyph: () -> some View
+    ) {
+        self.label = label
+        self.isBusy = isBusy
+        self.action = action
+        self.glyph = AnyView(glyph())
+    }
+
     var body: some View {
         Button(action: action) {
             ZStack {
                 if isBusy {
                     SmallSpinner(label: label)
                 } else {
-                    Image(systemName: systemName)
+                    glyph
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -233,6 +248,24 @@ struct RowActionButton: View {
         .onHover { isHovered = $0 }
         .accessibilityLabel(label)
         .help(label)
+    }
+}
+
+/// "A" over "Z" beside a down arrow: sorted by name. Drawn because the SF Symbols with
+/// letters (`textformat.abc`, `abc`) are localized and show 甲乙丙 in Chinese; verbatim
+/// Latin letters never change with the locale. Sized to sit with 11pt symbols.
+struct AlphabeticalSortGlyph: View {
+    var body: some View {
+        HStack(spacing: 1) {
+            VStack(spacing: -1.5) {
+                Text(verbatim: "A")
+                Text(verbatim: "Z")
+            }
+            .font(.system(size: 7, weight: .bold))
+            Image(systemName: "arrow.down")
+                .font(.system(size: 9, weight: .semibold))
+        }
+        .fixedSize()
     }
 }
 
