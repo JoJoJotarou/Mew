@@ -21,7 +21,7 @@ public struct FlyoutView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How far it slides out from the main panel as it appears.
-    static let slideDistance: CGFloat = 4
+    public static let slideDistance: CGFloat = 4
 
     /// `heightChanged` reports the flyout's laid-out height; `dismiss` closes the panel,
     /// for a submenu action that hands over to another app.
@@ -63,8 +63,6 @@ public struct FlyoutView: View {
     }
 
     public var body: some View {
-        // It starts nearer the main panel and slides away from it.
-        let slide = placement.side == .left ? Self.slideDistance : -Self.slideDistance
         #if DEBUG
             let hoveredEntryID = hoveredEntryID ?? presentation.benchmarkHoveredEntryID
         #endif
@@ -81,41 +79,67 @@ public struct FlyoutView: View {
             heightChanged(height)
         }
         .panelChrome(material: model.material, isDark: colorScheme == .dark)
-        .opacity(presentation.isShown ? 1 : 0)
-        .offset(x: presentation.isShown || reduceMotion ? 0 : slide)
+        .opacity(presentation.isShown || presentation.isHeld ? 1 : 0)
+        .offset(
+            x: Self.slide(
+                side: placement.side, isShown: presentation.isShown, isHeld: presentation.isHeld,
+                reduceMotion: reduceMotion)
+        )
         .padding(placement.windowInsets)
         .frame(maxHeight: .infinity, alignment: .top)
         .onAppear {
             withAnimation(PanelMotion.expand) { presentation.isShown = true }
         }
     }
+
+    /// How far the flyout sits from its place: nearer the main panel until it shows, so it
+    /// slides away from it as it fades in and back as it fades out. Reduce Motion keeps the
+    /// fades but drops the slide; a held flyout fades where it is.
+    static func slide(side: FlyoutPlacement.Side, isShown: Bool, isHeld: Bool, reduceMotion: Bool) -> CGFloat {
+        guard !isShown, !isHeld, !reduceMotion else { return 0 }
+        return side == .left ? slideDistance : -slideDistance
+    }
 }
 
 /// Whether a flyout shows: it fades in (and slides) as it appears, and fades out on
-/// `dismiss` before its window goes away.
+/// `dismiss` before its window goes away, unless the flyout replacing it holds it (`hold()`).
 @Observable
 public final class FlyoutPresentation {
+    /// Runs a change with the panel's motion and calls back once it has settled.
+    public typealias Animator = (_ change: () -> Void, _ settled: @escaping () -> Void) -> Void
+
+    public static let panelMotion: Animator = { change, settled in
+        withAnimation(PanelMotion.expand, change, completion: settled)
+    }
+
     var isShown: Bool
+    /// The flyout replacing this one fades in above it: its window fades it out instead,
+    /// staying opaque under the new one (`MenuBarController`), so the view stays as it is.
+    private(set) var isHeld = false
     #if DEBUG
         /// The row the panel benchmark hovers, as the list's own hover override would.
         public var benchmarkHoveredEntryID: String?
     #endif
+    @ObservationIgnored private let animator: Animator
 
-    public convenience init() {
-        self.init(isShown: false)
+    /// `animator` runs the fade that takes it away; tests settle it by hand.
+    public convenience init(animator: @escaping Animator = FlyoutPresentation.panelMotion) {
+        self.init(isShown: false, animator: animator)
     }
 
     /// Renders start shown, with no animation to wait for.
-    init(isShown: Bool) {
+    init(isShown: Bool, animator: @escaping Animator = FlyoutPresentation.panelMotion) {
         self.isShown = isShown
+        self.animator = animator
     }
 
     /// Fades the flyout out, then calls `completion`, which takes its window away.
     public func dismiss(completion: @escaping () -> Void) {
-        withAnimation(PanelMotion.expand) {
-            isShown = false
-        } completion: {
-            completion()
-        }
+        animator({ isShown = false }, completion)
+    }
+
+    /// Stops the view's own fade: called in the same turn as `dismiss`, before a frame shows.
+    public func hold() {
+        isHeld = true
     }
 }

@@ -73,6 +73,15 @@ struct MenuBarControllerTests {
     ) -> (MenuBarController, PanelPlacement) {
         let controller = MenuBarController(model: model)
         controller.showsWindows = false
+        // Off screen nothing animates: every fade settles at once.
+        controller.flyoutAnimator = { change, settled in
+            change()
+            settled()
+        }
+        controller.fadeLayer = { layer, opacity, settled in
+            layer.opacity = opacity
+            settled()
+        }
         let placement = placement(on: visible, statusItemX: statusItemX)
         controller.open(at: placement)
         settle(controller.window)
@@ -231,6 +240,149 @@ struct MenuBarControllerTests {
         #expect(second.frame == placement.windowFrame)
         #expect(controller.window.frame == main)
         #expect(first.contentView == nil)
+    }
+
+    /// Fades a test runs by hand: each change lands at once, its end waits for `settleAll()`.
+    private final class ManualFades {
+        private var pending: [() -> Void] = []
+
+        func install(on controller: MenuBarController) {
+            controller.flyoutAnimator = { [self] change, settled in
+                change()
+                pending.append(settled)
+            }
+            controller.fadeLayer = { [self] layer, opacity, settled in
+                layer.opacity = opacity
+                pending.append(settled)
+            }
+        }
+
+        /// Ends the fades running now; those they start keep running.
+        func settleRunning() {
+            let running = pending
+            pending = []
+            for finish in running { finish() }
+        }
+
+        func settleAll() {
+            while !pending.isEmpty { pending.removeFirst()() }
+        }
+    }
+
+    /// A click on another group's row swaps the flyout: the new window comes in above the
+    /// old one, whose view keeps still while its window's mask fades it out, all but where
+    /// the new one lies, which fades after; once the fades end it leaves with no content. A flyout closed
+    /// earlier (Esc, then a row) fades on its own and holds nothing.
+    @Test func aSwapFadesTheOldFlyoutUnderTheNewOne() throws {
+        let model = MenuBarModel(platform: .mock())
+        let (controller, _) = openController(model)
+        let fades = ManualFades()
+        fades.install(on: controller)
+        let old = try openFlyout(model, controller, group: "🔯 故障转移", anchor: 250)
+        let oldPresentation = try #require(controller.flyoutPresentation)
+
+        // A click closes the open list, then its row opens its own, in one turn.
+        model.panelClickBegan()
+        model.toggleDetail(.group("🤖 AI 服务"), anchor: 362)
+        let new = try #require(controller.flyoutWindow)
+        let newFrame = try #require(controller.flyoutPlacement).panelFrame
+        settle(controller.window, old, new)
+        #expect(controller.flyoutWindows == [old, new])
+        #expect(old.contentView != nil)
+        #expect(old.ignoresMouseEvents)
+        #expect(oldPresentation.isHeld)
+        let mask = try #require(controller.heldMask(of: old))
+        #expect(mask.area == newFrame)
+        #expect(mask.held == 1)
+        #expect(mask.rest == 0)
+
+        // Once the rest has faded (the new flyout is in), the held area fades under it.
+        fades.settleRunning()
+        #expect(controller.flyoutWindows == [old, new])
+        #expect(controller.heldMask(of: old)?.held == 0)
+        fades.settleAll()
+        #expect(controller.flyoutWindows == [new])
+        #expect(old.contentView == nil)
+        #expect(new.contentView != nil)
+
+        model.closeDetail()
+        settle(controller.window)
+        model.toggleDetail(.group("🔯 故障转移"), anchor: 250)
+        #expect(controller.flyoutWindows == [new, try #require(controller.flyoutWindow)])
+        #expect(controller.heldMask(of: new) == nil)
+        fades.settleAll()
+        #expect(new.contentView == nil)
+        #expect(controller.flyoutWindows.count == 1)
+    }
+
+    /// Quick clicks down the rows: each new flyout comes in on top, the one it replaced
+    /// holds under it, and older ones let go of their held area. Once the fades end, one
+    /// window is left; closing the panel mid-swap takes every window away at once.
+    @Test func rapidSwapsLeaveOneWindow() throws {
+        let model = MenuBarModel(platform: .mock())
+        let (controller, _) = openController(model)
+        let fades = ManualFades()
+        fades.install(on: controller)
+        let groups = ["🔯 故障转移", "🤖 AI 服务", "📺 流媒体", "📲 Telegram"]
+        var windows: [NSWindow] = []
+        for (index, group) in groups.enumerated() {
+            model.panelClickBegan()
+            model.toggleDetail(.group(group), anchor: 250 + CGFloat(index) * 28)
+            let window = try #require(controller.flyoutWindow)
+            windows.append(window)
+            settle(controller.window, window)
+            #expect(controller.flyoutWindows == windows)
+            if index > 0 {
+                #expect(controller.heldMask(of: windows[index - 1])?.held == 1)
+            }
+            for older in windows.dropLast(2) {
+                #expect(controller.heldMask(of: older)?.held == 0)
+            }
+        }
+        fades.settleAll()
+        #expect(controller.flyoutWindows == [windows[3]])
+        #expect(windows.dropLast().allSatisfy { $0.contentView == nil })
+
+        for (index, group) in groups.prefix(3).enumerated() {
+            model.panelClickBegan()
+            model.toggleDetail(.group(group), anchor: 250 + CGFloat(index) * 28)
+            settle(controller.window, controller.flyoutWindow)
+        }
+        #expect(controller.flyoutWindows.count == 4)
+        let open = controller.flyoutWindows
+        controller.closePanel()
+        #expect(controller.flyoutWindows.isEmpty)
+        #expect(open.allSatisfy { $0.contentView == nil })
+        // Fades that end after the panel closed find nothing left to take away.
+        fades.settleAll()
+        #expect(controller.flyoutWindows.isEmpty)
+    }
+
+    /// Reduce Motion drops the slide but keeps the fades: a swap still holds the old
+    /// flyout under the new one and fades it out, no cut; neither flyout moves.
+    @Test func reduceMotionSwapsWithAFadeButNoSlide() throws {
+        let model = MenuBarModel(platform: .mock())
+        let (controller, _) = openController(model)
+        let fades = ManualFades()
+        fades.install(on: controller)
+        let old = try openFlyout(model, controller, group: "🔯 故障转移", anchor: 250)
+        model.panelClickBegan()
+        model.toggleDetail(.group("🤖 AI 服务"), anchor: 362)
+        let new = try #require(controller.flyoutWindow)
+        #expect(controller.flyoutWindows == [old, new])
+        #expect(controller.heldMask(of: old)?.held == 1)
+        #expect(old.contentView != nil)
+        fades.settleAll()
+        #expect(controller.flyoutWindows == [new])
+        #expect(old.contentView == nil)
+
+        for side in [FlyoutPlacement.Side.left, .right] {
+            for isHeld in [false, true] {
+                #expect(FlyoutView.slide(side: side, isShown: false, isHeld: isHeld, reduceMotion: true) == 0)
+            }
+            #expect(FlyoutView.slide(side: side, isShown: false, isHeld: false, reduceMotion: false) != 0)
+            #expect(FlyoutView.slide(side: side, isShown: true, isHeld: false, reduceMotion: false) == 0)
+        }
     }
 
     /// Every flyout gets a window of its own, and however it closes - on its own, by a swap

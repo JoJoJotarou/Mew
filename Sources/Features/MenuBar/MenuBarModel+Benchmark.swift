@@ -21,6 +21,13 @@
             toggleDetail(detail, anchor: anchor)
         }
 
+        /// What a click on `detail`'s row in the panel does: the click closes the open list,
+        /// then the row's button opens its own; another list's row swaps the flyout.
+        public func benchmarkClick(_ detail: Detail, anchor: CGFloat) {
+            panelClickBegan()
+            toggleDetail(detail, anchor: anchor)
+        }
+
         public func benchmarkClose() {
             closeDetail()
         }

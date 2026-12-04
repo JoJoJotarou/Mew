@@ -22,6 +22,17 @@ struct MainApp: App {
                 }
                 return
             }
+            // scripts/dev/bench-panel.sh swap: films a flyout swap; quits when done.
+            if ProcessInfo.processInfo.environment[PanelBenchmark.environmentKey] == FlyoutSwapCapture.environmentValue
+            {
+                let model = AppModel(services: .mock(platform: .mock()))
+                let capture = FlyoutSwapCapture(model: model.menuBar, stopwatch: LiveClock.make())
+                _model = State(initialValue: model)
+                appDelegate.onLaunch = {
+                    Task { await capture.run() }
+                }
+                return
+            }
         #endif
         let model = AppModel(services: makeServices())
         // Built here, installed after launch: the status item is a system side effect.
