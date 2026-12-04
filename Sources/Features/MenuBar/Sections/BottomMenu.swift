@@ -217,7 +217,10 @@ enum PanelAction: Hashable, CaseIterable {
         }
     }
 
-    var icon: String {
+    /// The row's symbol; nil where no symbol clearly says what the row does. As in a macOS
+    /// menu, a group of rows has symbols on all of them or on none, and a row without one
+    /// keeps its title where the others' start.
+    var icon: String? {
         switch self {
         case .copyProxyCommand: "terminal"
         case .updateAllSubscriptions: "arrow.clockwise"
@@ -225,11 +228,7 @@ enum PanelAction: Hashable, CaseIterable {
         case .manageSubscriptions: "list.bullet"
         case .closeAllConnections: "xmark.circle"
         case .restartCore: "arrow.clockwise"
-        case .updateGeoData: "globe.asia.australia"
-        case .updateRuleProviders: "checklist"
-        case .updateProxyProviders: "server.rack"
-        case .clearDNSCache: "eraser"
-        case .clearFakeIPCache: "eraser.line.dashed"
+        case .updateGeoData, .updateRuleProviders, .updateProxyProviders, .clearDNSCache, .clearFakeIPCache: nil
         case .openLogsFolder: "folder"
         }
     }
@@ -270,8 +269,11 @@ struct ActionRow: View {
             ListRow {
                 if isConfirmingCopy {
                     RowIcon(systemName: "checkmark", color: .accentColor, leadsTheColumn: alignsIconToGutter)
+                } else if let icon = action.icon {
+                    RowIcon(systemName: icon, leadsTheColumn: alignsIconToGutter)
                 } else {
-                    RowIcon(systemName: action.icon, leadsTheColumn: alignsIconToGutter)
+                    // Holds the column open: an empty one would drop out of the row's stack.
+                    Color.clear.frame(height: 1)
                 }
             } title: {
                 Group {
@@ -282,9 +284,14 @@ struct ActionRow: View {
                     }
                 }
                 .font(PanelFont.row)
-            } value: {
+            }
+            // At the trailing gutter, where a macOS menu ends a shortcut, not inside the
+            // accessory column the panel's rows keep for a chevron.
+            .overlay(alignment: .trailing) {
                 if let updatedAgo {
                     SubscriptionText.ago(updatedAgo)
+                        .font(PanelFont.detail)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

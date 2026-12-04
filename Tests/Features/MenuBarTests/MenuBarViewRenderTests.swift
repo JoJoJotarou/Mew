@@ -386,7 +386,8 @@ struct MenuBarViewRenderTests {
     /// A flyout's lines all start at the gutter: an action row lays its glyph at the
     /// column's leading edge, its ink level with a subscription entry's name and usage
     /// ring, which have no column before them; its title still starts at `titleInset`,
-    /// the same place on every action row of the flyout.
+    /// the same place on every action row of the flyout, with a glyph or without one. An
+    /// update row's time ends at the trailing gutter, as a menu's shortcut does.
     @Test func aFlyoutsActionIconsStartWhereItsNamesStart() throws {
         let model = makeModel()
         let gutter = PanelMetrics.gutter
@@ -415,12 +416,18 @@ struct MenuBarViewRenderTests {
             .background(Color.white)
             .environment(\.colorScheme, .light)
             let bitmap = try rasterize(row, size: rowSize, appearance: .aqua)
-            let iconStart = leftmostInk(in: bitmap, height: rowSize.height)
-            #expect(abs(iconStart - namesStart) <= 1, "\(action): \(iconStart) against \(namesStart)")
+            if action.icon != nil {
+                let iconStart = leftmostInk(in: bitmap, height: rowSize.height)
+                #expect(abs(iconStart - namesStart) <= 1, "\(action): \(iconStart) against \(namesStart)")
+            }
             let titleStart = leftmostInk(
                 in: bitmap, height: rowSize.height, past: gutter + PanelMetrics.iconColumn + 4)
             #expect(
                 abs(titleStart - (gutter + PanelMetrics.titleInset)) <= 0.5, "\(action) title: \(titleStart)")
+            if action == .updateGeoData {
+                let timeEnd = rightmostInk(in: bitmap, height: rowSize.height)
+                #expect(abs(timeEnd - (rowSize.width - gutter)) <= 1.5, "time ends at \(timeEnd)")
+            }
         }
     }
 
@@ -1215,6 +1222,18 @@ struct MenuBarViewRenderTests {
             let column = CGRect(x: CGFloat(x) / 2, y: 0, width: 0.5, height: height)
             if inkPixels(in: bitmap, rect: column) > 0 { return CGFloat(x) / 2 }
             x += 1
+        }
+        return -1
+    }
+
+    /// The rightmost ink column of `height` points, in points (its right edge); -1 when
+    /// the band holds no ink.
+    private func rightmostInk(in bitmap: NSBitmapImageRep, height: CGFloat) -> CGFloat {
+        var x = bitmap.pixelsWide - 1
+        while x >= 0 {
+            let column = CGRect(x: CGFloat(x) / 2, y: 0, width: 0.5, height: height)
+            if inkPixels(in: bitmap, rect: column) > 0 { return CGFloat(x + 1) / 2 }
+            x -= 1
         }
         return -1
     }
