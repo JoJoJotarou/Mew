@@ -412,8 +412,7 @@ enum HeroHeadline: Equatable {
             }
         }
         if parts.isEmpty, !top.isDirect, case .measured(let measured) = model.exitLocation(of: top.name) {
-            parts.append(
-                .text(String(localized: "\(measured.placeName) data center · \(measured.ip)", bundle: .module)))
+            parts.append(.text("\(measured.placeName) · \(measured.ip)"))
         }
         return .exits(title: topName, share: percent(top.share), subtitle: parts)
     }
@@ -453,27 +452,24 @@ enum HeroHeadline: Equatable {
         case .measured(let measured):
             let country = Places.countryName(measured.ipCountry)
             if measured.contradictsName {
-                let title = String(localized: "Measured in \(country)", bundle: .module)
-                let coloDetail =
+                let title = String(localized: "Exits in \(country)", bundle: .module)
+                let detail =
                     measured.ipAndColoDiffer
-                    ? String(localized: "\(country) IP · \(measured.placeName) data center", bundle: .module)
-                    : String(localized: "\(measured.placeName) data center · \(measured.ip)", bundle: .module)
-                return .exits(title: title, subtitle: join([viaNote, coloDetail]))
+                    ? String(localized: "Routed via \(measured.placeName) · \(measured.ip)", bundle: .module)
+                    : String(localized: "Exit IP \(measured.ip)", bundle: .module)
+                return .exits(title: title, subtitle: join([viaNote, detail]))
             }
             if measured.ipAndColoDiffer {
-                let title = String(localized: "\(country) IP · \(measured.placeName) data center", bundle: .module)
-                let detail = String(localized: "Websites see \(country) · \(measured.ip)", bundle: .module)
+                let title = String(localized: "Websites see \(country)", bundle: .module)
+                let detail = String(localized: "Routed via \(measured.placeName) · \(measured.ip)", bundle: .module)
                 return .exits(title: title, subtitle: join([viaNote, detail]))
             }
             if measured.hasSeveralExits {
                 let title = String(localized: "\(measured.placeName) · Multiple exits", bundle: .module)
-                let detail = String(localized: "Load-balanced · \(measured.ip)", bundle: .module)
+                let detail = String(localized: "Load-balanced", bundle: .module)
                 return .exits(title: title, subtitle: join([viaNote, detail]))
             }
-            let title =
-                measured.placeName == country
-                ? String(localized: "\(measured.placeName) data center", bundle: .module)
-                : "\(measured.placeName) · \(country)"
+            let title = measured.placeName == country ? country : "\(measured.placeName) · \(country)"
             let detail = String(localized: "Exit IP \(measured.ip)", bundle: .module)
             return .exits(title: title, subtitle: join([viaNote, detail]))
 
@@ -492,12 +488,13 @@ enum HeroHeadline: Equatable {
                 } else {
                     String(localized: "Unverified exit", bundle: .module)
                 }
-            let reason =
-                switch approximation.reason {
-                case .failed:
-                    String(localized: "Probe failed · Location estimated", bundle: .module)
-                case .notProbed:
-                    String(localized: "Not probed yet · Location estimated", bundle: .module)
+            // Says where the guess comes from; with no guess the title already says unmeasured.
+            let reason: String? =
+                switch (approximation.reason, guessedPlace != nil) {
+                case (.failed, true): String(localized: "Couldn't measure · Guessed from the name", bundle: .module)
+                case (.failed, false): String(localized: "Couldn't measure", bundle: .module)
+                case (.notProbed, true): String(localized: "Not measured yet · Guessed from the name", bundle: .module)
+                case (.notProbed, false): nil
                 }
             return .exits(title: title, subtitle: join([viaNote, reason]))
         }
@@ -508,17 +505,17 @@ enum HeroHeadline: Equatable {
         case .measured(let measured):
             let country = Places.countryName(measured.ipCountry)
             if measured.contradictsName {
-                return String(localized: "Measured in \(country)", bundle: .module)
+                return String(localized: "Exits in \(country)", bundle: .module)
             }
             if measured.ipAndColoDiffer {
-                return String(localized: "\(country) IP · \(measured.placeName) data center", bundle: .module)
+                return String(localized: "Websites see \(country)", bundle: .module)
             }
             if measured.hasSeveralExits {
                 return String(localized: "Multiple exits", bundle: .module)
             }
             return nil
         case .approximate:
-            return String(localized: "Approximate location", bundle: .module)
+            return String(localized: "Location not measured", bundle: .module)
         }
     }
 

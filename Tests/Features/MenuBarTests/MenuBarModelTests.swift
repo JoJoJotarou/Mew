@@ -230,20 +230,20 @@ struct MenuBarModelTests {
         model.mode = .global
         #expect(
             HeroHeadline.resolve(for: model)
-                == .exits(title: "Hong Kong data center", subtitle: [.text("Exit IP 203.0.113.18")]))
+                == .exits(title: "Hong Kong", subtitle: [.text("Exit IP 203.0.113.18")]))
 
         model.selectGlobal(koreaMisnamed)
         #expect(
             HeroHeadline.resolve(for: model)
-                == .exits(title: "Measured in Japan", subtitle: [.text("Tokyo data center · 192.0.2.44")])
+                == .exits(title: "Exits in Japan", subtitle: [.text("Exit IP 192.0.2.44")])
         )
 
         model.selectGlobal(usNative)
         #expect(
             HeroHeadline.resolve(for: model)
                 == .exits(
-                    title: "United States IP · Singapore data center",
-                    subtitle: [.text("Websites see United States · 198.51.100.7")]
+                    title: "Websites see United States",
+                    subtitle: [.text("Routed via Singapore · 198.51.100.7")]
                 )
         )
 
@@ -251,7 +251,7 @@ struct MenuBarModelTests {
         #expect(model.mapRoutes.first?.style == .approximate)
         #expect(
             HeroHeadline.resolve(for: model)
-                == .exits(title: "Near Japan", subtitle: [.text("Probe failed · Location estimated")])
+                == .exits(title: "Near Japan", subtitle: [.text("Couldn't measure · Guessed from the name")])
         )
 
         model.selectGlobal("落地 · 我的 VPS")

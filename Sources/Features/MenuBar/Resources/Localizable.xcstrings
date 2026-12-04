@@ -1,54 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ data center" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ data center"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@机房"
-          }
-        }
-      }
-    },
-    "%@ data center · %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ data center · %2$@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@机房 · %2$@"
-          }
-        }
-      }
-    },
-    "%@ IP · %@ data center" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ IP · %2$@ data center"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ IP · %2$@机房"
-          }
-        }
-      }
-    },
     "%@ left" : {
       "localizations" : {
         "zh-Hans" : {
@@ -64,13 +16,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ · Multiple exits"
+            "value" : "%@ · 多个出口"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ · 多出口"
+            "value" : "%@ · 多个出口"
           }
         }
       }
@@ -153,16 +105,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "外观"
-          }
-        }
-      }
-    },
-    "Approximate location" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "位置估算"
           }
         }
       }
@@ -257,6 +199,26 @@
         }
       }
     },
+    "Couldn't measure" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测不到出口"
+          }
+        }
+      }
+    },
+    "Couldn't measure · Guessed from the name" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测不到出口 · 按节点名推测"
+          }
+        }
+      }
+    },
     "Curve" : {
       "localizations" : {
         "zh-Hans" : {
@@ -313,6 +275,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "出口 IP %@"
+          }
+        }
+      }
+    },
+    "Exits in %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实际出口在%@"
           }
         }
       }
@@ -465,12 +437,22 @@
         }
       }
     },
-    "Load-balanced · %@" : {
+    "Load-balanced" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "负载均衡 · %@"
+            "value" : "负载均衡"
+          }
+        }
+      }
+    },
+    "Location not measured" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置未实测"
           }
         }
       }
@@ -505,16 +487,6 @@
         }
       }
     },
-    "Measured in %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "实测在%@"
-          }
-        }
-      }
-    },
     "Mirrored Pulse" : {
       "localizations" : {
         "zh-Hans" : {
@@ -530,7 +502,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "多出口"
+            "value" : "多个出口"
           }
         }
       }
@@ -540,7 +512,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "约在%@"
+            "value" : "可能在%@"
           }
         }
       }
@@ -585,12 +557,12 @@
         }
       }
     },
-    "Not probed yet · Location estimated" : {
+    "Not measured yet · Guessed from the name" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚未探测 · 位置为估算"
+            "value" : "还没实测 · 按节点名推测"
           }
         }
       }
@@ -655,16 +627,6 @@
         }
       }
     },
-    "Probe failed · Location estimated" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "探测未通 · 位置为估算"
-          }
-        }
-      }
-    },
     "Prototype State" : {
       "localizations" : {
         "zh-Hans" : {
@@ -721,6 +683,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重启内核"
+          }
+        }
+      }
+    },
+    "Routed via %@ · %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "线路经%1$@ · %2$@"
           }
         }
       }
@@ -995,6 +967,16 @@
         }
       }
     },
+    "Websites see %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网站看到%@"
+          }
+        }
+      }
+    },
     "via" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1011,22 +993,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "经 %@"
-          }
-        }
-      }
-    },
-    "Websites see %@ · %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Websites see %1$@ · %2$@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "网站识别为%1$@ · %2$@"
           }
         }
       }
