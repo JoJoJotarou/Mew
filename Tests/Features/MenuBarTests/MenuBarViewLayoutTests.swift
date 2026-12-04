@@ -456,8 +456,11 @@ struct FlyoutLayoutTests {
         let detail = MenuBarModel.Detail.group("🤖 AI 服务")
         model.toggleDetail(detail, anchor: 0)
         let cap = TestScreen.thirteenInch.cap
+        // The cap cuts into the list: it takes the whole rows that fit under it.
+        let capped = DetailList.height(of: detail, in: model, cappedAt: cap)
+        #expect(capped < cap)
         let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: cap)
-        #expect(flyout.reports.last == cap)
+        #expect(flyout.reports.last == capped)
         let windowFrame = flyout.window.frame
         let chrome =
             DetailList.topPadding + MemberSearchField.height + MemberSearchField.bottomSpacing
@@ -471,8 +474,27 @@ struct FlyoutLayoutTests {
         #expect(flyout.reports.last == chrome + PanelMetrics.twoLineRowHeight)
         model.memberQuery = ""
         flyout.settle()
-        #expect(flyout.reports.last == cap)
+        #expect(flyout.reports.last == capped)
         #expect(flyout.window.frame == windowFrame)
+    }
+
+    /// A list longer than the cap scrolls in whole rows: at rest the last row it shows is
+    /// whole, so the footer's divider never slices one through.
+    @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global])
+    func aCappedListShowsWholeRows(_ detail: MenuBarModel.Detail) throws {
+        let model = MenuBarModel(platform: .mock())
+        let cap = TestScreen.thirteenInch.cap
+        let height = DetailList.height(of: detail, in: model, cappedAt: cap)
+        #expect(height < DetailList.height(of: detail, in: model), "the list has to overflow the cap")
+        #expect(height < cap)
+        #expect(cap - height < PanelMetrics.twoLineRowHeight)
+        let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: cap)
+        #expect(flyout.reports.last == height)
+        // The clip holds the room under the divider, then whole rows only.
+        let viewport = try #require(flyout.scrollViews.first).contentView.bounds.height
+        let rows = (viewport - DetailList.dividerSpacing) / PanelMetrics.twoLineRowHeight
+        #expect(rows >= 1)
+        #expect(abs(rows - rows.rounded()) <= 0.01, "\(viewport) for \(rows) rows")
     }
 
     /// Opening a group's flyout scrolls so the selected member sits near the top third of
@@ -552,7 +574,7 @@ final class FlyoutHarness {
         placement = FlyoutPlacement(
             mainPanelFrame: NSRect(x: 1000, y: 4000 - 500, width: PanelMetrics.width, height: 500),
             rowTop: 3800,
-            contentHeight: DetailList.height(of: detail, in: model),
+            contentHeight: DetailList.height(of: detail, in: model, cappedAt: maxHeight),
             maxHeight: maxHeight,
             visibleFrame: visible
         )

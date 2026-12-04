@@ -220,6 +220,10 @@ struct ActionRow: View {
     let dismiss: () -> Void
     /// Closes the panel and opens Settings.
     let openSettings: () -> Void
+    /// In a flyout, whose rows all start their lines at the gutter: the icon then sits at
+    /// the leading edge of its column, its ink level with the flyout's names, rather than
+    /// centred in the column as on the panel's own rows.
+    var alignsIconToGutter = false
 
     var body: some View {
         Button {
@@ -227,7 +231,7 @@ struct ActionRow: View {
             perform()
         } label: {
             ListRow {
-                RowIcon(systemName: action.icon)
+                RowIcon(systemName: action.icon, leadsTheColumn: alignsIconToGutter)
             } title: {
                 action.title.font(PanelFont.row)
             }

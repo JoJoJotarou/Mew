@@ -30,8 +30,9 @@ public struct FlyoutPlacement: Equatable, Sendable {
     public let windowInsets: EdgeInsets
 
     /// `mainPanelFrame` is the main panel's shape on screen; `rowTop` the top of the row
-    /// that opened the flyout; `contentHeight` the flyout's full list (`contentHeight(of:in:)`);
-    /// `maxHeight` the main panel's cap on this screen.
+    /// that opened the flyout; `contentHeight` the flyout's list, already shrunk to whole
+    /// rows when the cap cuts into it (`contentHeight(of:in:cappedAt:)`); `maxHeight` the
+    /// main panel's cap on this screen, which no flyout may exceed.
     public init(
         mainPanelFrame: NSRect,
         rowTop: CGFloat,
@@ -76,9 +77,13 @@ public struct FlyoutPlacement: Equatable, Sendable {
         )
     }
 
-    /// A second-level list's full height in a flyout, before any search narrows it.
+    /// A second-level list's height in a flyout, before any search narrows it: the list's
+    /// own, or the cap shrunk to whole rows (`DetailList.height(of:in:cappedAt:)`), so no
+    /// row is cut at rest and the window is sized to exactly what the list takes.
     @MainActor
-    public static func contentHeight(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> CGFloat {
-        DetailList.height(of: detail, in: model)
+    public static func contentHeight(of detail: MenuBarModel.Detail, in model: MenuBarModel, cappedAt cap: CGFloat)
+        -> CGFloat
+    {
+        DetailList.height(of: detail, in: model, cappedAt: cap)
     }
 }

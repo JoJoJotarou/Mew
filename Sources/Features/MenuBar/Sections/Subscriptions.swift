@@ -127,10 +127,11 @@ struct SubscriptionEntryActions {
 /// The first line is the name; at its end a spinner while it updates, or under the
 /// pointer a ↻ that updates just this subscription (it sits over the row, so its click
 /// never switches). The second line: the usage ring and the quota, then the plan's end;
-/// at its end when it last updated, or "Update failed" in red with the reason in its
-/// tooltip. No badges: a plan near or past its end colours its date, little traffic left
-/// colours the ring (orange, red). The current subscription has the accent highlight and
-/// its name in the emphasis weight. A click switches to it.
+/// or "No usage info" when the provider sends none; at its end when it last updated, or
+/// "Update failed" in red with the reason in its tooltip. No badges: a plan near or past
+/// its end colours its date, little traffic left colours the ring (orange, red). The
+/// current subscription has the accent highlight and its name in the emphasis weight. A
+/// click switches to it.
 struct SubscriptionEntry: View, Equatable {
     let subscription: Subscription
     let isCurrent: Bool
@@ -200,7 +201,8 @@ struct SubscriptionEntry: View, Equatable {
         .help(Text(verbatim: subscription.name))
     }
 
-    /// The ring, the quota and the plan's end; nothing when the provider sends no usage.
+    /// The ring, the quota and the plan's end; when the provider sends no usage, the
+    /// words saying so in the ring's and the quota's place.
     @ViewBuilder private var usage: some View {
         if let usage = subscription.usage {
             HStack(spacing: 5) {
@@ -209,12 +211,20 @@ struct SubscriptionEntry: View, Equatable {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
+        } else {
+            Text("No usage info", bundle: .module)
+                .foregroundStyle(.tertiary)
         }
     }
 
-    /// "Expires 12-31", in the alert's colour when the plan is near or past its end.
+    /// "Expires 12-31", or "Expired 12-02" once the plan has ended, in the alert's colour
+    /// when the plan is near or past its end.
     private func expiry(_ usage: Subscription.Usage) -> Text {
-        let text = Text("Expires \(usage.expiryDate)", bundle: .module)
+        let text =
+            switch SubscriptionText.Expiry(alert: expiryAlert) {
+            case .runs: Text("Expires \(usage.expiryDate)", bundle: .module)
+            case .ended: Text("Expired \(usage.expiryDate)", bundle: .module)
+            }
         guard let expiryAlert else { return text }
         return text.foregroundStyle(expiryAlert.color)
     }
@@ -257,6 +267,17 @@ struct UsageRing: View {
 
 /// How the panel words a subscription's numbers and times.
 enum SubscriptionText {
+    /// The words that end a plan's second line: "Expires 12-31" while it runs, "Expired
+    /// 12-02" once it has ended. Both stay in the alert's colour.
+    enum Expiry: Equatable {
+        case runs
+        case ended
+
+        init(alert: SubscriptionAlert?) {
+            self = alert == .critical ? .ended : .runs
+        }
+    }
+
     /// "1.9 / 60 GB".
     static func usage(_ usage: Subscription.Usage) -> String {
         "\(gigabytes(usage.usedGigabytes)) / \(gigabytes(usage.totalGigabytes)) GB"

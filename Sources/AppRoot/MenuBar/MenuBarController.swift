@@ -228,7 +228,7 @@ public final class MenuBarController: NSObject {
             placement: FlyoutPlacement(
                 mainPanelFrame: main,
                 rowTop: main.maxY - model.detailAnchor,
-                contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model),
+                contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model, cappedAt: placement.maxPanelHeight),
                 maxHeight: placement.maxPanelHeight,
                 visibleFrame: placement.visibleFrame
             )

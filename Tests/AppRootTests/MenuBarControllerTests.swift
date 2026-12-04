@@ -168,7 +168,9 @@ struct MenuBarControllerTests {
             #expect(flyout.panelFrame.maxX == main.minX + insets.left - PanelMetrics.flyoutGap)
         }
         #expect(flyout.panelFrame.maxY - DetailList.firstRowTop == mainTop - 300)
-        #expect(flyout.panelFrame.height == FlyoutPlacement.contentHeight(of: .subscriptions, in: model))
+        #expect(
+            flyout.panelFrame.height
+                == FlyoutPlacement.contentHeight(of: .subscriptions, in: model, cappedAt: placement.maxPanelHeight))
         #expect(flyout.panelFrame.height < placement.maxPanelHeight)
     }
 
@@ -182,7 +184,10 @@ struct MenuBarControllerTests {
         let window = try openFlyout(model, controller)
         let frame = window.frame
         let full = try #require(controller.flyoutFrameInWindow)
-        #expect(full.height == 664)
+        // The 13" cap cuts into the list: it takes the whole rows that fit under it.
+        let capped = FlyoutPlacement.contentHeight(of: .group("🤖 AI 服务"), in: model, cappedAt: 664)
+        #expect(capped < 664)
+        #expect(full.height == capped)
 
         let japan = "🇯🇵【亚洲】日本01丨直连"
         model.select(japan, in: "🤖 AI 服务")

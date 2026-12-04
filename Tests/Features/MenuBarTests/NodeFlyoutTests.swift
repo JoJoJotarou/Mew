@@ -354,10 +354,14 @@ struct NodeFlyoutTests {
         model.toggleDetail(detail, anchor: 0)
         let cap = TestScreen.thirteenInch.cap
         let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: cap)
+        // The cap cuts into the list, which then shows whole rows only.
+        let height = DetailList.height(of: detail, in: model, cappedAt: cap)
+        #expect(height < cap)
+        #expect(cap - height < PanelMetrics.twoLineRowHeight)
         let scroll = try #require(flyout.scrollViews.first)
         let document = try #require(scroll.documentView)
         #expect(document.frame.height > scroll.contentView.bounds.height + 200, "the list scrolls")
-        let footerTop = cap - DetailList.bottomPadding - NodeFooterView.height
+        let footerTop = height - DetailList.bottomPadding - NodeFooterView.height
         let divider = footerTop - DetailList.dividerSpacing - 1
         let listBefore = flyout.frame(of: scroll)
         #expect(abs(listBefore.maxY - divider) <= 0.5)
@@ -367,7 +371,7 @@ struct NodeFlyoutTests {
             flyout.settle()
             #expect(flyout.frame(of: scroll) == listBefore)
         }
-        #expect(flyout.reports.allSatisfy { $0 == cap })
+        #expect(flyout.reports.allSatisfy { $0 == height })
     }
 
     // MARK: Rows

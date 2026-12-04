@@ -41,7 +41,7 @@ struct DetailList: View {
         let footer = model.footer(for: detail)
         let layout = Layout(of: detail, hasFooter: footer != nil)
         let itemCount = detail.listsNodes ? names.count : Self.itemCount(of: detail, in: model)
-        let height = min(layout.height(itemCount: itemCount), maxHeight)
+        let height = layout.height(itemCount: itemCount, cappedAt: maxHeight)
         let viewport = height - layout.head - layout.tail
         let selected = isSearching ? nil : selectedIndex(names: names)
         VStack(spacing: 0) {
@@ -103,21 +103,36 @@ struct DetailList: View {
     {
         guard let selectedIndex else { return 0 }
         let wanted = CGFloat(selectedIndex) * itemHeight - viewport * selectionTopFraction
-        return min(max(wanted, 0), max(document - viewport, 0))
+        // On a row boundary: a capped list is a whole number of rows tall, so its last
+        // visible row then ends at the divider instead of being cut.
+        let onRowBoundary = (wanted / itemHeight).rounded() * itemHeight
+        return min(max(onRowBoundary, 0), max(document - viewport, 0))
     }
 
     /// The list's height with nothing filtered; past the cap its items scroll.
     static func height(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> CGFloat {
-        let items: Int
+        Layout(of: detail, hasFooter: model.footer(for: detail) != nil).height(
+            itemCount: rowCount(of: detail, in: model))
+    }
+
+    /// A flyout's height on this screen: its list's own, or less than the cap, shrunk to
+    /// whole rows so the rows at rest are never cut by the footer's divider. The first row
+    /// keeps its place under the flyout's top either way.
+    static func height(of detail: MenuBarModel.Detail, in model: MenuBarModel, cappedAt cap: CGFloat) -> CGFloat {
+        Layout(of: detail, hasFooter: model.footer(for: detail) != nil)
+            .height(itemCount: rowCount(of: detail, in: model), cappedAt: cap)
+    }
+
+    /// The rows the list shows with nothing filtered.
+    private static func rowCount(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> Int {
         switch detail {
         case .group(let name):
-            items = model.group(named: name).map { model.selectableMembers(of: $0).count } ?? 0
+            model.group(named: name).map { model.selectableMembers(of: $0).count } ?? 0
         case .global:
-            items = model.globalMembers().count
+            model.globalMembers().count
         case .subscriptions, .menu:
-            items = itemCount(of: detail, in: model)
+            itemCount(of: detail, in: model)
         }
-        return Layout(of: detail, hasFooter: model.footer(for: detail) != nil).height(itemCount: items)
     }
 
     private static func itemCount(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> Int {
@@ -165,6 +180,17 @@ struct DetailList: View {
             // An empty list still shows one row: "No matching nodes".
             head + contentTop + CGFloat(max(itemCount, 1)) * itemHeight + contentBottom + tail
         }
+
+        /// The height on a screen: the whole list, or the cap with the scrolling part cut
+        /// back to whole rows, so a row is never sliced through at rest. The room under the
+        /// divider (or the flyout's top padding) stays in front of the rows, where it is at
+        /// rest, so only whole rows fit after it.
+        func height(itemCount: Int, cappedAt cap: CGFloat) -> CGFloat {
+            let full = height(itemCount: itemCount)
+            guard full > cap else { return full }
+            let rows = max(1, ((cap - head - tail - contentTop) / itemHeight).rounded(.down))
+            return head + contentTop + rows * itemHeight + tail
+        }
     }
 
     @ViewBuilder private func rows(names: [String], viewport: CGFloat, layout: Layout, selectedIndex: Int?)
@@ -194,7 +220,8 @@ struct DetailList: View {
 
     private func actions(_ actions: [PanelAction]) -> some View {
         ForEach(actions, id: \.self) { action in
-            ActionRow(model: model, action: action, dismiss: dismiss, openSettings: openSettings)
+            ActionRow(
+                model: model, action: action, dismiss: dismiss, openSettings: openSettings, alignsIconToGutter: true)
         }
     }
 }

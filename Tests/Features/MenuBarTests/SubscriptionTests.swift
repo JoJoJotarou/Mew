@@ -41,8 +41,8 @@ struct SubscriptionTests {
     }
 
     /// The flyout colours a plan's end and its ring with the badge's thresholds: its date
-    /// orange within 7 days and red once it ended; its ring orange at 10% left or less and
-    /// red with nothing left.
+    /// orange within 7 days, red once it ended and then worded "Expired"; its ring orange
+    /// at 10% left or less and red with nothing left.
     @Test func alertsUseTheBadgeThresholds() throws {
         func usage(_ subscription: Subscription) throws -> Subscription.Usage { try #require(subscription.usage) }
         #expect(try usage(subscription()).expiryAlert(now: .zero) == nil)
@@ -57,6 +57,20 @@ struct SubscriptionTests {
         #expect(try usage(subscription(used: 100)).trafficAlert == .critical)
         #expect(try usage(subscription(used: 120)).trafficAlert == .critical)
         #expect(try abs(usage(subscription(used: 38.2)).fractionUsed - 0.382) < 1e-9)
+    }
+
+    /// A plan still running reads "Expires 12-31"; once it has ended the same red date
+    /// reads "Expired 12-02".
+    @Test func anEndedPlanIsWordedExpired() throws {
+        func wording(_ subscription: Subscription, now: Duration = .zero) throws -> SubscriptionText.Expiry {
+            SubscriptionText.Expiry(alert: try #require(subscription.usage).expiryAlert(now: now))
+        }
+        #expect(try wording(subscription()) == .runs)
+        #expect(try wording(subscription(expiresIn: day * 7)) == .runs)
+        #expect(try wording(subscription(expiresIn: .seconds(1))) == .runs)
+        #expect(try wording(subscription(expiresIn: .zero)) == .ended)
+        #expect(try wording(subscription(), now: day * 31) == .ended)
+        #expect(SubscriptionText.Expiry(alert: nil) == .runs)
     }
 
     /// The prototype's subscriptions show every state: healthy (current), failed, updating,

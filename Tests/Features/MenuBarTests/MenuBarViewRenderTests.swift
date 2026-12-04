@@ -383,6 +383,47 @@ struct MenuBarViewRenderTests {
         }
     }
 
+    /// A flyout's lines all start at the gutter: an action row lays its glyph at the
+    /// column's leading edge, its ink level with a subscription entry's name and usage
+    /// ring, which have no column before them; its title still starts at `titleInset`,
+    /// the same place on every action row of the flyout.
+    @Test func aFlyoutsActionIconsStartWhereItsNamesStart() throws {
+        let model = makeModel()
+        let gutter = PanelMetrics.gutter
+        let entrySize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
+        let entry = SubscriptionEntry(
+            subscription: Subscription(
+                name: "机场 A", updatedAt: .seconds(-180), failure: nil,
+                usage: .init(
+                    usedGigabytes: 38.2, totalGigabytes: 200, expiresAt: .seconds(28 * 86_400),
+                    expiryDate: "12-31")),
+            isCurrent: false, ago: .justNow, actions: SubscriptionEntryActions(model: model))
+        let entryBitmap = try rasterize(
+            entry.frame(width: entrySize.width, height: entrySize.height)
+                .background(Color.white)
+                .environment(\.colorScheme, .light),
+            size: entrySize, appearance: .aqua)
+        let namesStart = leftmostInk(in: entryBitmap, height: entrySize.height)
+        #expect(namesStart == gutter, "the entry's ring and name start at the gutter: \(namesStart)")
+
+        let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.rowHeight)
+        for action in PanelAction.subscriptionActions + PanelSubmenu.core.actions {
+            let row = ActionRow(
+                model: model, action: action, dismiss: {}, openSettings: {}, alignsIconToGutter: true
+            )
+            .frame(width: rowSize.width, height: rowSize.height)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+            let bitmap = try rasterize(row, size: rowSize, appearance: .aqua)
+            let iconStart = leftmostInk(in: bitmap, height: rowSize.height)
+            #expect(abs(iconStart - namesStart) <= 1, "\(action): \(iconStart) against \(namesStart)")
+            let titleStart = leftmostInk(
+                in: bitmap, height: rowSize.height, past: gutter + PanelMetrics.iconColumn + 4)
+            #expect(
+                abs(titleStart - (gutter + PanelMetrics.titleInset)) <= 0.5, "\(action) title: \(titleStart)")
+        }
+    }
+
     /// A node row's second line is drawn from the data: its type, and UDP when it relays
     /// it (more ink, the first line unchanged); DIRECT draws no second line.
     @Test func aNodeRowDrawsItsTypeAndUDPOnTheSecondLine() throws {
@@ -946,7 +987,8 @@ struct MenuBarViewRenderTests {
             width: width, height: height)
         let placement = FlyoutPlacement(
             mainPanelFrame: main, rowTop: main.maxY - model.detailAnchor,
-            contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model), maxHeight: screen.cap,
+            contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model, cappedAt: screen.cap),
+            maxHeight: screen.cap,
             visibleFrame: screen.visibleFrame)
         let mainWindow = NSRect(
             x: main.minX - insets.left, y: main.minY - insets.bottom, width: width + insets.left + insets.right,
@@ -1106,6 +1148,42 @@ struct MenuBarViewRenderTests {
             .environment(\.colorScheme, .light)
     }
 
+    /// A provider that sends no usage leaves the ring out and says so where the ring and
+    /// the quota go, in the row's quietest ink; the update time keeps its place at the end.
+    @Test func anEntryWithoutUsageSaysSoOnItsSecondLine() throws {
+        let model = makeModel()
+        let size = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
+        func row(usage: Subscription.Usage?) -> some View {
+            SubscriptionEntry(
+                subscription: Subscription(name: "朋友分享", updatedAt: .seconds(-3600), failure: nil, usage: usage),
+                isCurrent: false, ago: .relative("1 hour ago"), actions: SubscriptionEntryActions(model: model)
+            )
+            .frame(width: size.width, height: size.height)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+        }
+        let captionTop = PanelMetrics.twoLineVerticalPadding + PanelMetrics.firstLineHeight + PanelMetrics.lineSpacing
+        let leading = CGRect(
+            x: PanelMetrics.gutter, y: captionTop - 1, width: 100, height: PanelMetrics.captionHeight + 2)
+        let trailing = CGRect(
+            x: size.width - PanelMetrics.gutter - 100, y: captionTop - 1, width: 100,
+            height: PanelMetrics.captionHeight + 2)
+
+        let withoutUsage = try rasterize(row(usage: nil), size: size, appearance: .aqua)
+        // The words stand where the ring and the quota go, from the gutter.
+        #expect(inkPixels(in: withoutUsage, rect: leading) > 40, "the row says there is no usage")
+        #expect(inkPixels(in: withoutUsage, rect: trailing) > 20, "the update time keeps its place")
+
+        let withUsage = try rasterize(
+            row(
+                usage: .init(
+                    usedGigabytes: 1.9, totalGigabytes: 60, expiresAt: .seconds(30 * 86_400), expiryDate: "12-31")),
+            size: size, appearance: .aqua)
+        #expect(
+            darkestLuminance(in: withoutUsage, rect: leading) > darkestLuminance(in: withUsage, rect: leading) + 0.1,
+            "the words use the quietest ink, under the quota's")
+    }
+
     /// Pixels in `rect` (points, top-left origin) visibly darker than white.
     private func inkPixels(in bitmap: NSBitmapImageRep, rect: CGRect) -> Int {
         guard let data = bitmap.bitmapData else { return 0 }
@@ -1117,6 +1195,32 @@ struct MenuBarViewRenderTests {
             }
         }
         return count
+    }
+
+    /// The leftmost ink column of `height` points from `top`, in points, scanning from
+    /// `past` on; -1 when the band holds no ink.
+    private func leftmostInk(in bitmap: NSBitmapImageRep, height: CGFloat, past startX: CGFloat = 0) -> CGFloat {
+        var x = Int(startX * 2)
+        while x < bitmap.pixelsWide {
+            let column = CGRect(x: CGFloat(x) / 2, y: 0, width: 0.5, height: height)
+            if inkPixels(in: bitmap, rect: column) > 0 { return CGFloat(x) / 2 }
+            x += 1
+        }
+        return -1
+    }
+
+    /// The darkest pixel's luminance in `rect` (points, top-left origin), 0...1.
+    private func darkestLuminance(in bitmap: NSBitmapImageRep, rect: CGRect) -> Double {
+        guard let data = bitmap.bitmapData else { return 1 }
+        var darkest = 1.0
+        for y in Int(rect.minY * 2)..<min(Int(rect.maxY * 2), bitmap.pixelsHigh) {
+            for x in Int(rect.minX * 2)..<min(Int(rect.maxX * 2), bitmap.pixelsWide) {
+                let offset = y * bitmap.bytesPerRow + x * 4
+                let (red, green, blue) = (Double(data[offset]), Double(data[offset + 1]), Double(data[offset + 2]))
+                darkest = min(darkest, relativeLuminance(r: red / 255, g: green / 255, b: blue / 255))
+            }
+        }
+        return darkest
     }
 
     /// Pixels within a small distance of `hex`, e.g. the system accent.

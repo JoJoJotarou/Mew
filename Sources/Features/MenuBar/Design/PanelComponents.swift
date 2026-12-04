@@ -287,11 +287,16 @@ struct AlphabeticalSortGlyph: View {
 struct RowIcon: View {
     let systemName: String
     var color: Color = .secondary
+    /// In a flyout's action rows the glyph sits at the column's leading edge, so its ink
+    /// is level with the names of the flyout's two-line rows, which have no column before
+    /// them; on the panel's own rows it is centred in the column instead.
+    var leadsTheColumn = false
 
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: 13))
             .foregroundStyle(color)
-            .frame(width: PanelMetrics.iconColumn)
+            .frame(width: PanelMetrics.iconColumn, alignment: leadsTheColumn ? .leading : .center)
+            .offset(x: leadsTheColumn ? -PanelMetrics.iconSidebearing : 0)
     }
 }

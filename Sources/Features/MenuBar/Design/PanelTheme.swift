@@ -53,6 +53,10 @@ public enum PanelMetrics {
 
     /// The leading column: a menu row's symbol or the selection mark; empty on group rows.
     static let iconColumn: CGFloat = 20
+    /// SF Symbols keep a hair of room at their glyph's edge. A flyout's action rows, whose
+    /// glyph goes to the column's leading edge, move it back by that hair so the ink starts
+    /// on the gutter, level with the flyout's names.
+    static let iconSidebearing: CGFloat = 1
     static let columnSpacing: CGFloat = 8
     /// Where a `ListRow`'s title starts, from the row's leading gutter. A flyout's node and
     /// subscription names start at the gutter itself (`FlyoutRow`).

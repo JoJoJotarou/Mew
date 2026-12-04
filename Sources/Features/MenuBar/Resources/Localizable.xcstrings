@@ -317,6 +317,16 @@
         }
       }
     },
+    "Expired %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已过期 %@"
+          }
+        }
+      }
+    },
     "Expires %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -541,6 +551,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有匹配的节点"
+          }
+        }
+      }
+    },
+    "No usage info" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无用量信息"
           }
         }
       }
