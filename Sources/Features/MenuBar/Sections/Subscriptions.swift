@@ -138,7 +138,8 @@ struct SubscriptionEntryActions {
 /// The current subscription has no highlight. It is marked by an accent check
 /// (`SubscriptionCheck`) at the first line's end where the ↻ shows, the ↻ taking its place
 /// under the pointer and the spinner while it updates. Its name keeps the row's weight, as
-/// a menu's checked item does. A click switches to it.
+/// a menu's checked item does. A click switches to it; the pointer still on the row, the
+/// check stays instead of the ↻ until the pointer leaves, so the switch shows at once.
 struct SubscriptionEntry: View, Equatable {
     let subscription: Subscription
     let isCurrent: Bool
@@ -149,8 +150,23 @@ struct SubscriptionEntry: View, Equatable {
     var isHoveredOverride = false
     let actions: SubscriptionEntryActions
     @State private var isHovered = false
+    /// Set by the click that switches to this row; cleared when the pointer leaves it.
+    @State private var heldSinceSelect = false
 
     static let updateIcon = "arrow.clockwise"
+
+    /// What the first line's trailing spot shows.
+    enum Trailing: Equatable {
+        case spinner, check, update, none
+    }
+
+    /// The spinner wins; then the check of a current row not hovered, or one just switched
+    /// to and still under the pointer; then the ↻ under the pointer.
+    static func trailing(isCurrent: Bool, isHovered: Bool, isUpdating: Bool, heldSinceSelect: Bool) -> Trailing {
+        if isUpdating { return .spinner }
+        if isCurrent && (!isHovered || heldSinceSelect) { return .check }
+        return isHovered ? .update : .none
+    }
 
     static func == (lhs: SubscriptionEntry, rhs: SubscriptionEntry) -> Bool {
         lhs.subscription == rhs.subscription && lhs.isCurrent == rhs.isCurrent
@@ -160,9 +176,10 @@ struct SubscriptionEntry: View, Equatable {
 
     var body: some View {
         let showsHover = isHovered || isHoveredOverride
-        let showsUpdate = showsHover && !isUpdating
-        let checksAfterName = isCurrent && !showsUpdate && !isUpdating
+        let trailing = Self.trailing(
+            isCurrent: isCurrent, isHovered: showsHover, isUpdating: isUpdating, heldSinceSelect: heldSinceSelect)
         Button {
+            if !isCurrent { heldSinceSelect = true }
             actions.select(subscription.id)
         } label: {
             HStack(spacing: PanelMetrics.columnSpacing) {
@@ -177,10 +194,10 @@ struct SubscriptionEntry: View, Equatable {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         // The ↻'s room, kept so the name never runs under it.
                         ZStack(alignment: .trailing) {
-                            if isUpdating {
-                                SmallSpinner()
-                            } else if checksAfterName {
-                                SubscriptionCheck()
+                            switch trailing {
+                            case .spinner: SmallSpinner()
+                            case .check: SubscriptionCheck()
+                            case .update, .none: EmptyView()
                             }
                         }
                         .frame(width: RowActionButton.statusWidth, alignment: .trailing)
@@ -201,14 +218,17 @@ struct SubscriptionEntry: View, Equatable {
         }
         .buttonStyle(PanelRowButtonStyle(isHovered: showsHover))
         .overlay(alignment: .topTrailing) {
-            if showsUpdate {
+            if trailing == .update {
                 RowActionButton(systemName: Self.updateIcon, label: Text("Update", bundle: .module)) {
                     actions.update(subscription.id)
                 }
                 .placedAsFlyoutStatusButton(onFirstLine: true)
             }
         }
-        .onHover { isHovered = $0 }
+        .onHover {
+            isHovered = $0
+            if !$0 { heldSinceSelect = false }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .accessibilityAction(named: Text("Update", bundle: .module)) {
