@@ -75,6 +75,8 @@ public final class MenuBarModel {
     }
     /// The proxy 全局 routes everything through.
     private(set) var globalSelection = ""
+    /// Probes that bypass the core, locating this Mac's own public exit; empty until run.
+    var directProbes = PrototypeData.directProbes
     var isSystemProxyOn = true
     /// Turned on only through `setTun(_:)`, which needs the TUN helper approved.
     private(set) var isTunOn = false
@@ -273,6 +275,13 @@ public final class MenuBarModel {
     /// Where an exit proxy really sits, from its `/cdn-cgi/trace` probes or its name.
     func exitLocation(of proxyName: String) -> ExitLocation {
         ExitLocation.resolve(nodeName: proxyName, attempts: PrototypeData.probes[proxyName] ?? [])
+    }
+
+    /// This Mac's own public exit, where websites see DIRECT traffic; nil until measured.
+    var directExit: MeasuredExit? {
+        guard case .measured(let measured) = ExitLocation.resolve(nodeName: ExitTraffic.direct, attempts: directProbes)
+        else { return nil }
+        return measured
     }
 
     /// The proxy that stands ready while idle: the main group's pick in 规则, the global

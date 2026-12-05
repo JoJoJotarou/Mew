@@ -363,6 +363,11 @@ enum PrototypeData {
         "🇯🇵【亚洲】日本01丨直连": [.failed, .failed, .failed],
     ]
 
+    /// Simulated probes that bypass the core: this Mac's own public exit, where websites
+    /// see DIRECT traffic.
+    static let directProbes: [ProbeAttempt] = Array(
+        repeating: .trace(TraceResult(ip: "192.0.2.25", loc: "CN", colo: "SHA")), count: 3)
+
     /// `export` lines for a terminal, pointing at the core's mixed port. `no_proxy` lists only
     /// entries every client reads the same way; CIDR ranges and wildcards differ between tools.
     static let terminalProxyCommand =

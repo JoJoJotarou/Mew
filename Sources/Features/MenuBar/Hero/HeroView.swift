@@ -94,8 +94,6 @@ struct HeroView: View {
                         .trackObstacle(.subtitle, in: $measuredRects)
                 }
                 .layoutPriority(1)
-            case .direct:
-                EmptyView()
             case .exits(let title, let share, let subtitle, let nodes):
                 VStack(alignment: .leading, spacing: 2) {
                     HeroTitle(title: title, share: share)
@@ -173,7 +171,7 @@ struct HeroView: View {
         let estimated = Self.estimatedRects(for: headline, model: model)
         var slots: [ObstacleSlot] = [.statusLeading, .trailing]
         if model.isCoreRunning { slots.append(.statusTrailing) }
-        if headline.hasTitle { slots.append(.title) }
+        slots.append(.title)
         if headline.hasSubtitle { slots.append(.subtitle) }
         return slots.compactMap { slot in
             if let live = measuredRects[slot], live.width > 0, live.height > 0 { return live }
@@ -221,8 +219,6 @@ struct HeroView: View {
                 x: gutter, y: 31, width: min(textWidth(title, size: 19, weight: .semibold), maxLeftW), height: 23)
             rects[.subtitle] = CGRect(
                 x: gutter, y: 57, width: min(textWidth(sub, size: 12, weight: .regular), maxLeftW), height: 15)
-        case .direct:
-            break
         case .exits(let title, let share, let subtitle, _):
             let line = share.map { "\(title) · \($0)" } ?? title
             rects[.title] = CGRect(
@@ -347,11 +343,11 @@ struct HeroSubtitleLine: View {
 /// mode picker or the selection rows below.
 enum HeroHeadline: Equatable {
     case stopped(port: Int)
-    case direct
     /// `share` is the top exit's share of the traffic, in 规则, kept whole beside its place.
     /// While idle there is no share: the title is the exit standing ready, and the speeds'
     /// 0 B/s says it is idle. `nodes`, the tooltip, keeps the raw node names the title and
-    /// subtitle replace with places.
+    /// subtitle replace with places. Traffic leaving with no proxy reads as an exit too:
+    /// this Mac's own.
     case exits(title: String, share: String? = nil, subtitle: [HeroSubtitlePart] = [], nodes: String? = nil)
 
     var isStopped: Bool {
@@ -359,15 +355,9 @@ enum HeroHeadline: Equatable {
         return false
     }
 
-    var hasTitle: Bool {
-        if case .direct = self { return false }
-        return true
-    }
-
     var hasSubtitle: Bool {
         switch self {
         case .stopped: true
-        case .direct: false
         case .exits(_, _, let subtitle, _): !subtitle.isEmpty
         }
     }
@@ -376,12 +366,9 @@ enum HeroHeadline: Equatable {
         if let port = model.conflictingPort {
             return .stopped(port: port)
         }
-        if model.mode == .direct {
-            return .direct
-        }
         switch model.mode {
         case .direct:
-            return .direct
+            return resolveDirect(model: model)
         case .rule:
             return resolveRule(model: model)
         case .global:
@@ -418,9 +405,9 @@ enum HeroHeadline: Equatable {
     }
 
     /// 规则 while idle: the exit standing ready, read like a busy top exit but with no share.
-    /// With none (the main group picks 直连), the title stays empty, as in 直连 mode.
+    /// With none (the main group picks 直连), it reads as 直连 mode does.
     private static func resolveRuleStandby(model: MenuBarModel) -> HeroHeadline {
-        guard let standby = model.standbyExit else { return .direct }
+        guard let standby = model.standbyExit else { return resolveDirect(model: model) }
         let location = model.exitLocation(of: standby)
         return .exits(
             title: HeroPlace.label(of: standby, at: location),
@@ -435,35 +422,11 @@ enum HeroHeadline: Equatable {
         let proxyName = exit?.name ?? model.globalSelection
 
         if proxyName == ExitTraffic.direct {
-            return .direct
+            return resolveDirect(model: model)
         }
-        let location = model.exitLocation(of: proxyName)
-
-        switch location {
+        switch model.exitLocation(of: proxyName) {
         case .measured(let measured):
-            let country = Places.countryName(measured.ipCountry)
-            if measured.contradictsName {
-                let title = String(localized: "Exits in \(country)", bundle: .module)
-                let detail =
-                    measured.ipAndColoDiffer
-                    ? String(localized: "Routed via \(measured.placeName) · \(measured.ip)", bundle: .module)
-                    : String(localized: "Exit IP \(measured.ip)", bundle: .module)
-                return .exits(title: title, subtitle: join([detail]))
-            }
-            if measured.ipAndColoDiffer {
-                let title = String(localized: "Websites see \(country)", bundle: .module)
-                let detail = String(localized: "Routed via \(measured.placeName) · \(measured.ip)", bundle: .module)
-                return .exits(title: title, subtitle: join([detail]))
-            }
-            if measured.hasSeveralExits {
-                let title = String(localized: "\(measured.placeName) · Multiple exits", bundle: .module)
-                let detail = String(localized: "Load-balanced", bundle: .module)
-                return .exits(title: title, subtitle: join([detail]))
-            }
-            let title = measured.placeName == country ? country : "\(measured.placeName) · \(country)"
-            let detail = String(localized: "Exit IP \(measured.ip)", bundle: .module)
-            return .exits(title: title, subtitle: join([detail]))
-
+            return measuredHeadline(measured)
         case .approximate(let approximation):
             let guessedPlace = HeroPlace.name(of: approximation.guess)
             let title =
@@ -482,6 +445,41 @@ enum HeroHeadline: Equatable {
                 }
             return .exits(title: title, subtitle: join([reason]))
         }
+    }
+
+    /// A measured exit in full: where websites see it, then the fact behind that.
+    private static func measuredHeadline(_ measured: MeasuredExit) -> HeroHeadline {
+        let country = Places.countryName(measured.ipCountry)
+        if measured.contradictsName {
+            let title = String(localized: "Exits in \(country)", bundle: .module)
+            let detail =
+                measured.ipAndColoDiffer
+                ? String(localized: "Routed via \(measured.placeName) · \(measured.ip)", bundle: .module)
+                : String(localized: "Exit IP \(measured.ip)", bundle: .module)
+            return .exits(title: title, subtitle: join([detail]))
+        }
+        if measured.ipAndColoDiffer {
+            let title = String(localized: "Websites see \(country)", bundle: .module)
+            let detail = String(localized: "Routed via \(measured.placeName) · \(measured.ip)", bundle: .module)
+            return .exits(title: title, subtitle: join([detail]))
+        }
+        if measured.hasSeveralExits {
+            let title = String(localized: "\(measured.placeName) · Multiple exits", bundle: .module)
+            let detail = String(localized: "Load-balanced", bundle: .module)
+            return .exits(title: title, subtitle: join([detail]))
+        }
+        let title = measured.placeName == country ? country : "\(measured.placeName) · \(country)"
+        let detail = String(localized: "Exit IP \(measured.ip)", bundle: .module)
+        return .exits(title: title, subtitle: join([detail]))
+    }
+
+    /// Traffic leaving with no proxy: this Mac's own public exit, read like a measured
+    /// 全局 exit; until it is measured, the title names the route.
+    private static func resolveDirect(model: MenuBarModel) -> HeroHeadline {
+        guard let exit = model.directExit else {
+            return .exits(title: ProxyName.string(ExitTraffic.direct))
+        }
+        return measuredHeadline(exit)
     }
 
     /// The one thing worth knowing about where an exit is, beyond its place.

@@ -336,12 +336,32 @@ struct MenuBarModelTests {
         #expect(model.globalSelection == japan)
 
         model.mode = .direct
-        #expect(HeroHeadline.resolve(for: model) == .direct)
+        #expect(
+            HeroHeadline.resolve(for: model)
+                == .exits(title: "Shanghai · China mainland", subtitle: [.text("Exit IP 192.0.2.25")]))
         #expect(model.mapRoutes.isEmpty)
 
         model.scenario = .manyGroups
         #expect(model.globalMembers().count == 40)
         #expect(model.globalSelection == "🇭🇰【亚洲】香港03丨IEPL【1.5x】")
+    }
+
+    /// 直连 reads like 全局: where websites see this Mac's own exit, or the route's name
+    /// until that is measured. The mode picker already says 直连, so the subtitle does not.
+    @Test func directModeHeadlinesThisMacsExit() {
+        let model = MenuBarModel(platform: .mock())
+        model.mode = .direct
+        #expect(model.directExit?.ip == "192.0.2.25")
+        #expect(
+            HeroHeadline.resolve(for: model)
+                == .exits(title: "Shanghai · China mainland", subtitle: [.text("Exit IP 192.0.2.25")]))
+
+        model.directProbes = [.failed, .failed]
+        #expect(model.directExit == nil)
+        #expect(HeroHeadline.resolve(for: model) == .exits(title: "Direct"))
+
+        model.directProbes = []
+        #expect(HeroHeadline.resolve(for: model) == .exits(title: "Direct"))
     }
 
     @Test func idleScenarioShowsStandbyRouteWithoutTraffic() throws {

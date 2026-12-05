@@ -89,12 +89,22 @@ struct MenuBarViewRenderTests {
         try renderHero(model, theme, name: "chart-flightArc-idle-\(theme.rawValue)")
     }
 
-    /// Direct mode on the map: no big title, framed around 本机 only.
+    /// Direct mode on the map: this Mac's own exit as the title, framed around 本机 alone
+    /// with no arc.
     @Test(arguments: Theme.allCases)
     func flightArcDirect(_ theme: Theme) throws {
         let model = makeModel(style: .flightArc)
         model.mode = .direct
         try renderHero(model, theme, name: "chart-flightArc-direct-\(theme.rawValue)")
+    }
+
+    /// Direct mode before this Mac's exit is measured: the title names the route.
+    @Test(arguments: Theme.allCases)
+    func flightArcDirectUnmeasured(_ theme: Theme) throws {
+        let model = makeModel(style: .flightArc)
+        model.mode = .direct
+        model.directProbes = []
+        try renderHero(model, theme, name: "chart-flightArc-direct-unmeasured-\(theme.rawValue)")
     }
 
     /// First, mid and last frames of a pan-and-zoom framing transition (Hong Kong → San Jose).
