@@ -18,6 +18,7 @@ public struct FlyoutView: View {
     private let hoveredEntryID: String?
     private let heightChanged: (CGFloat) -> Void
     private let dismiss: () -> Void
+    private let presentSettings: (OpenSettingsAction) -> Void
     @Environment(\.openSettings) private var openSettings
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,7 +34,8 @@ public struct FlyoutView: View {
         placement: FlyoutPlacement,
         presentation: FlyoutPresentation,
         heightChanged: @escaping (CGFloat) -> Void,
-        dismiss: @escaping () -> Void
+        dismiss: @escaping () -> Void,
+        presentSettings: @escaping (OpenSettingsAction) -> Void
     ) {
         self.init(
             model: model,
@@ -42,7 +44,8 @@ public struct FlyoutView: View {
             presentation: presentation,
             hoveredEntryID: nil,
             heightChanged: heightChanged,
-            dismiss: dismiss
+            dismiss: dismiss,
+            presentSettings: presentSettings
         )
     }
 
@@ -53,7 +56,8 @@ public struct FlyoutView: View {
         presentation: FlyoutPresentation,
         hoveredEntryID: String? = nil,
         heightChanged: @escaping (CGFloat) -> Void,
-        dismiss: @escaping () -> Void
+        dismiss: @escaping () -> Void,
+        presentSettings: @escaping (OpenSettingsAction) -> Void
     ) {
         self.model = model
         self.detail = detail
@@ -62,18 +66,18 @@ public struct FlyoutView: View {
         self.hoveredEntryID = hoveredEntryID
         self.heightChanged = heightChanged
         self.dismiss = dismiss
+        self.presentSettings = presentSettings
     }
 
     public var body: some View {
         #if DEBUG
             let hoveredEntryID = hoveredEntryID ?? presentation.benchmarkHoveredEntryID
         #endif
-        let openPanelSettings = { PanelSettingsOpener.open(dismiss: dismiss, openSettings: openSettings) }
         Group {
             if detail.flyout == .groups {
                 FlyoutLevels(
                     model: model, opened: detail, maxHeight: placement.panelFrame.height,
-                    hoveredEntryID: hoveredEntryID, dismiss: dismiss, openSettings: openPanelSettings)
+                    hoveredEntryID: hoveredEntryID, dismiss: dismiss, openSettings: showSettings)
             } else {
                 DetailList(
                     model: model,
@@ -81,7 +85,7 @@ public struct FlyoutView: View {
                     maxHeight: placement.panelFrame.height,
                     hoveredEntryID: hoveredEntryID,
                     dismiss: dismiss,
-                    openSettings: openPanelSettings
+                    openSettings: showSettings
                 )
             }
         }
@@ -101,6 +105,11 @@ public struct FlyoutView: View {
         .onAppear {
             withAnimation(PanelMotion.expand) { presentation.isShown = true }
         }
+    }
+
+    private func showSettings() {
+        dismiss()
+        presentSettings(openSettings)
     }
 
     /// How far the flyout sits from its place: nearer the main panel until it shows, so it

@@ -16,9 +16,12 @@ public struct MenuBarView: View {
     private let maxHeight: CGFloat
     private let panelHeightChanged: (CGFloat) -> Void
     private let dismiss: () -> Void
+    private let openMainWindow: (OpenWindowAction) -> Void
+    private let presentSettings: (OpenSettingsAction) -> Void
     @State private var scroll: MiddleScrollState
     private let partFramesChanged: ((PanelPart, CGRect) -> Void)?
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -30,11 +33,14 @@ public struct MenuBarView: View {
         model: MenuBarModel,
         maxHeight: CGFloat,
         panelHeightChanged: @escaping (CGFloat) -> Void,
-        dismiss: @escaping () -> Void
+        dismiss: @escaping () -> Void,
+        openMainWindow: @escaping (OpenWindowAction) -> Void,
+        presentSettings: @escaping (OpenSettingsAction) -> Void
     ) {
         self.init(
             model: model, maxHeight: maxHeight, scroll: MiddleScrollState(),
-            partFramesChanged: nil, panelHeightChanged: panelHeightChanged, dismiss: dismiss)
+            partFramesChanged: nil, panelHeightChanged: panelHeightChanged, dismiss: dismiss,
+            openMainWindow: openMainWindow, presentSettings: presentSettings)
     }
 
     /// For tests and renders: `scroll` lets them read where rows sit;
@@ -46,12 +52,16 @@ public struct MenuBarView: View {
         scroll: MiddleScrollState = MiddleScrollState(),
         partFramesChanged: ((PanelPart, CGRect) -> Void)?,
         panelHeightChanged: @escaping (CGFloat) -> Void,
-        dismiss: @escaping () -> Void
+        dismiss: @escaping () -> Void,
+        openMainWindow: @escaping (OpenWindowAction) -> Void,
+        presentSettings: @escaping (OpenSettingsAction) -> Void
     ) {
         self.model = model
         self.maxHeight = maxHeight
         self.panelHeightChanged = panelHeightChanged
         self.dismiss = dismiss
+        self.openMainWindow = openMainWindow
+        self.presentSettings = presentSettings
         _scroll = State(initialValue: scroll)
         self.partFramesChanged = partFramesChanged
     }
@@ -86,8 +96,14 @@ public struct MenuBarView: View {
     /// with the mode.
     private var content: some View {
         VStack(spacing: 0) {
-            HeroView(model: model, openSettings: showSettings)
-                .reportFrame(.hero, to: partFramesChanged)
+            HeroView(
+                model: model, openSettings: showSettings,
+                openMainWindow: {
+                    dismiss()
+                    openMainWindow(openWindow)
+                }
+            )
+            .reportFrame(.hero, to: partFramesChanged)
             ControlsSection(model: model)
                 .reportFrame(.controls, to: partFramesChanged)
             Hairline()
@@ -104,7 +120,8 @@ public struct MenuBarView: View {
     }
 
     private func showSettings() {
-        PanelSettingsOpener.open(dismiss: dismiss, openSettings: openSettings)
+        dismiss()
+        presentSettings(openSettings)
     }
 
     /// Sparkle's window opens over other apps only once Mew is active.
@@ -112,17 +129,6 @@ public struct MenuBarView: View {
         dismiss()
         NSApp.activate(ignoringOtherApps: true)
         model.checkForUpdates()
-    }
-}
-
-/// Opens Settings from the panel or its flyout.
-enum PanelSettingsOpener {
-    /// A menu-bar app is never frontmost, so Settings would open behind the active app:
-    /// close the panel, activate, then open.
-    static func open(dismiss: () -> Void, openSettings: OpenSettingsAction) {
-        dismiss()
-        NSApp.activate(ignoringOtherApps: true)
-        openSettings()
     }
 }
 
@@ -153,6 +159,8 @@ extension View {
 
 #if DEBUG
     #Preview {
-        MenuBarView(model: MenuBarModel(platform: .mock()), maxHeight: 900, panelHeightChanged: { _ in }, dismiss: {})
+        MenuBarView(
+            model: MenuBarModel(platform: .mock()), maxHeight: 900, panelHeightChanged: { _ in }, dismiss: {},
+            openMainWindow: { _ in }, presentSettings: { _ in })
     }
 #endif

@@ -1,9 +1,8 @@
+import MainWindowFeature
 import MenuBarFeature
 import SettingsFeature
 import SwiftUI
 
-/// The app's only scene: Settings. Mew lives in the menu bar; `MenuBarController` owns the
-/// status item and its panel, which AppKit hosts outside the scene graph.
 public struct AppScenes: Scene {
     private let model: AppModel
 
@@ -12,10 +11,34 @@ public struct AppScenes: Scene {
     }
 
     public var body: some Scene {
+        if #available(macOS 15, *) {
+            mainWindow
+                .defaultLaunchBehavior(.suppressed)
+                .restorationBehavior(.disabled)
+        }
         Settings {
             SettingsView(model: model.settings) {
                 PanelSettingsView(model: model.menuBar)
             }
+            .background(SceneWindowReader(windows: model.windows))
         }
+        // Before defaultLaunchBehavior, a secondary Window only opens on request.
+        if #available(macOS 14, *), needsLegacyWindowPlacement {
+            mainWindow
+        }
+    }
+
+    private var needsLegacyWindowPlacement: Bool {
+        if #available(macOS 15, *) { false } else { true }
+    }
+
+    private var mainWindow: some Scene {
+        Window(MainWindowView.windowTitle, id: WindowCoordinator.mainWindowID) {
+            MainWindowView(model: model.mainWindow)
+                .frame(minWidth: 760, minHeight: 480)
+                .background(SceneWindowReader(windows: model.windows, preventsRestoration: true))
+        }
+        .defaultSize(width: 980, height: 640)
+        .windowResizability(.contentMinSize)
     }
 }

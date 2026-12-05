@@ -1190,7 +1190,8 @@ struct MenuBarViewRenderTests {
         func view() -> MenuBarView {
             MenuBarView(
                 model: model, maxHeight: maxHeight, partFramesChanged: nil,
-                panelHeightChanged: { height.value = $0 }, dismiss: {})
+                panelHeightChanged: { height.value = $0 }, dismiss: {}, openMainWindow: { _ in },
+                presentSettings: { _ in })
         }
         let insets = PanelMetrics.shadowInsets
         let width = PanelMetrics.width + insets.left + insets.right
@@ -1262,7 +1263,7 @@ struct MenuBarViewRenderTests {
     {
         FlyoutView(
             model: model, detail: detail, placement: placement, presentation: FlyoutPresentation(isShown: true),
-            hoveredEntryID: hovering, heightChanged: { _ in }, dismiss: {})
+            hoveredEntryID: hovering, heightChanged: { _ in }, dismiss: {}, presentSettings: { _ in })
     }
 
     /// The flyout alone, its whole window: a search leaves transparent room below it.
@@ -1288,7 +1289,7 @@ struct MenuBarViewRenderTests {
         let view = ZStack(alignment: .topLeading) {
             MenuBarView(
                 model: model, maxHeight: TestScreen.thirteenInch.cap, partFramesChanged: nil,
-                panelHeightChanged: { _ in }, dismiss: {}
+                panelHeightChanged: { _ in }, dismiss: {}, openMainWindow: { _ in }, presentSettings: { _ in }
             )
             .frame(width: scene.mainWindow.width, height: scene.mainWindow.height)
             .offset(x: scene.mainWindow.minX - canvas.minX, y: canvas.maxY - scene.mainWindow.maxY)
@@ -1307,7 +1308,9 @@ struct MenuBarViewRenderTests {
     /// The panel cut off below the controls, so hero styles and states compare side by side.
     private func renderHero(_ model: MenuBarModel, _ theme: Theme, name: String) throws {
         try render(
-            MenuBarView(model: model, maxHeight: 264, panelHeightChanged: { _ in }, dismiss: {}),
+            MenuBarView(
+                model: model, maxHeight: 264, panelHeightChanged: { _ in }, dismiss: {}, openMainWindow: { _ in },
+                presentSettings: { _ in }),
             appearance: theme.appearance,
             function: name
         )
@@ -1320,7 +1323,7 @@ struct MenuBarViewRenderTests {
         let insets = PanelMetrics.shadowInsets
         let isDark = theme == .dark
         let view = VStack(spacing: 0) {
-            HeroView(model: model, openSettings: {}, mapFrameOverride: frame)
+            HeroView(model: model, openSettings: {}, openMainWindow: {}, mapFrameOverride: frame)
             ControlsSection(model: model)
         }
         .frame(width: PanelMetrics.width)

@@ -36,7 +36,7 @@ struct MainApp: App {
         #endif
         let model = AppModel(services: makeServices())
         // Built here, installed after launch: the status item is a system side effect.
-        let menuBar = MenuBarController(model: model.menuBar)
+        let menuBar = MenuBarController(model: model)
         _model = State(initialValue: model)
         appDelegate.onLaunch = {
             model.start()

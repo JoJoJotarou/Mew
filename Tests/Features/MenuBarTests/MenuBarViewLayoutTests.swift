@@ -76,6 +76,19 @@ struct MenuBarViewLayoutTests {
         #expect(heights == [PanelMetrics.heroHeight])
     }
 
+    @Test(arguments: [PrototypeScenario.normal, .portConflict])
+    func heroOpensMainWindowAfterDismissingPanel(_ scenario: PrototypeScenario) throws {
+        let model = MenuBarModel(platform: .mock())
+        model.scenario = scenario
+        var actions: [String] = []
+        let panel = PanelHarness(
+            model: model, dismiss: { actions.append("dismiss") }, openMainWindow: { _ in actions.append("open") })
+        let hero = try #require(panel.parts[.hero])
+        let target = CGPoint(x: hero.maxX - PanelMetrics.gutter - RowActionButton.size / 2, y: hero.minY + 19)
+        panel.click(at: target)
+        #expect(actions == ["dismiss", "open"])
+    }
+
     /// Folded, the panel is its fixed parts plus the middle's menu rows: two in 规则 and
     /// 全局, one in 直连. About 500pt, well under the 13" cap.
     @Test(arguments: OutboundMode.allCases)
@@ -554,7 +567,7 @@ final class FlyoutHarness {
         hosting = NSHostingView(
             rootView: FlyoutView(
                 model: model, detail: detail, placement: placement, presentation: FlyoutPresentation(isShown: true),
-                hoveredEntryID: hovering, heightChanged: { record($0) }, dismiss: {}))
+                hoveredEntryID: hovering, heightChanged: { record($0) }, dismiss: {}, presentSettings: { _ in }))
         hosting.sizingOptions = []
         window = NSWindow(
             contentRect: placement.windowFrame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -630,7 +643,9 @@ final class PanelHarness {
     init(
         model: MenuBarModel,
         maxHeight: CGFloat = TestScreen.thirteenInch.cap,
-        scroll: MiddleScrollState = MiddleScrollState()
+        scroll: MiddleScrollState = MiddleScrollState(),
+        dismiss: @escaping () -> Void = {},
+        openMainWindow: @escaping (OpenWindowAction) -> Void = { _ in }
     ) {
         let insets = PanelMetrics.shadowInsets
         var record: (CGFloat) -> Void = { _ in }
@@ -638,7 +653,8 @@ final class PanelHarness {
         hosting = NSHostingView(
             rootView: MenuBarView(
                 model: model, maxHeight: maxHeight, scroll: scroll,
-                partFramesChanged: { recordPart($0, $1) }, panelHeightChanged: { record($0) }, dismiss: {}))
+                partFramesChanged: { recordPart($0, $1) }, panelHeightChanged: { record($0) }, dismiss: dismiss,
+                openMainWindow: openMainWindow, presentSettings: { _ in }))
         hosting.sizingOptions = []
         window = NSWindow(
             contentRect: NSRect(

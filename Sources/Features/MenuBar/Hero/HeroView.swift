@@ -6,13 +6,15 @@ import SwiftUI
 struct HeroView: View {
     let model: MenuBarModel
     let openSettings: () -> Void
+    let openMainWindow: () -> Void
     var mapFrameOverride: MapFrame?
     @State private var measuredRects: [ObstacleSlot: CGRect] = [:]
 
     nonisolated fileprivate static let coordinateSpace = "hero"
 
     enum ObstacleSlot: Hashable {
-        case status
+        case statusLeading
+        case statusTrailing
         case title
         case subtitle
         case trailing
@@ -37,10 +39,10 @@ struct HeroView: View {
             VStack(alignment: .leading, spacing: 0) {
                 statusLine
                     .padding(.horizontal, PanelMetrics.gutter)
-                    .padding(.top, 12)
+                    .padding(.top, Self.statusTop)
                 headlineRow(headline)
                     .padding(.horizontal, PanelMetrics.gutter)
-                    .padding(.top, 4)
+                    .padding(.top, Self.headlineSpacing)
             }
         }
         .frame(height: PanelMetrics.heroHeight)
@@ -50,20 +52,27 @@ struct HeroView: View {
 
     private var statusLine: some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(model.isCoreRunning ? PanelColor.good : PanelColor.critical)
-                .frame(width: 7, height: 7)
-            Group {
-                if model.isCoreRunning {
-                    Text("Running", bundle: .module)
-                } else {
-                    Text("Core stopped", bundle: .module)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(model.isCoreRunning ? PanelColor.good : PanelColor.critical)
+                    .frame(width: 7, height: 7)
+                Group {
+                    if model.isCoreRunning {
+                        Text("Running", bundle: .module)
+                    } else {
+                        Text("Core stopped", bundle: .module)
+                    }
                 }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(model.isCoreRunning ? PanelColor.heroSecondary : PanelColor.critical)
             }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(model.isCoreRunning ? PanelColor.heroSecondary : PanelColor.critical)
+            .trackObstacle(.statusLeading, in: $measuredRects)
+            Spacer(minLength: 8)
+            RowActionButton(
+                systemName: "macwindow", label: Text("Open Main Window", bundle: .module), action: openMainWindow
+            )
+            .trackObstacle(.statusTrailing, in: $measuredRects)
         }
-        .trackObstacle(.status, in: $measuredRects)
     }
 
     private func headlineRow(_ headline: HeroHeadline) -> some View {
@@ -152,6 +161,8 @@ struct HeroView: View {
 
     private static let arrowSpacing: CGFloat = 4
     private static let unitSpacing: CGFloat = 3
+    private static let statusTop: CGFloat = 9
+    private static let headlineSpacing: CGFloat = 2
     /// Below 1000 in every unit, so at most three monospaced digits.
     private static let widestSpeedNumber = "000"
 
@@ -159,7 +170,7 @@ struct HeroView: View {
     /// measurements so single-pass off-screen renders already dim and avoid text blocks.
     func currentTextRects(for headline: HeroHeadline) -> [CGRect] {
         let estimated = Self.estimatedRects(for: headline, model: model)
-        var slots: [ObstacleSlot] = [.status, .trailing, .title]
+        var slots: [ObstacleSlot] = [.statusLeading, .statusTrailing, .trailing, .title]
         if headline.hasSubtitle { slots.append(.subtitle) }
         return slots.compactMap { slot in
             if let live = measuredRects[slot], live.width > 0, live.height > 0 { return live }
@@ -170,6 +181,8 @@ struct HeroView: View {
     static func estimatedRects(for headline: HeroHeadline, model: MenuBarModel) -> [ObstacleSlot: CGRect] {
         let width = PanelMetrics.width
         let gutter = PanelMetrics.gutter
+        let buttonSize = RowActionButton.size
+        let headlineTop = statusTop + buttonSize + headlineSpacing
         var rects: [ObstacleSlot: CGRect] = [:]
 
         let statusText =
@@ -177,18 +190,22 @@ struct HeroView: View {
             ? String(localized: "Running", bundle: .module)
             : String(localized: "Core stopped", bundle: .module)
         let statusLeftW = 13 + textWidth(statusText, size: 12, weight: .medium)
-        rects[.status] = CGRect(x: gutter, y: 12, width: statusLeftW, height: 15)
+        let statusTextHeight: CGFloat = 15
+        rects[.statusLeading] = CGRect(
+            x: gutter, y: statusTop + (buttonSize - statusTextHeight) / 2, width: statusLeftW, height: statusTextHeight)
+        rects[.statusTrailing] = CGRect(
+            x: width - gutter - buttonSize, y: statusTop, width: buttonSize, height: buttonSize)
 
         let trailingRect: CGRect
         if headline.isStopped {
             let btnText = String(localized: "Open Settings", bundle: .module)
             let btnW = textWidth(btnText, size: 12, weight: .medium) + 20
-            trailingRect = CGRect(x: width - gutter - btnW, y: 41, width: btnW, height: 24)
+            trailingRect = CGRect(x: width - gutter - btnW, y: headlineTop + 10, width: btnW, height: 24)
         } else {
             let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
             let unitW = TrafficScale.units.map { textWidth($0, size: 11, weight: .regular) }.max() ?? 0
             let speedW = 10 + arrowSpacing + textWidth(widestSpeedNumber, font: numberFont) + unitSpacing + unitW
-            trailingRect = CGRect(x: width - gutter - speedW, y: 35, width: speedW, height: 35)
+            trailingRect = CGRect(x: width - gutter - speedW, y: headlineTop + 4, width: speedW, height: 35)
         }
         rects[.trailing] = trailingRect
 
@@ -198,17 +215,21 @@ struct HeroView: View {
             let title = String(localized: "Port \(String(port)) is in use", bundle: .module)
             let sub = String(localized: "Quit the app using the port, or change it in Settings.", bundle: .module)
             rects[.title] = CGRect(
-                x: gutter, y: 31, width: min(textWidth(title, size: 19, weight: .semibold), maxLeftW), height: 23)
+                x: gutter, y: headlineTop, width: min(textWidth(title, size: 19, weight: .semibold), maxLeftW),
+                height: 23)
             rects[.subtitle] = CGRect(
-                x: gutter, y: 57, width: min(textWidth(sub, size: 12, weight: .regular), maxLeftW), height: 15)
+                x: gutter, y: headlineTop + 26, width: min(textWidth(sub, size: 12, weight: .regular), maxLeftW),
+                height: 15)
         case .exits(let title, let share, let subtitle, _):
             let line = share.map { "\(title) · \($0)" } ?? title
             rects[.title] = CGRect(
-                x: gutter, y: 31, width: min(textWidth(line, size: 22, weight: .semibold), maxLeftW), height: 26)
+                x: gutter, y: headlineTop, width: min(textWidth(line, size: 22, weight: .semibold), maxLeftW),
+                height: 26)
             if !subtitle.isEmpty {
                 let text = HeroSubtitlePart.joined(subtitle)
                 rects[.subtitle] = CGRect(
-                    x: gutter, y: 59, width: min(textWidth(text, size: 12, weight: .regular), maxLeftW), height: 15)
+                    x: gutter, y: headlineTop + 28, width: min(textWidth(text, size: 12, weight: .regular), maxLeftW),
+                    height: 15)
             }
         }
         return rects

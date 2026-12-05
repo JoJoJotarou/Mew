@@ -18,6 +18,7 @@ import SwiftUI
 @MainActor
 public final class MenuBarController: NSObject {
     private let model: MenuBarModel
+    private let windows: WindowCoordinator
     private var statusItem: NSStatusItem?
     private let panel = MenuBarPanel()
     private lazy var hostingView: PanelHostingView<MenuBarView> = {
@@ -96,8 +97,13 @@ public final class MenuBarController: NSObject {
     }
 
     /// No side effects: call `install()` once the app has finished launching.
-    public init(model: MenuBarModel) {
+    public convenience init(model: AppModel) {
+        self.init(model: model.menuBar, windows: model.windows)
+    }
+
+    init(model: MenuBarModel, windows: WindowCoordinator = WindowCoordinator()) {
         self.model = model
+        self.windows = windows
         super.init()
         panel.contentView = hostingView
         model.onDetailChange = { [weak self] in self?.detailChanged() }
@@ -212,7 +218,11 @@ public final class MenuBarController: NSObject {
             model: model,
             maxHeight: maxPanelHeight,
             panelHeightChanged: { [weak self] height in self?.panelHeight = height },
-            dismiss: { [weak self] in self?.closePanel() }
+            dismiss: { [weak self] in self?.closePanel() },
+            openMainWindow: { [windows] open in
+                windows.present { open(id: WindowCoordinator.mainWindowID) }
+            },
+            presentSettings: { [windows] open in windows.present { open() } }
         )
     }
 
@@ -296,7 +306,8 @@ public final class MenuBarController: NSObject {
                 placement: flyout.placement,
                 presentation: flyout.presentation,
                 heightChanged: { [weak flyout] height in flyout?.height = height },
-                dismiss: { [weak self] in self?.closePanel() }
+                dismiss: { [weak self] in self?.closePanel() },
+                presentSettings: { [windows] open in windows.present { open() } }
             )
         )
         hosting.sizingOptions = []

@@ -31,7 +31,7 @@ let package = Package(
     targets: [
         .target(
             name: "AppRoot",
-            dependencies: ["SettingsFeature", "Platform", "MenuBarFeature"],
+            dependencies: ["SettingsFeature", "Platform", "MenuBarFeature", "MainWindowFeature"],
             swiftSettings: ui
         ),
         .target(
@@ -106,6 +106,22 @@ let package = Package(
                 "Platform",
             ],
             path: "Tests/Features/MenuBarTests",
+            swiftSettings: ui
+        ),
+        .target(
+            name: "MainWindowFeature",
+            path: "Sources/Features/MainWindow",
+            resources: [.process("Resources")],
+            swiftSettings: ui
+        ),
+        .testTarget(
+            name: "MainWindowFeatureTests",
+            dependencies: [
+                "MainWindowFeature",
+                "RenderSupport",
+                "Platform",
+            ],
+            path: "Tests/Features/MainWindowTests",
             swiftSettings: ui
         ),
     ]

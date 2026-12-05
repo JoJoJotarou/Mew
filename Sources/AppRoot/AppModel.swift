@@ -1,3 +1,4 @@
+import MainWindowFeature
 import MenuBarFeature
 import Observation
 import Platform
@@ -10,6 +11,8 @@ import SettingsFeature
 public final class AppModel {
     public let settings: SettingsModel
     public let menuBar: MenuBarModel
+    public let mainWindow: MainWindowModel
+    let windows = WindowCoordinator()
 
     @ObservationIgnored private let services: AppServices
     @ObservationIgnored private var hasStarted = false
@@ -18,6 +21,7 @@ public final class AppModel {
         self.services = services
         settings = SettingsModel(platform: services.platform)
         menuBar = MenuBarModel(platform: services.platform)
+        mainWindow = MainWindowModel(clock: services.platform.clock)
         // The TUN helper is approved in Login Items & Extensions.
         menuBar.openTunApproval = { SMAppService.openSystemSettingsLoginItems() }
     }
