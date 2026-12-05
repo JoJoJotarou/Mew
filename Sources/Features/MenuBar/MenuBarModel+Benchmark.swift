@@ -6,8 +6,6 @@
     extension MenuBarModel {
         /// The stress scenario's 1000-node group.
         public static let benchmarkGroupName = StressData.mainGroupName
-        /// A short service group of the stress scenario, to swap with the long one.
-        public static let benchmarkShortGroupName = "🤖 OpenAI"
 
         /// How many node rows have evaluated their body, in every list: each `MemberRow`
         /// body counts itself once (`MemberRow.countBody`).
@@ -37,6 +35,7 @@
         /// How many rows the list shows, unfiltered.
         public func benchmarkRowCount(of detail: Detail) -> Int {
             switch detail {
+            case .groups: groups.count + 1
             case .group(let name): group(named: name).map { selectableMembers(of: $0).count } ?? 0
             case .global: globalMembers().count
             case .subscriptions: subscriptions.count
@@ -47,6 +46,7 @@
         /// The rows' ids in the order the list shows them: what its hover override matches.
         public func benchmarkRowIDs(of detail: Detail) -> [String] {
             switch detail {
+            case .groups: groups.map(\.name)
             case .group(let name): group(named: name).map { selectableMembers(of: $0) } ?? []
             case .global: globalMembers()
             case .subscriptions: subscriptions.map(\.id)

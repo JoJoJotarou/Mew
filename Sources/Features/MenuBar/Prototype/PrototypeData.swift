@@ -12,6 +12,8 @@ enum PrototypeData {
 
     /// Types and UDP as mihomo reports them, in a realistic mix. A name never decides them:
     /// "Vless" in a name is the provider's word. 日本03 has not been tested yet.
+    /// Delays cover every colour step: under 150 ms, 150-299, 300-599 (美国02) and 600 and up
+    /// (圣何塞04), plus timeouts (香港05, 新加坡06) and an untested node (日本03).
     static let nodeList: [ProxyNode] = [
         node("🇭🇰【亚洲】香港01丨直连", "Shadowsocks", udp: true, 86),
         node("🇭🇰【亚洲】香港02丨直连", "Shadowsocks", udp: true, 112),
@@ -36,9 +38,9 @@ enum PrototypeData {
         node("🇰🇷【亚洲】韩国01三网优化 2x", "Vmess", udp: false, 83),
         node("🇰🇷【亚洲】韩国02丨直连", "Shadowsocks", udp: true, 121),
         node("🇺🇸【北美洲】美国01原生丨直连【2x】", "Shadowsocks", udp: true, 212),
-        node("🇺🇸【北美洲】美国02丨直连", "Trojan", udp: true, 296),
+        node("🇺🇸【北美洲】美国02丨直连", "Trojan", udp: true, 342),
         node("🇺🇸【北美洲】洛杉矶03丨Vless", "Vless", udp: true, 268),
-        node("🇺🇸【北美洲】圣何塞04丨IEPL【3x】限时特价 CN2 GIA 专线 Premium", "Trojan", udp: false, 189),
+        node("🇺🇸【北美洲】圣何塞04丨IEPL【3x】限时特价 CN2 GIA 专线 Premium", "Trojan", udp: false, 720),
     ]
 
     /// The large provider's extra nodes (`.manyGroups`): more regions, same naming style.
@@ -113,18 +115,30 @@ enum PrototypeData {
     }
 
     /// One group of each automatic kind, last in the list: url-test over every node,
-    /// fallback over Japan's, load-balance over Hong Kong's and Singapore's. They list
-    /// nodes only, as providers keep info entries out of tested groups.
+    /// a url-test over Japan's with one pinned by hand, fallback over Japan's,
+    /// load-balance over Hong Kong's and Singapore's, and a relay from Hong Kong on to the
+    /// US. They list nodes only, as providers keep info entries out of tested groups.
     private static var automaticGroups: [ProxyGroup] {
         let nodeNames = nodeList.map(\.name)
         let japan = nodeNames.filter { $0.hasPrefix("🇯🇵") }
         let balanced = nodeNames.filter { $0.hasPrefix("🇭🇰") || $0.hasPrefix("🇸🇬") }
         return [
             ProxyGroup(name: "♻️ 自动选择", kind: .urlTest, members: nodeNames, selected: fastest(of: nodeNames)),
+            ProxyGroup(
+                name: pinnedGroupName, kind: .urlTest, members: japan, selected: pinnedNodeName,
+                pinned: pinnedNodeName),
             ProxyGroup(name: "🔯 故障转移", kind: .fallback, members: japan, selected: firstAlive(of: japan)),
             ProxyGroup(name: "⚖️ 负载均衡", kind: .loadBalance, members: balanced, selected: nil),
+            ProxyGroup(
+                name: relayGroupName, kind: .relay,
+                members: ["🇭🇰【亚洲】香港03丨IEPL【1.5x】", "🇺🇸【北美洲】美国01原生丨直连【2x】"], selected: nil),
         ]
     }
+
+    /// The url-test group a person pinned a node in, and that node: not its fastest.
+    static let pinnedGroupName = "🇯🇵 日本自动"
+    static let pinnedNodeName = "🇯🇵【亚洲】日本02丨直连"
+    static let relayGroupName = "🔗 中转链路"
 
     /// The node with the lowest delay: what a url-test group routes through until a person
     /// pins another.
@@ -194,20 +208,6 @@ enum PrototypeData {
         ]
         let autoGroup = ProxyGroup(name: auto, kind: .urlTest, members: nodeNames, selected: fastest(of: nodeNames))
         return [main, autoGroup] + regionGroups + services
-    }
-
-    /// The relay chain dials through the scenario's main group.
-    static func chain(for scenario: PrototypeScenario) -> ProxyChain {
-        var via = scenario == .manyGroups ? manyGroupsMainName : mainGroupName
-        #if DEBUG
-            if scenario == .stress { via = StressData.mainGroupName }
-        #endif
-        return ProxyChain(
-            name: "落地 · 我的 VPS",
-            via: via,
-            exitName: "我的 VPS",
-            exitLegLatency: .milliseconds(96)
-        )
     }
 
     /// One of each state the subscription row and its flyout show: healthy and current,
@@ -287,7 +287,7 @@ enum PrototypeData {
     /// The delay of every node that has been tested, as the panel opens.
     static let initialLatencies: [String: Latency] = nodes.compactMapValues(\.latency)
     /// 全局 is mihomo's `GLOBAL`, a selector over every proxy.
-    static let globalKind = GroupKind.select
+    static let globalName = "GLOBAL"
     /// How long a node that does not answer takes to give up.
     static let testTimeout: Duration = .seconds(2)
 
@@ -361,8 +361,6 @@ enum PrototypeData {
         ],
         // Every probe failed: the name is the only hint.
         "🇯🇵【亚洲】日本01丨直连": [.failed, .failed, .failed],
-        // The relay's landing proxy, measured through the whole chain.
-        "我的 VPS": Array(repeating: .trace(TraceResult(ip: "198.51.100.200", loc: "US", colo: "SJC")), count: 3),
     ]
 
     /// `export` lines for a terminal, pointing at the core's mixed port. `no_proxy` lists only

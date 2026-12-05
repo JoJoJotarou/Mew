@@ -3,8 +3,8 @@ import AppKitBridge
 import Platform
 import SwiftUI
 
-/// The whole panel: hero, switches, then the scrolling middle (`PanelMiddle`), then the
-/// bottom menu (`BottomMenu`). Only the middle scrolls. Includes the room for its own shadow
+/// The whole panel: hero, switches, then the middle (`PanelMiddle`), then the
+/// bottom menu (`BottomMenu`). Includes the room for its own shadow
 /// (`PanelMetrics.shadowInsets`), so the window around it stays transparent.
 ///
 /// The panel always takes its own height and sits at the top of whatever space it gets,
@@ -17,7 +17,6 @@ public struct MenuBarView: View {
     private let panelHeightChanged: (CGFloat) -> Void
     private let dismiss: () -> Void
     @State private var scroll: MiddleScrollState
-    private let scrollAnchor: UnitPoint?
     private let partFramesChanged: ((PanelPart, CGRect) -> Void)?
     @Environment(\.openSettings) private var openSettings
     @Environment(\.colorScheme) private var colorScheme
@@ -34,19 +33,17 @@ public struct MenuBarView: View {
         dismiss: @escaping () -> Void
     ) {
         self.init(
-            model: model, maxHeight: maxHeight, scroll: MiddleScrollState(), scrollAnchor: nil,
+            model: model, maxHeight: maxHeight, scroll: MiddleScrollState(),
             partFramesChanged: nil, panelHeightChanged: panelHeightChanged, dismiss: dismiss)
     }
 
-    /// For tests and renders: `scroll` lets them read where rows sit; `scrollAnchor` starts
-    /// the middle scrolled that far down its content (`.top` to `.bottom`);
+    /// For tests and renders: `scroll` lets them read where rows sit;
     /// `partFramesChanged` reports where each part of the panel sits, in the panel's
     /// coordinates, whenever its layout changes.
     init(
         model: MenuBarModel,
         maxHeight: CGFloat,
         scroll: MiddleScrollState = MiddleScrollState(),
-        scrollAnchor: UnitPoint?,
         partFramesChanged: ((PanelPart, CGRect) -> Void)?,
         panelHeightChanged: @escaping (CGFloat) -> Void,
         dismiss: @escaping () -> Void
@@ -56,7 +53,6 @@ public struct MenuBarView: View {
         self.panelHeightChanged = panelHeightChanged
         self.dismiss = dismiss
         _scroll = State(initialValue: scroll)
-        self.scrollAnchor = scrollAnchor
         self.partFramesChanged = partFramesChanged
     }
 
@@ -66,7 +62,6 @@ public struct MenuBarView: View {
             .frame(width: PanelMetrics.width)
             .frame(maxHeight: maxHeight)
             .animation(motion, value: model.mode)
-            .animation(motion, value: model.isGroupsExpanded)
             .onChange(of: model.settingsRequests) { showSettings() }
             .coordinateSpace(.named(PanelSurface.coordinateSpace))
             // The content's height, up to the cap, whatever height the window offers.
@@ -87,8 +82,8 @@ public struct MenuBarView: View {
     }
 
     /// Hero, switches, middle and bottom menu. Hero, switches and bottom menu keep one
-    /// height in every state (a state banner is the one exception); only the middle grows,
-    /// shrinks or scrolls.
+    /// height in every state (a state banner is the one exception); only the middle changes,
+    /// with the mode.
     private var content: some View {
         VStack(spacing: 0) {
             HeroView(model: model, openSettings: showSettings)
@@ -96,7 +91,7 @@ public struct MenuBarView: View {
             ControlsSection(model: model)
                 .reportFrame(.controls, to: partFramesChanged)
             Hairline()
-            PanelMiddle(model: model, scroll: scroll, scrollAnchor: scrollAnchor)
+            PanelMiddle(model: model, scroll: scroll)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .reportFrame(.middle, to: partFramesChanged)
             Hairline()

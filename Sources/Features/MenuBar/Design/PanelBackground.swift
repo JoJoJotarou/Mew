@@ -87,9 +87,18 @@ enum PanelSurface {
 /// The panel's drop shadow, about as tight as a system menu's, drawn only outside the
 /// shape so a frosted panel's blur is not darkened from behind. It must stay inside
 /// `PanelMetrics.shadowInsets`.
+///
+/// A side whose window room (`room`) is narrower than the shadow's `reach` (a flyout's
+/// side facing the main panel, which stops at the gap) fades the shadow out across that
+/// room: cut off by the window's edge instead, it would end in a hard dark band wherever
+/// the flyout hangs below the main panel.
 struct PanelShadow: View {
     let shape: RoundedRectangle
     let isDark: Bool
+    var room: EdgeInsets?
+
+    /// How far past the shape the shadow still shows.
+    static let reach: CGFloat = 12
 
     var body: some View {
         shape
@@ -97,23 +106,47 @@ struct PanelShadow: View {
             .shadow(color: .black.opacity(isDark ? 0.35 : 0.09), radius: 6, y: 3)
             .shadow(color: .black.opacity(isDark ? 0.4 : 0.06), radius: 0.5, y: 0.5)
             .mask {
-                Rectangle()
-                    .padding(-20)
-                    .overlay(shape.blendMode(.destinationOut))
-                    .compositingGroup()
+                HStack(spacing: 0) {
+                    side(room: room?.leading, fadesTo: .leading)
+                    Rectangle()
+                    side(room: room?.trailing, fadesTo: .trailing)
+                }
+                .padding(.vertical, -20)
+                .overlay(shape.blendMode(.destinationOut))
+                .compositingGroup()
             }
             .allowsHitTesting(false)
+    }
+
+    /// The mask beside the shape: whole as far as the shadow reaches, or fading to clear
+    /// at the edge of a narrower room.
+    @ViewBuilder private func side(room: CGFloat?, fadesTo edge: HorizontalEdge) -> some View {
+        if let room, room < Self.reach {
+            LinearGradient(
+                colors: [.black, .clear], startPoint: edge == .leading ? .trailing : .leading,
+                endPoint: edge == .leading ? .leading : .trailing
+            )
+            .frame(width: room)
+            .padding(edge == .leading ? .leading : .trailing, -room)
+        } else {
+            Rectangle()
+                .frame(width: 20)
+                .padding(edge == .leading ? .leading : .trailing, -20)
+        }
     }
 }
 
 extension View {
     /// The surface every panel window shows, the main panel and its flyout alike: the
-    /// material, its outline, the squircle and the shadow outside it.
-    func panelChrome(material: PanelMaterial, isDark: Bool) -> some View {
+    /// material, its outline, the squircle and the shadow outside it. `room` is the
+    /// window's room beside the shape, when a side may be too narrow for the shadow.
+    func panelChrome(
+        material: PanelMaterial, isDark: Bool, room: EdgeInsets? = nil
+    ) -> some View {
         let shape = RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius, style: .continuous)
         return background(PanelBackground(material: material))
             .overlay(PanelEdge(material: material))
             .clipShape(shape)
-            .background(PanelShadow(shape: shape, isDark: isDark))
+            .background(PanelShadow(shape: shape, isDark: isDark, room: room))
     }
 }

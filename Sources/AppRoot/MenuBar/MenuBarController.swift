@@ -72,7 +72,7 @@ public final class MenuBarController: NSObject {
             self.detail = detail
             self.placement = placement
             presentation = FlyoutPresentation(animator: animator)
-            height = placement.panelFrame.height
+            height = placement.openingFrame.height
         }
 
         /// Takes the window off screen and drops its SwiftUI content. AppKit may keep an
@@ -259,7 +259,8 @@ public final class MenuBarController: NSObject {
     /// it and hands the keyboard back to the panel.
     private func detailChanged() {
         let wanted = isOpen ? model.detail : nil
-        guard wanted != flyout?.detail else { return }
+        // A group's nodes push inside the groups' flyout: the same window.
+        guard wanted?.flyout != flyout?.detail.flyout else { return }
         closeFlyout(animated: true)
         if let wanted {
             showFlyout(wanted)
@@ -282,6 +283,7 @@ public final class MenuBarController: NSObject {
                 mainPanelFrame: main,
                 rowTop: main.maxY - model.detailAnchor,
                 contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model, cappedAt: placement.maxPanelHeight),
+                roomHeight: FlyoutPlacement.roomHeight(of: detail, in: model, cappedAt: placement.maxPanelHeight),
                 maxHeight: placement.maxPanelHeight,
                 visibleFrame: placement.visibleFrame
             ),
@@ -317,7 +319,7 @@ public final class MenuBarController: NSObject {
         content.wantsLayer = true
         guard let layer = content.layer else { return }
         old.presentation.hold()
-        var area = new.placement.panelFrame.offsetBy(dx: -old.window.frame.minX, dy: -old.window.frame.minY)
+        var area = new.placement.openingFrame.offsetBy(dx: -old.window.frame.minX, dy: -old.window.frame.minY)
         if layer.contentsAreFlipped() { area.origin.y = layer.bounds.height - area.maxY }
         let whole = CALayer()
         whole.frame = layer.bounds

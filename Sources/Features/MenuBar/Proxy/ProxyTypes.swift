@@ -13,21 +13,25 @@ enum Latency: Hashable, Sendable {
     case milliseconds(Int)
     case timeout
 
-    /// How a delay reads, after the grading mihomo clients share: fast in green, slow in
-    /// orange, failed in red. They split fast from slow between 250 ms (Clash Verge Rev)
-    /// and 600 ms (FlClash); Mew takes ClashX Meta's 300.
-    enum Tone {
+    /// How a delay reads. mihomo clients split fast from slow
+    /// somewhere between 250 ms (Clash Verge Rev) and 600 ms (FlClash); the steps here
+    /// grade the range they argue over instead of picking one line in it.
+    enum Tone: Equatable {
+        /// Green.
         case fast
+        /// Yellow; a darker ochre on light backgrounds.
+        case fair
+        /// Orange.
         case slow
+        /// Red: very slow, or no answer.
         case failed
     }
 
     var tone: Tone {
-        switch self {
-        case .milliseconds(let value) where value < 300: .fast
-        case .milliseconds: .slow
-        case .timeout: .failed
-        }
+        guard case .milliseconds(let value) = self else { return .failed }
+        if value < 150 { return .fast }
+        if value < 300 { return .fair }
+        return value < 600 ? .slow : .failed
     }
 
     static func + (lhs: Self, rhs: Self) -> Self {
@@ -74,7 +78,7 @@ enum GroupKind: String, Hashable, Sendable {
 
     /// mihomo's `type` string, verbatim, as Clash Verge Rev's own group list shows it. Its
     /// translated strategy sentences ("Select proxy based on URL test delay") are far too
-    /// long for a flyout's one-line footer.
+    /// long beside a group's name in a node list's navigation bar.
     var mihomoType: String {
         switch self {
         case .select: "Selector"
@@ -98,15 +102,6 @@ struct ProxyGroup: Identifiable, Hashable, Sendable {
     var selected: String?
     /// The member a person fixed in a url-test or fallback group (mihomo's `fixed`).
     var pinned: String?
-}
-
-/// A relay: traffic dials through `via` first, then exits at `exitName`.
-struct ProxyChain: Hashable, Sendable {
-    let name: String
-    let via: String
-    let exitName: String
-    /// The exit leg's own delay; the chain's latency adds the first hop's.
-    let exitLegLatency: Latency
 }
 
 /// A remote subscription: where the groups and nodes come from. Times are on the model's

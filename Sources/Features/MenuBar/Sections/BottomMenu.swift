@@ -256,21 +256,33 @@ struct ActionRow: View {
     let dismiss: () -> Void
     /// Closes the panel and opens Settings.
     let openSettings: () -> Void
-    /// In a flyout, whose rows all start their lines at the gutter: the icon then sits at
-    /// the leading edge of its column, its ink level with the flyout's names, rather than
-    /// centred in the column as on the panel's own rows.
-    var alignsIconToGutter = false
+    var iconPlacement = IconPlacement.centred
+
+    /// Where the row's symbol sits in its column.
+    enum IconPlacement {
+        /// Centred in the icon column, as on the panel's own rows.
+        case centred
+        /// In a submenu flyout: at the column's leading edge, its ink on the gutter.
+        case flyoutGutter
+        /// In the subscription flyout: centred in its rail (`PanelMetrics.railWidth`) like
+        /// the entries' usage rings, so the titles start where the names do.
+        case subscriptionRail
+
+        var columnWidth: CGFloat { self == .subscriptionRail ? PanelMetrics.railWidth : PanelMetrics.iconColumn }
+    }
 
     var body: some View {
+        let leads = iconPlacement == .flyoutGutter
+        let width = iconPlacement.columnWidth
         Button {
             if action != .updateAllSubscriptions { model.closeDetail() }
             perform()
         } label: {
-            ListRow {
+            ListRow(iconWidth: width) {
                 if isConfirmingCopy {
-                    RowIcon(systemName: "checkmark", color: .accentColor, leadsTheColumn: alignsIconToGutter)
+                    RowIcon(systemName: "checkmark", color: .accentColor, leadsTheColumn: leads, columnWidth: width)
                 } else if let icon = action.icon {
-                    RowIcon(systemName: icon, leadsTheColumn: alignsIconToGutter)
+                    RowIcon(systemName: icon, leadsTheColumn: leads, columnWidth: width)
                 } else {
                     // Holds the column open: an empty one would drop out of the row's stack.
                     Color.clear.frame(height: 1)

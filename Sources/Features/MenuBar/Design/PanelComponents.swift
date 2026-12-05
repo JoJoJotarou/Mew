@@ -132,19 +132,10 @@ struct PanelSegmentedControl<Value: Hashable>: View {
     }
 }
 
-/// Says a row opens a flyout, like a menu item with a submenu (right), or unfolds a list
-/// under itself (down while folded, up while unfolded).
+/// Says a row opens a flyout, like a menu item with a submenu.
 struct DisclosureChevron: View {
-    enum Direction: String {
-        case right
-        case down
-        case up
-    }
-
-    var direction = Direction.right
-
     var body: some View {
-        Image(systemName: "chevron.\(direction.rawValue)")
+        Image(systemName: "chevron.right")
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(.tertiary)
             .frame(width: 12)
@@ -207,9 +198,11 @@ struct SmallSpinner: View {
 
 /// A small borderless icon button, washed while under the pointer: the ↻ on a hovered
 /// subscription, the bolt on a hovered node, the buttons beside a flyout's search field.
-/// While `isBusy` it shows the spinner and takes no click.
+/// While `isBusy` it shows the spinner and takes no click. Its tooltip is its label
+/// unless `tooltip` says more.
 struct RowActionButton: View {
     let label: Text
+    var tooltip: Text?
     var isBusy = false
     let action: () -> Void
     private let glyph: AnyView
@@ -220,16 +213,19 @@ struct RowActionButton: View {
     /// How far its wash reaches past the trailing text edge, so the glyph lines up with it.
     static let outset: CGFloat = 4
 
-    init(systemName: String, label: Text, isBusy: Bool = false, action: @escaping () -> Void) {
-        self.init(label: label, isBusy: isBusy, action: action) { Image(systemName: systemName) }
+    init(
+        systemName: String, label: Text, tooltip: Text? = nil, isBusy: Bool = false, action: @escaping () -> Void
+    ) {
+        self.init(label: label, tooltip: tooltip, isBusy: isBusy, action: action) { Image(systemName: systemName) }
     }
 
     /// A drawn glyph, for an icon no SF Symbol shows; it takes the button's font and colour.
     init(
-        label: Text, isBusy: Bool = false, action: @escaping () -> Void,
+        label: Text, tooltip: Text? = nil, isBusy: Bool = false, action: @escaping () -> Void,
         @ViewBuilder glyph: () -> some View
     ) {
         self.label = label
+        self.tooltip = tooltip
         self.isBusy = isBusy
         self.action = action
         self.glyph = AnyView(glyph())
@@ -261,7 +257,7 @@ struct RowActionButton: View {
         .opacity(isEnabled ? 1 : 0.5)
         .onHover { isHovered = $0 }
         .accessibilityLabel(label)
-        .help(label)
+        .help(tooltip ?? label)
     }
 }
 
@@ -291,12 +287,42 @@ struct RowIcon: View {
     /// is level with the names of the flyout's two-line rows, which have no column before
     /// them; on the panel's own rows it is centred in the column instead.
     var leadsTheColumn = false
+    /// The subscription flyout's actions centre theirs in its rail (`PanelMetrics.railWidth`).
+    var columnWidth = PanelMetrics.iconColumn
 
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: 13))
             .foregroundStyle(color)
-            .frame(width: PanelMetrics.iconColumn, alignment: leadsTheColumn ? .leading : .center)
+            .frame(width: columnWidth, alignment: leadsTheColumn ? .leading : .center)
             .offset(x: leadsTheColumn ? -PanelMetrics.iconSidebearing : 0)
+    }
+}
+
+/// A node row's selection bar: a short 3pt fully rounded accent bar inside the
+/// row's highlight, centred on the row and, across, centred between the highlight's
+/// leading edge (`PanelMetrics.highlightInset`) and the ink after it (`contentStart`), so
+/// the room on its two sides is equal. The row places it in a `.leading` overlay, so it
+/// takes no room and nothing in the row moves for it.
+struct FlyoutSelectionBar: View {
+    let height: CGFloat
+    /// Where the ink after the bar starts, from the row's leading edge.
+    let contentStart: CGFloat
+
+    static let rowHeight: CGFloat = 14
+    static let width: CGFloat = 3
+
+    /// The bar's leading edge, from the row's.
+    static func leading(before contentStart: CGFloat) -> CGFloat {
+        (PanelMetrics.highlightInset + contentStart - width) / 2
+    }
+
+    var body: some View {
+        Capsule(style: .continuous)
+            .fill(Color.accentColor)
+            .frame(width: Self.width, height: height)
+            .padding(.leading, Self.leading(before: contentStart))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

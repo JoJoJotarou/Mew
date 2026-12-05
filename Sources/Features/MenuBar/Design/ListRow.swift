@@ -1,28 +1,37 @@
+import Platform
 import SwiftUI
 
 /// The grammar of the panel's one-line rows: the middle's and the bottom menu's rows,
-/// group and chain rows, and a flyout's actions. A flyout's node and subscription rows
+/// group rows, and a flyout's actions. A flyout's node and subscription rows
 /// have their own (`FlyoutRow`). Inside the gutters, left to right:
 ///
 ///     | icon 20 | title …        value | latency 46 | accessory 12 |
 ///
-/// The icon column is reserved on every row: a symbol on menu rows, the selection mark on
-/// rows that pick, empty on group rows. So every title starts at `titleInset`. The accessory column is reserved too, so the latency column's
-/// trailing edge lines up across all rows. A row without a delay leaves out the latency
-/// column and lets its value run to that same trailing edge.
+/// The icon column holds a symbol on the panel's menu rows, so their titles start at
+/// `titleInset`. A flyout's group rows hold their type's badge there
+/// (`GroupTypeBadgeView.size` wide). The accessory column is
+/// reserved on every row, so the latency column's trailing edge lines up across them. A
+/// row without a delay leaves out the latency column and lets its value run to that same
+/// trailing edge.
 struct ListRow<Icon: View, Title: View, Value: View>: View {
     var latency: Latency?
     var accessory: RowAccessory = .none
     /// The value never truncates; the title gives way first (a subscription's usage).
     var keepsValue = false
+    /// The icon column's width: the subscription flyout's actions take its rail's
+    /// (`PanelMetrics.railWidth`), so their titles start where its names do; nil for no
+    /// icon column at all.
+    var iconWidth: CGFloat? = PanelMetrics.iconColumn
     @ViewBuilder let icon: Icon
     @ViewBuilder let title: Title
     @ViewBuilder let value: Value
 
     var body: some View {
         HStack(spacing: PanelMetrics.columnSpacing) {
-            icon
-                .frame(width: PanelMetrics.iconColumn)
+            if let iconWidth {
+                icon
+                    .frame(width: iconWidth)
+            }
             title
                 .lineLimit(1)
                 .layoutPriority(keepsValue ? 1 : 2)
@@ -49,9 +58,21 @@ struct ListRow<Icon: View, Title: View, Value: View>: View {
             Color.clear.frame(height: 1)
         case .chevron:
             DisclosureChevron()
-        case .disclosure(let isExpanded):
-            DisclosureChevron(direction: isExpanded ? .up : .down)
         }
+    }
+}
+
+extension ListRow where Icon == EmptyView {
+    /// A row with no icon column: its title starts at the gutter.
+    init(
+        latency: Latency? = nil,
+        accessory: RowAccessory = .none,
+        @ViewBuilder title: () -> Title,
+        @ViewBuilder value: () -> Value
+    ) {
+        self.init(
+            latency: latency, accessory: accessory, iconWidth: nil,
+            icon: { EmptyView() }, title: title, value: value)
     }
 }
 
@@ -59,11 +80,12 @@ extension ListRow where Value == EmptyView {
     init(
         latency: Latency? = nil,
         accessory: RowAccessory = .none,
+        iconWidth: CGFloat? = PanelMetrics.iconColumn,
         @ViewBuilder icon: () -> Icon,
         @ViewBuilder title: () -> Title
     ) {
         self.init(
-            latency: latency, accessory: accessory, icon: icon, title: title,
+            latency: latency, accessory: accessory, iconWidth: iconWidth, icon: icon, title: title,
             value: { EmptyView() })
     }
 }
@@ -73,43 +95,27 @@ enum RowAccessory: Equatable {
     case none
     /// The row opens a flyout.
     case chevron
-    /// The row unfolds a list under itself: down while folded, up while unfolded.
-    case disclosure(isExpanded: Bool)
 }
 
-/// "86 ms" or 超时 in its tone's color; digits tabular so the column reads cleanly.
+/// "86 ms" or 超时 in the colour its grade has (`Latency.tone`);
+/// digits tabular so the column reads cleanly.
 struct LatencyText: View {
     let latency: Latency
 
-    var body: some View {
-        Group {
-            switch latency {
-            case .milliseconds(let value): Text(verbatim: "\(value) ms")
-            case .timeout: Text("Timeout", bundle: .module)
-            }
+    /// The delay's words, uncoloured: for accessibility values.
+    static func label(_ latency: Latency) -> Text {
+        switch latency {
+        case .milliseconds(let value): Text(verbatim: "\(value) ms")
+        case .timeout: Text("Timeout", bundle: .module)
         }
-        .font(PanelFont.latency)
-        .foregroundStyle(latency.tone.color)
-        .lineLimit(1)
-        .fixedSize()
     }
-}
-
-/// The current pick in the main panel (the relay chain's row), like a macOS menu's
-/// checkmark: in the icon column, in the label color (never the system accent), as heavy
-/// as the row's text; or the empty column it would take. A flyout's pick shows as its row's
-/// accent highlight instead (`PanelRowButtonStyle.isSelected`).
-struct SelectionMark: View {
-    let isOn: Bool
 
     var body: some View {
-        if isOn {
-            Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.primary)
-        } else {
-            Color.clear.frame(height: 1)
-        }
+        Self.label(latency)
+            .font(PanelFont.latency)
+            .foregroundStyle(latency.tone.color)
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 
@@ -121,8 +127,9 @@ struct SelectionMark: View {
 ///
 /// (the delay sits halfway between the lines). The status never truncates; the lines give
 /// way. A row with nothing to show there passes an `EmptyView` and its lines run to the
-/// trailing gutter. The current pick says so with its highlight
-/// (`PanelRowButtonStyle.isSelected`), not with a mark.
+/// trailing gutter. The current node says so with its highlight
+/// (`PanelRowButtonStyle.isSelected`), not with a mark; the subscription entry puts its
+/// usage ring before the row and marks the current one with a check (`SubscriptionEntry`).
 struct FlyoutRow<Title: View, Caption: View, Status: View>: View {
     @ViewBuilder let title: Title
     @ViewBuilder let caption: Caption

@@ -77,20 +77,6 @@ struct HeroLogicTests {
         #expect(exits.allSatisfy { abs($0.share - 0.5) < 0.001 })
     }
 
-    @Test func dialerMapResolvesRelayHopsAndStopsOnCycles() throws {
-        var traffic = ExitTraffic()
-        traffic.ingest([MihomoConnection(id: "c", chains: ["我的 VPS"], upload: 0, download: 0)], elapsed: .seconds(1))
-        traffic.ingest(
-            [MihomoConnection(id: "c", chains: ["我的 VPS"], upload: 1_000, download: 9_000)],
-            elapsed: .seconds(1)
-        )
-        let chain = try #require(traffic.exits(dialers: ["我的 VPS": "HK-01", "HK-01": "Entry"]).first)
-        #expect(chain.via == ["Entry", "HK-01"])
-
-        let cyclic = try #require(traffic.exits(dialers: ["我的 VPS": "HK-01", "HK-01": "我的 VPS"]).first)
-        #expect(cyclic.via == ["HK-01"])
-    }
-
     @Test func quietSnapshotsEnterIdleAndBusySnapshotWakesUp() {
         var traffic = ExitTraffic(window: 3, idleAfter: 3, quietBelow: 512)
         let conn = { (bytes: Int64) in [MihomoConnection(id: "k", chains: ["HK-01"], upload: 0, download: bytes)] }

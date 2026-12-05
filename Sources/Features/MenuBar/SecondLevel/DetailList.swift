@@ -1,13 +1,17 @@
 import AppKitBridge
 import SwiftUI
 
-/// A flyout's list. Like a macOS submenu it has no header: its first item sits level with
-/// the row that opened it, `firstRowTop` below the flyout's top. A node flyout starts with
-/// its toolbar (the search field and two buttons), then an inset divider, the nodes, and a
-/// footer under another inset divider; the subscription flyout lists the subscriptions,
-/// then its actions under an inset divider; a submenu lists its actions. The scrolling
-/// part runs edge to edge between those dividers (or the flyout's own edges), so scrolled
-/// rows are cut off cleanly there; nothing fades.
+/// A flyout's list. Like a macOS submenu its first item sits level with the row that
+/// opened it, `firstRowTop` below the flyout's top. The groups' flyout lists the groups.
+/// A node list (a group's nodes, pushed in its place, or 全局's)
+/// starts with its navigation bar (`NodeListHeader`) and a full-width search field (left
+/// out below `MenuBarModel.searchHiddenBelow` members, the bar then saying the count);
+/// 全局's has one row, the search field beside the sort and test buttons, and no count. An
+/// inset divider follows and the rows: the policies, an inset hairline on the boundary between
+/// rows, the nodes. It has no footer. The subscription flyout lists the subscriptions, then its actions under an
+/// inset divider; a submenu lists its actions. The scrolling part runs edge to edge
+/// between those dividers (or the flyout's own edges), so scrolled rows are cut off
+/// cleanly there; nothing fades.
 ///
 /// Every height in it is fixed, so `height(of:in:)` knows the whole list's height before
 /// anything is laid out, and the flyout's window can be sized before it shows.
@@ -36,25 +40,35 @@ struct DetailList: View {
     static let dividerSpacing = BottomMenu.dividerSpacing
     /// A divider between a submenu's groups, with its room above and below.
     static let sectionDividerHeight = 1 + 2 * dividerSpacing
+    /// Between a group's navigation bar and its search field.
+    static let headerSpacing: CGFloat = 2
 
     var body: some View {
         let isSearching = !model.memberQuery.trimmingCharacters(in: .whitespaces).isEmpty
         let names = detail.listsNodes ? model.listedMembers(of: detail) : []
-        let footer = model.footer(for: detail)
+        let dividerAt = detail.listsNodes ? Self.dividerAt(in: names, model: model) : nil
         let layout = Layout(of: detail, in: model)
-        let itemCount = detail.listsNodes ? names.count : Self.itemCount(of: detail, in: model)
-        let height = layout.height(itemCount: itemCount, cappedAt: maxHeight)
+        let height = layout.height(itemCount: Self.shownItemCount(of: detail, in: model), cappedAt: maxHeight)
         let viewport = height - layout.head - layout.tail
         let selected = isSearching ? nil : selectedIndex(names: names)
         VStack(spacing: 0) {
             if detail.listsNodes {
-                NodeToolbar(model: model, detail: detail, canTestAll: model.listedNodeCount(of: detail) > 0)
-                    .padding(.top, Self.topPadding)
-                    .padding(.bottom, Self.dividerSpacing)
+                let showsSearch = detail != .global && model.showsSearch(in: detail)
+                NodeListHeader(
+                    model: model, detail: detail, canTestAll: model.listedNodeCount(of: detail) > 0,
+                    memberCount: Self.navigationBarCount(of: detail, in: model)
+                )
+                .padding(.top, Self.topPadding)
+                .padding(.bottom, showsSearch ? Self.headerSpacing : Self.dividerSpacing)
+                if showsSearch {
+                    MemberSearchField(query: $model.memberQuery, memberCount: model.memberCounts(of: detail).members)
+                        .padding(.horizontal, PanelMetrics.gutter)
+                        .padding(.bottom, Self.dividerSpacing)
+                }
                 Hairline()
             }
             ScrollView {
-                rows(names: names, viewport: viewport, layout: layout, selectedIndex: selected)
+                rows(names: names, dividerAt: dividerAt, viewport: viewport, layout: layout, selectedIndex: selected)
                     .padding(.top, layout.contentTop)
                     .padding(.bottom, layout.contentBottom)
                     .scrollBarWithoutTrack()
@@ -64,12 +78,6 @@ struct DetailList: View {
                             selectedIndex: selected, itemHeight: layout.itemHeight, viewport: viewportHeight,
                             document: documentHeight)
                     }
-            }
-            if let footer {
-                Hairline()
-                NodeFooterView(footer: footer)
-                    .padding(.top, Self.dividerSpacing)
-                    .padding(.bottom, Self.bottomPadding)
             }
             if detail == .subscriptions {
                 Hairline()
@@ -83,6 +91,13 @@ struct DetailList: View {
         .frame(height: height)
     }
 
+    /// The member count a group's navigation bar says: only when no search field says it,
+    /// so the count shows once. 全局's header has no title to say it in.
+    static func navigationBarCount(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> Int? {
+        guard case .group = detail, !model.showsSearch(in: detail) else { return nil }
+        return model.memberCounts(of: detail).members
+    }
+
     /// The selected row's index in the unfiltered list, if it shows.
     private func selectedIndex(names: [String]) -> Int? {
         switch detail {
@@ -93,7 +108,7 @@ struct DetailList: View {
             return names.firstIndex(of: model.globalSelection)
         case .subscriptions:
             return model.subscriptions.firstIndex { $0.id == model.currentSubscriptionID }
-        case .menu:
+        case .groups, .menu:
             return nil
         }
     }
@@ -113,53 +128,77 @@ struct DetailList: View {
 
     /// The list's height with nothing filtered; past the cap its items scroll.
     static func height(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> CGFloat {
-        Layout(of: detail, in: model).height(itemCount: rowCount(of: detail, in: model))
+        Layout(of: detail, in: model).height(itemCount: itemCount(of: detail, in: model))
     }
 
     /// A flyout's height on this screen: its list's own, or less than the cap, shrunk to
-    /// whole rows so the rows at rest are never cut by the footer's divider. The first row
+    /// whole rows so the rows at rest are never cut by the bottom divider. The first row
     /// keeps its place under the flyout's top either way.
     static func height(of detail: MenuBarModel.Detail, in model: MenuBarModel, cappedAt cap: CGFloat) -> CGFloat {
-        Layout(of: detail, in: model).height(itemCount: rowCount(of: detail, in: model), cappedAt: cap)
+        Layout(of: detail, in: model).height(itemCount: itemCount(of: detail, in: model), cappedAt: cap)
     }
 
-    /// The rows the list shows with nothing filtered.
-    private static func rowCount(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> Int {
-        switch detail {
-        case .group(let name):
-            model.group(named: name).map { model.selectableMembers(of: $0).count } ?? 0
-        case .global:
-            model.globalMembers().count
-        case .subscriptions, .menu:
-            itemCount(of: detail, in: model)
-        }
+    /// The height the list takes now: `height(of:in:cappedAt:)`, less what a search
+    /// filters out.
+    static func shownHeight(of detail: MenuBarModel.Detail, in model: MenuBarModel, cappedAt cap: CGFloat)
+        -> CGFloat
+    {
+        Layout(of: detail, in: model).height(itemCount: shownItemCount(of: detail, in: model), cappedAt: cap)
     }
 
+    /// Where the shown node list's divider sits: on top of its first node, when policies
+    /// come before it; nil when either part is empty, or for any other list.
+    static func dividerAt(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> Int? {
+        guard detail.listsNodes else { return nil }
+        return dividerAt(in: model.listedMembers(of: detail), model: model)
+    }
+
+    private static func dividerAt(in names: [String], model: MenuBarModel) -> Int? {
+        let policies = model.policyCount(in: names)
+        return policies > 0 && policies < names.count ? policies : nil
+    }
+
+    /// The items the list shows with nothing filtered.
     private static func itemCount(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> Int {
         switch detail {
-        case .group, .global: 0
+        case .group, .global: model.memberCounts(of: detail).members
+        case .groups: model.groups.count
         case .subscriptions: model.subscriptions.count
         case .menu(let submenu): submenu.actions(in: model).count
         }
     }
 
+    /// The items the list shows now: a node list's, less what a search filters out.
+    private static func shownItemCount(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> Int {
+        detail.listsNodes ? model.listedMembers(of: detail).count : itemCount(of: detail, in: model)
+    }
+
     /// The fixed heights around a flyout's scrolling part.
     private struct Layout {
-        /// Above the scrolling part: the toolbar and its divider, or nothing.
+        /// Above the scrolling part: a group's navigation bar, search field (when it
+        /// shows) and divider; 全局's one row (search field and buttons) and divider; or nothing.
         let head: CGFloat
-        /// Below it: the footer or the actions under their divider, or nothing.
+        /// Below it: the subscription flyout's actions under their divider, or nothing.
         let tail: CGFloat
         let itemHeight: CGFloat
-        /// Between the items: a submenu's dividers between its groups of actions.
+        /// Between the items: a submenu's dividers between its groups of actions. A node
+        /// list's divider between its policies and its nodes takes no room (`NodeRows`).
         var dividers: CGFloat = 0
 
         init(of detail: MenuBarModel.Detail, in model: MenuBarModel) {
-            let hasFooter = model.footer(for: detail) != nil
             switch detail {
             case .group, .global:
-                head = DetailList.topPadding + MemberSearchField.height + DetailList.dividerSpacing + 1
-                tail = hasFooter ? 1 + DetailList.dividerSpacing + NodeFooterView.height + DetailList.bottomPadding : 0
-                itemHeight = PanelMetrics.twoLineRowHeight
+                head =
+                    DetailList.topPadding + NodeListHeader.height
+                    + (detail != .global && model.showsSearch(in: detail)
+                        ? DetailList.headerSpacing + MemberSearchField.height : 0)
+                    + DetailList.dividerSpacing + 1
+                tail = 0
+                itemHeight = NodeRows.rowHeight
+            case .groups:
+                head = 0
+                tail = 0
+                itemHeight = PanelMetrics.rowHeight
             case .subscriptions:
                 head = 0
                 tail =
@@ -181,8 +220,13 @@ struct DetailList: View {
         var contentBottom: CGFloat { tail > 0 ? DetailList.dividerSpacing : DetailList.bottomPadding }
 
         func height(itemCount: Int) -> CGFloat {
+            head + contentTop + itemsHeight(itemCount) + dividers + contentBottom + tail
+        }
+
+        /// The first `count` items' height.
+        private func itemsHeight(_ count: Int) -> CGFloat {
             // An empty list still shows one row: "No matching nodes".
-            head + contentTop + CGFloat(max(itemCount, 1)) * itemHeight + dividers + contentBottom + tail
+            return CGFloat(max(count, 1)) * itemHeight
         }
 
         /// The height on a screen: the whole list, or the cap with the scrolling part cut
@@ -192,14 +236,15 @@ struct DetailList: View {
         func height(itemCount: Int, cappedAt cap: CGFloat) -> CGFloat {
             let full = height(itemCount: itemCount)
             guard full > cap else { return full }
-            let rows = max(1, ((cap - head - tail - dividers - contentTop) / itemHeight).rounded(.down))
+            let room = cap - head - tail - dividers - contentTop
+            let rows = max(1, (room / itemHeight).rounded(.down))
             return head + contentTop + rows * itemHeight + dividers + tail
         }
     }
 
-    @ViewBuilder private func rows(names: [String], viewport: CGFloat, layout: Layout, selectedIndex: Int?)
-        -> some View
-    {
+    @ViewBuilder private func rows(
+        names: [String], dividerAt: Int?, viewport: CGFloat, layout: Layout, selectedIndex: Int?
+    ) -> some View {
         switch detail {
         case .group, .global:
             if names.isEmpty {
@@ -207,12 +252,14 @@ struct DetailList: View {
             } else {
                 let document = layout.contentTop + CGFloat(names.count) * layout.itemHeight + layout.contentBottom
                 NodeRows(
-                    model: model, detail: detail, names: names, hoveredEntryID: hoveredEntryID,
+                    model: model, detail: detail, names: names, dividerAt: dividerAt, hoveredEntryID: hoveredEntryID,
                     viewportHeight: viewport, topInset: layout.contentTop,
                     initialOffset: Self.initialOffset(
                         selectedIndex: selectedIndex, itemHeight: layout.itemHeight, viewport: viewport,
                         document: document))
             }
+        case .groups:
+            ProxyGroupList(model: model)
         case .subscriptions:
             SubscriptionRows(model: model, hoveredEntryID: hoveredEntryID)
         case .menu(let submenu):
@@ -229,9 +276,10 @@ struct DetailList: View {
     }
 
     private func actions(_ actions: [PanelAction]) -> some View {
-        ForEach(actions, id: \.self) { action in
+        let placement: ActionRow.IconPlacement = detail == .subscriptions ? .subscriptionRail : .flyoutGutter
+        return ForEach(actions, id: \.self) { action in
             ActionRow(
-                model: model, action: action, dismiss: dismiss, openSettings: openSettings, alignsIconToGutter: true)
+                model: model, action: action, dismiss: dismiss, openSettings: openSettings, iconPlacement: placement)
         }
     }
 }

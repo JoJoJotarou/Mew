@@ -100,23 +100,18 @@ struct MenuBarViewLayoutTests {
         case openFlyout
         case openGlobalFlyout
         case openMenuFlyout
-        case foldGroups
+        case openGroupsFlyout
     }
 
-    /// Each change reports the panel's height at most once, already final, and settles
-    /// every list's content in the same pass: two more run-loop passes change nothing.
-    /// Changes start from where they hurt most: 22 groups unfolded, the middle at the cap
-    /// and scrolled.
+    /// Each change reports the panel's height at most once, already final: two more
+    /// run-loop passes change nothing. Changes start from the large provider's 22 groups.
     @Test(arguments: Action.allCases)
     func aChangeSettlesInOnePass(_ action: Action) throws {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
-        model.isGroupsExpanded = true
         if action == .modeRule { model.mode = .direct }
         if action == .openGlobalFlyout { model.mode = .global }
         let panel = PanelHarness(model: model)
-        panel.scrollMiddle(to: 300)
-        let documentsBefore = panel.documentHeights
         panel.reports.removeAll()
 
         switch action {
@@ -128,73 +123,39 @@ struct MenuBarViewLayoutTests {
         case .openFlyout: model.toggleDetail(.group(busyGroup), anchor: 0)
         case .openGlobalFlyout: model.toggleDetail(.global, anchor: 0)
         case .openMenuFlyout: model.toggleDetail(.menu(.core), anchor: 0)
-        case .foldGroups: model.isGroupsExpanded = false
+        case .openGroupsFlyout: model.toggleDetail(.groups, anchor: 0)
         }
         panel.settle()
         let reports = panel.reports
-        let documents = panel.documentHeights
         panel.settle()
         panel.settle()
         #expect(reports.count <= 1, "reports: \(reports)")
         #expect(panel.reports == reports, "late reports: \(panel.reports.dropFirst(reports.count))")
-        #expect(panel.documentHeights == documents, "list content: \(documents) then \(panel.documentHeights)")
-        if [.toggleSystemProxy, .toggleTun, .openFlyout, .openGlobalFlyout, .openMenuFlyout].contains(action) {
+        if [.toggleSystemProxy, .toggleTun, .openFlyout, .openGlobalFlyout, .openMenuFlyout, .openGroupsFlyout]
+            .contains(action)
+        {
             #expect(reports.isEmpty)
-            #expect(documents == documentsBefore, "list content: \(documentsBefore) then \(documents)")
         }
-    }
-
-    /// With the middle at its cap, scrolling it top to bottom changes neither the panel's
-    /// height nor the scrolled content's height.
-    @Test func scrollingNeverResizes() throws {
-        let model = MenuBarModel(platform: .mock())
-        model.scenario = .manyGroups
-        model.isGroupsExpanded = true
-        let panel = PanelHarness(model: model)
-        let height = try #require(panel.reports.last)
-        #expect(height == TestScreen.thirteenInch.cap)
-        let scrollView = try #require(panel.scrollViews.first)
-        let clip = scrollView.contentView
-        let document = try #require(scrollView.documentView)
-        let documentHeight = document.frame.height
-        let bottom = documentHeight - clip.bounds.height
-        try #require(bottom > 200, "the groups must overflow: \(bottom)")
-        panel.reports.removeAll()
-        var documentHeights: Set<CGFloat> = []
-        for y in stride(from: 0, through: bottom, by: 10) {
-            panel.scrollMiddle(to: y)
-            documentHeights.insert(document.frame.height)
-        }
-        #expect(panel.reports.allSatisfy { $0 == height }, "panel heights: \(Set(panel.reports))")
-        #expect(documentHeights == [documentHeight], "document heights: \(documentHeights)")
     }
 
     /// A row's anchor, where its flyout lines up its first item, is the row's top in the
-    /// panel: the subscription row first in the middle, the groups row under it, the first
-    /// group under that; the groups move up as their list scrolls, the subscription row
-    /// stays.
+    /// panel: the subscription row first in the middle, the groups row under it.
     @Test func aRowsAnchorIsItsTopInThePanel() throws {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
-        model.isGroupsExpanded = true
         let scroll = MiddleScrollState()
         let panel = PanelHarness(model: model, scroll: scroll)
         let middle = try #require(panel.parts[.middle])
         let subscriptions = scroll.anchor(for: .subscriptions)
         #expect(subscriptions == middle.minY + PanelMiddle.verticalPadding)
-        #expect(scroll.anchor(for: .group("🚀 节点选择")) == subscriptions + 2 * PanelMetrics.rowHeight)
-        let last = MenuBarModel.Detail.group(try #require(model.groups.last?.name))
-        let lastTop = scroll.anchor(for: last)
-        panel.scrollMiddle(to: 100)
-        #expect(scroll.anchor(for: last) == lastTop - 100)
-        #expect(scroll.anchor(for: .subscriptions) == subscriptions)
+        #expect(scroll.anchor(for: .groups) == subscriptions + PanelMetrics.rowHeight)
     }
 }
 
 extension MenuBarViewLayoutTests {
     enum Opened: String, CaseIterable {
         case nothing
-        case groupsExpanded
+        case groupsFlyout
         case groupFlyout
         case subscriptionsFlyout
         case coreFlyout
@@ -207,10 +168,10 @@ extension MenuBarViewLayoutTests {
         let main = try #require(model.mainGroupName)
         switch opened {
         case .nothing: break
-        case .groupsExpanded: model.isGroupsExpanded = true
+        case .groupsFlyout: model.toggleDetail(.groups, anchor: 0)
         case .groupFlyout:
-            model.isGroupsExpanded = true
-            model.toggleDetail(.group(main), anchor: 0)
+            model.toggleDetail(.groups, anchor: 0)
+            model.showGroup(main)
         case .subscriptionsFlyout: model.toggleDetail(.subscriptions, anchor: 0)
         case .coreFlyout: model.toggleDetail(.menu(.core), anchor: 0)
         case .global: model.mode = .global
@@ -299,83 +260,78 @@ struct PanelMiddleTests {
         return CGPoint(x: middle.midX, y: top + PanelMetrics.rowHeight / 2)
     }
 
-    /// A click on 代理组 unfolds the groups under it and another folds them; only the
-    /// middle changes height, hero, switches and bottom menu keep theirs.
-    @Test func clickingTheGroupsRowUnfoldsAndFoldsInPlace() throws {
+    /// A click on 代理组 opens the groups' flyout anchored at the row's top, where the flyout
+    /// puts its first group; the panel itself does not change. A click on a group there
+    /// pushes its nodes; another click on 代理组 closes the flyout.
+    @Test func clickingTheGroupsRowOpensItsFlyoutAtTheRow() throws {
         let model = MenuBarModel(platform: .mock())
-        let panel = PanelHarness(model: model, maxHeight: TestScreen.twentyFourInch.cap)
+        let scroll = MiddleScrollState()
+        let panel = PanelHarness(model: model, maxHeight: TestScreen.twentyFourInch.cap, scroll: scroll)
         let before = panel.parts
         let row = try rowCenter(1, in: panel)
         panel.click(at: row)
-        #expect(model.isGroupsExpanded)
-        let expanded = panel.parts
-        for part in [PanelPart.hero, .controls, .bottomMenu] {
-            #expect(expanded[part]?.height == before[part]?.height, "\(part)")
-        }
-        #expect(expanded[.hero] == before[.hero])
-        #expect(expanded[.controls] == before[.controls])
-        let rows = CGFloat(model.groups.count + 1)
-        let middleBefore = try #require(before[.middle])
-        #expect(try #require(expanded[.middle]).height == middleBefore.height + rows * PanelMetrics.rowHeight)
+        #expect(model.detail == .groups)
+        #expect(model.detailAnchor == row.y - PanelMetrics.rowHeight / 2)
+        #expect(model.detailAnchor == scroll.anchor(for: .groups))
+        #expect(panel.parts == before)
+
+        // Where the first group starts, found by clicking: just above it is the flyout's
+        // padding, just inside it pushes that group's nodes.
+        let flyout = FlyoutHarness(model: model, detail: .groups, maxHeight: TestScreen.thirteenInch.cap)
+        let x = PanelMetrics.flyoutWidth / 2
+        flyout.click(at: CGPoint(x: x, y: DetailList.firstRowTop - 1.5))
+        #expect(model.detail == .groups)
+        flyout.click(at: CGPoint(x: x, y: DetailList.firstRowTop + 1.5))
+        let firstGroup = try #require(model.groups.first?.name)
+        #expect(model.detail == .group(firstGroup))
+
+        model.panelClickBegan()
         panel.click(at: row)
-        #expect(!model.isGroupsExpanded)
+        #expect(model.detail == nil)
         #expect(panel.parts == before)
     }
 
-    /// The large provider's groups unfolded on a 13" screen take the panel to its cap, and
-    /// only the group list scrolls them: from under 代理组 to the middle's end, while 订阅
-    /// and 代理组 stay put.
-    @Test func manyGroupsUnfoldedScrollInsideTheMiddle() throws {
+    /// The large provider's groups overflow a short screen's cap: the flyout takes the
+    /// whole rows that fit and scrolls them.
+    @Test func manyGroupsScrollInsideTheirFlyout() throws {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
-        model.isGroupsExpanded = true
-        let screen = TestScreen.thirteenInch
-        #expect(screen.visibleFrame.height == 830)
-        let scroll = MiddleScrollState()
-        let panel = PanelHarness(model: model, maxHeight: screen.cap, scroll: scroll)
-        #expect(panel.reports.last == screen.cap)
-        #expect(panel.scrollViews.count == 1)
-        let scrollView = try #require(panel.scrollViews.first)
+        // A short screen's cap.
+        let cap: CGFloat = 400
+        let capped = DetailList.height(of: .groups, in: model, cappedAt: cap)
+        #expect(capped < DetailList.height(of: .groups, in: model))
+        // Whole rows only: less than one more row would fit.
+        #expect(cap - capped < PanelMetrics.rowHeight)
+        let flyout = FlyoutHarness(model: model, detail: .groups, maxHeight: cap)
+        #expect(flyout.reports.last == capped)
+        let scrollView = try #require(flyout.scrollViews.first)
         let document = try #require(scrollView.documentView)
         #expect(document.frame.height > scrollView.contentView.bounds.height + 200)
-        let middle = try #require(panel.parts[.middle])
-        let fixedRows = PanelMiddle.verticalPadding + 2 * PanelMetrics.rowHeight
-        #expect(abs(scrollView.contentView.bounds.height - (middle.height - fixedRows)) <= 1)
-        let subscriptions = scroll.anchor(for: .subscriptions)
-        panel.scrollMiddle(to: 200)
-        #expect(scroll.anchor(for: .subscriptions) == subscriptions)
-        let groupsRow = try rowCenter(1, in: panel)
-        panel.click(at: groupsRow)
-        #expect(!model.isGroupsExpanded)
     }
 
-    /// In 全局 and 直连 nothing in the middle scrolls.
-    @Test(arguments: [OutboundMode.global, .direct])
-    func nothingScrollsOutsideRule(_ mode: OutboundMode) {
+    /// Nothing in the panel scrolls, in any mode: the groups live in a flyout.
+    @Test(arguments: [OutboundMode.rule, .global, .direct])
+    func nothingInThePanelScrolls(_ mode: OutboundMode) {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
-        model.isGroupsExpanded = true
         model.mode = mode
         let panel = PanelHarness(model: model)
         #expect(panel.scrollViews.isEmpty)
     }
 
-    /// A click on a group opens its flyout anchored at the row's top, where the flyout puts
-    /// its search field's top.
-    @Test func clickingAGroupOpensItsFlyoutAtTheRow() throws {
+    /// A pushed group's node list starts with its navigation bar, level with the row that
+    /// opened the flyout, then the search field; a click on its ‹ returns to the groups.
+    @Test func aPushedGroupStartsWithItsNavigationBar() throws {
         let model = MenuBarModel(platform: .mock())
-        model.isGroupsExpanded = true
-        let scroll = MiddleScrollState()
-        let panel = PanelHarness(model: model, scroll: scroll)
-        // 🤖 AI 服务 is the second group, under 订阅 and 代理组.
-        let row = try rowCenter(3, in: panel)
-        panel.click(at: row)
-        #expect(model.detail == .group("🤖 AI 服务"))
-        #expect(model.detailAnchor == row.y - PanelMetrics.rowHeight / 2)
-        #expect(model.detailAnchor == scroll.anchor(for: .group("🤖 AI 服务")))
+        model.toggleDetail(.groups, anchor: 0)
+        model.showGroup("🤖 AI 服务")
         let flyout = FlyoutHarness(model: model, detail: .group("🤖 AI 服务"), maxHeight: TestScreen.thirteenInch.cap)
         let searchTop = try #require(flyout.searchFieldFrame).minY
-        #expect(abs(searchTop - DetailList.firstRowTop) <= 0.5, "\(searchTop)")
+        let expected = DetailList.firstRowTop + NodeListHeader.height + DetailList.headerSpacing
+        #expect(abs(searchTop - expected) <= 0.5, "\(searchTop)")
+        let backButtonCenter = PanelMetrics.gutter - RowActionButton.outset + RowActionButton.size / 2
+        flyout.click(at: CGPoint(x: backButtonCenter, y: DetailList.firstRowTop + NodeListHeader.height / 2))
+        #expect(model.detail == .groups)
     }
 
     /// A click on 订阅 opens the subscription flyout anchored at the row's top, where the
@@ -431,7 +387,6 @@ struct PanelMiddleTests {
         model.panelClickBegan()
         panel.click(at: CGPoint(x: middle.midX, y: middle.maxY - 2))
         #expect(model.detail == nil)
-        #expect(!model.isGroupsExpanded)
     }
 }
 
@@ -463,15 +418,15 @@ struct FlyoutLayoutTests {
         #expect(flyout.reports.last == capped)
         let windowFrame = flyout.window.frame
         let chrome =
-            DetailList.topPadding + MemberSearchField.height + MemberSearchField.bottomSpacing
-            + 1 + 2 * DetailList.dividerSpacing + NodeFooterView.height + DetailList.bottomPadding
+            DetailList.topPadding + NodeListHeader.height + DetailList.headerSpacing + MemberSearchField.height
+            + DetailList.dividerSpacing + 1 + DetailList.dividerSpacing + DetailList.bottomPadding
         model.memberQuery = "日本"
         flyout.settle()
-        #expect(flyout.reports.last == chrome + 5 * PanelMetrics.twoLineRowHeight)
+        #expect(flyout.reports.last == chrome + 5 * NodeRows.rowHeight)
         // No match still shows one row, saying so.
         model.memberQuery = "火星"
         flyout.settle()
-        #expect(flyout.reports.last == chrome + PanelMetrics.twoLineRowHeight)
+        #expect(flyout.reports.last == chrome + NodeRows.rowHeight)
         model.memberQuery = ""
         flyout.settle()
         #expect(flyout.reports.last == capped)
@@ -479,7 +434,7 @@ struct FlyoutLayoutTests {
     }
 
     /// A list longer than the cap scrolls in whole rows: at rest the last row it shows is
-    /// whole, so the footer's divider never slices one through.
+    /// whole, so the flyout's bottom edge never slices one through.
     @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global])
     func aCappedListShowsWholeRows(_ detail: MenuBarModel.Detail) throws {
         let model = MenuBarModel(platform: .mock())
@@ -487,12 +442,17 @@ struct FlyoutLayoutTests {
         let height = DetailList.height(of: detail, in: model, cappedAt: cap)
         #expect(height < DetailList.height(of: detail, in: model), "the list has to overflow the cap")
         #expect(height < cap)
-        #expect(cap - height < PanelMetrics.twoLineRowHeight)
+        #expect(cap - height < NodeRows.rowHeight)
+        // A group's list has policies above a divider, which takes no room; 全局's has none.
+        // Whole rows show wherever the list opens, at the top too.
+        model.toggleDetail(detail, anchor: 0)
+        let hasDivider = DetailList.dividerAt(of: detail, in: model) != nil
+        #expect(hasDivider == (detail != .global))
         let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: cap)
         #expect(flyout.reports.last == height)
-        // The clip holds the room under the divider, then whole rows only.
+        // The clip holds the room under the header's divider, then whole rows only.
         let viewport = try #require(flyout.scrollViews.first).contentView.bounds.height
-        let rows = (viewport - DetailList.dividerSpacing) / PanelMetrics.twoLineRowHeight
+        let rows = (viewport - DetailList.dividerSpacing) / NodeRows.rowHeight
         #expect(rows >= 1)
         #expect(abs(rows - rows.rounded()) <= 0.01, "\(viewport) for \(rows) rows")
     }
@@ -510,7 +470,10 @@ struct FlyoutLayoutTests {
         flyoutModel.select(targetMember, in: longGroupName)
         let group = try #require(flyoutModel.group(named: longGroupName))
         let index = try #require(flyoutModel.selectableMembers(of: group).firstIndex(of: targetMember))
-        let rowTop = CGFloat(index) * PanelMetrics.twoLineRowHeight
+        // Netflix's policies lead it above their divider, which takes no room.
+        let dividerAt = try #require(DetailList.dividerAt(of: .group(longGroupName), in: flyoutModel))
+        #expect(index > dividerAt)
+        let rowTop = CGFloat(index) * NodeRows.rowHeight
 
         let flyout = FlyoutHarness(model: flyoutModel, detail: .group(longGroupName), maxHeight: cap)
         flyout.settle()
@@ -520,7 +483,7 @@ struct FlyoutLayoutTests {
         #expect(flyoutScroll.contentView.bounds.origin.y > 0)
         // The offset snaps to the nearest row boundary, so the capped list's last visible
         // row is never cut: the selected row lands within half a row of the 30% line.
-        let rowHeight = PanelMetrics.twoLineRowHeight
+        let rowHeight = NodeRows.rowHeight
         #expect(flyoutScroll.contentView.bounds.origin.y.truncatingRemainder(dividingBy: rowHeight) == 0)
         #expect(abs(flyoutVisibleY - flyoutViewport * DetailList.selectionTopFraction) <= rowHeight / 2)
 
@@ -532,10 +495,10 @@ struct FlyoutLayoutTests {
         let endFlyout = FlyoutHarness(model: endModel, detail: .group("🤖 AI 服务"), maxHeight: cap)
         endFlyout.settle()
         let endScroll = try #require(endFlyout.scrollViews.first)
-        let endVisibleY = CGFloat(endIndex) * PanelMetrics.twoLineRowHeight - endScroll.contentView.bounds.origin.y
+        let endVisibleY = CGFloat(endIndex) * NodeRows.rowHeight - endScroll.contentView.bounds.origin.y
         #expect(endScroll.contentView.bounds.origin.y > 0)
         #expect(
-            endVisibleY >= 0 && endVisibleY + PanelMetrics.twoLineRowHeight <= endScroll.contentView.bounds.height)
+            endVisibleY >= 0 && endVisibleY + NodeRows.rowHeight <= endScroll.contentView.bounds.height)
     }
 
     /// A long node list virtualizes off-screen rows and omits focus-ring proxies, so its
@@ -546,9 +509,13 @@ struct FlyoutLayoutTests {
         let detail = MenuBarModel.Detail.group("🎬 Netflix")
         let cap = TestScreen.thirteenInch.cap
         let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: cap)
-        let initialViews = flyout.viewCount
-        #expect(initialViews < 130, "views: \(initialViews)")
         let scroll = try #require(flyout.scrollViews.first)
+        // The rows that exist at any offset, on screen and in the buffer; each takes a few
+        // AppKit views at most.
+        let built = NodeRows.window(firstVisibleRow: 0, count: 1000, viewport: scroll.contentView.bounds.height).count
+        let budget = built * 6
+        let initialViews = flyout.viewCount
+        #expect(initialViews < budget, "views: \(initialViews) for \(built) rows")
         let document = try #require(scroll.documentView)
         let documentHeight = document.frame.height
         let bottom = documentHeight - scroll.contentView.bounds.height
@@ -559,7 +526,7 @@ struct FlyoutLayoutTests {
             scroll.reflectScrolledClipView(scroll.contentView)
             flyout.settle()
             #expect(document.frame.height == documentHeight)
-            #expect(flyout.viewCount < 130, "views at \(y): \(flyout.viewCount)")
+            #expect(flyout.viewCount < budget, "views at \(y): \(flyout.viewCount) for \(built) rows")
         }
         #expect(flyout.reports.isEmpty)
     }
@@ -579,6 +546,7 @@ final class FlyoutHarness {
             mainPanelFrame: NSRect(x: 1000, y: 4000 - 500, width: PanelMetrics.width, height: 500),
             rowTop: 3800,
             contentHeight: DetailList.height(of: detail, in: model, cappedAt: maxHeight),
+            roomHeight: FlyoutPlacement.roomHeight(of: detail, in: model, cappedAt: maxHeight),
             maxHeight: maxHeight,
             visibleFrame: visible
         )
@@ -669,7 +637,7 @@ final class PanelHarness {
         var recordPart: (PanelPart, CGRect) -> Void = { _, _ in }
         hosting = NSHostingView(
             rootView: MenuBarView(
-                model: model, maxHeight: maxHeight, scroll: scroll, scrollAnchor: nil,
+                model: model, maxHeight: maxHeight, scroll: scroll,
                 partFramesChanged: { recordPart($0, $1) }, panelHeightChanged: { record($0) }, dismiss: {}))
         hosting.sizingOptions = []
         window = NSWindow(
@@ -708,17 +676,6 @@ final class PanelHarness {
             guard let event, let target = window.contentView?.hitTest(location) else { continue }
             if type == .leftMouseDown { target.mouseDown(with: event) } else { target.mouseUp(with: event) }
         }
-        settle()
-    }
-
-    /// Each list's scrolled content: the middle's.
-    var documentHeights: [CGFloat] { scrollViews.map { $0.documentView?.frame.height ?? 0 } }
-
-    /// Scrolls the middle (the first scroll view) as a person would, then lets it settle.
-    func scrollMiddle(to y: CGFloat) {
-        guard let scrollView = scrollViews.first else { return }
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
         settle()
     }
 

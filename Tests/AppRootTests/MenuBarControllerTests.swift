@@ -85,14 +85,12 @@ struct MenuBarControllerTests {
     }
 
     /// While open, the window keeps one size, the cap plus the shadow, with its top-left
-    /// corner pinned; unfolding the groups and switching modes only move the panel's
-    /// bottom edge inside it.
+    /// corner pinned; switching modes only moves the panel's bottom edge inside it.
     @Test func windowKeepsItsSizeWhileThePanelGrowsAndShrinks() {
         let model = MenuBarModel(platform: .mock())
         model.scenario = .manyGroups
         model.mode = .direct
         let (controller, opened) = openController(model)
-        model.isGroupsExpanded = true
         let window = controller.window.frame
         #expect(opened.maxPanelHeight == 664)
         #expect(window.width == 360 + insets.left + insets.right)
@@ -106,7 +104,7 @@ struct MenuBarControllerTests {
         settle(controller.window)
         let expanded = controller.panelFrameInWindow
         #expect(controller.window.frame == window)
-        #expect(expanded.height == 664)
+        #expect(expanded.height == collapsed.height + PanelMetrics.rowHeight)
         #expect(expanded.maxY == collapsed.maxY)
 
         model.mode = .direct
@@ -122,32 +120,34 @@ struct MenuBarControllerTests {
         #expect(controller.panelFrameInWindow.height == short.maxPanelHeight)
     }
 
-    /// Unfolded, a subscription with many groups takes the panel to the cap and its middle
-    /// scrolls; on a 24" screen the prototype's 10 groups fit below it. Folded, the panel
-    /// fits either screen.
+    /// The groups open in a flyout, never in the panel: however many a subscription has,
+    /// the panel keeps one row for them and fits either screen in every mode.
     @Test(arguments: [PrototypeScenario.normal, .manyGroups])
-    func thePanelGrowsToTheCapAtMost(_ scenario: PrototypeScenario) {
+    func thePanelNeverGrowsWithTheGroups(_ scenario: PrototypeScenario) {
         for visible in [Self.thirteenInch, Self.twentyFourInch] {
             let model = MenuBarModel(platform: .mock())
             model.scenario = scenario
             let (controller, opened) = openController(model, on: visible)
-            #expect(controller.panelFrameInWindow.height < opened.maxPanelHeight)
-            model.isGroupsExpanded = true
+            let rule = controller.panelFrameInWindow.height
+            #expect(rule < opened.maxPanelHeight)
+            model.toggleDetail(.groups, anchor: 300)
+            settle(controller.window, controller.flyoutWindow)
+            #expect(controller.panelFrameInWindow.height == rule)
+            model.mode = .global
             settle(controller.window)
-            let height = controller.panelFrameInWindow.height
-            let fits = scenario == .normal && visible == Self.twentyFourInch
-            #expect(fits ? height < opened.maxPanelHeight : height == opened.maxPanelHeight, "\(height)")
+            #expect(controller.panelFrameInWindow.height == rule)
         }
     }
 
     // MARK: Flyout
 
-    /// Opens the AI group's flyout as a click on its row would, the row's top `anchor`
-    /// below the panel's top.
+    /// Opens the groups' flyout as a click on 代理组 would, the row's top `anchor` below the
+    /// panel's top, then pushes the AI group's nodes as a click on its row would.
     private func openFlyout(
         _ model: MenuBarModel, _ controller: MenuBarController, group: String = "🤖 AI 服务", anchor: CGFloat = 300
     ) throws -> NSWindow {
-        model.toggleDetail(.group(group), anchor: anchor)
+        model.toggleDetail(.groups, anchor: anchor)
+        model.showGroup(group)
         let window = try #require(controller.flyoutWindow)
         settle(controller.window, window)
         return window
@@ -189,9 +189,10 @@ struct MenuBarControllerTests {
         let window = try openFlyout(model, controller)
         let frame = window.frame
         let full = try #require(controller.flyoutFrameInWindow)
-        // The 13" cap cuts into the list: it takes the whole rows that fit under it.
-        let capped = FlyoutPlacement.contentHeight(of: .group("🤖 AI 服务"), in: model, cappedAt: 664)
-        #expect(capped < 664)
+        // The room below 代理组's row cuts into the list: it takes the whole rows that fit.
+        let room = try #require(controller.flyoutPlacement).panelFrame.height
+        let capped = FlyoutPlacement.contentHeight(of: .group("🤖 AI 服务"), in: model, cappedAt: room)
+        #expect(capped < FlyoutPlacement.contentHeight(of: .group("🤖 AI 服务"), in: model, cappedAt: 664))
         #expect(full.height == capped)
 
         let japan = "🇯🇵【亚洲】日本01丨直连"
@@ -216,26 +217,49 @@ struct MenuBarControllerTests {
         #expect(controller.window.frame == main)
     }
 
-    /// Another group's row swaps the flyout: the old window leaves where it was, a new one
-    /// opens level with the new row. The same row again closes it.
-    @Test func anotherGroupSwapsTheFlyout() throws {
+    /// 代理组's flyout opens level with its row, with room for its tallest node list below
+    /// the same top. A group's row pushes its nodes in that same window, which never moves
+    /// or resizes; back (or Esc) returns to the groups. 代理组's row again closes it, from
+    /// either level.
+    @Test func aGroupPushesItsNodesInTheSameWindow() throws {
         let model = MenuBarModel(platform: .mock())
-        model.scenario = .manyGroups
-        let (controller, _) = openController(model)
+        let (controller, opened) = openController(model)
         let main = controller.window.frame
-        let first = try openFlyout(model, controller, group: "🇭🇰 香港节点", anchor: 340)
-        let firstFrame = first.frame
-        let second = try openFlyout(model, controller, group: "🇯🇵 日本节点", anchor: 368)
-        #expect(second !== first)
-        #expect(first.frame == firstFrame)
+        // A row high enough in the panel for the two-line group rows to fit below it.
+        model.toggleDetail(.groups, anchor: 100)
+        let window = try #require(controller.flyoutWindow)
+        settle(controller.window, window)
+        let frame = window.frame
         let placement = try #require(controller.flyoutPlacement)
-        #expect(placement.panelFrame.maxY - DetailList.firstRowTop == main.maxY - insets.top - 368)
-        #expect(placement.panelFrame.maxY == firstFrame.maxY - insets.top - 28)
-        model.toggleDetail(.group("🇯🇵 日本节点"), anchor: 368)
+        #expect(placement.openingFrame.maxY - DetailList.firstRowTop == main.maxY - insets.top - 100)
+        #expect(placement.panelFrame.maxY == placement.openingFrame.maxY)
+        #expect(
+            placement.openingFrame.height
+                == FlyoutPlacement.contentHeight(of: .groups, in: model, cappedAt: opened.maxPanelHeight))
+        #expect(placement.panelFrame.height > placement.openingFrame.height)
+        #expect(controller.flyoutFrameInWindow?.height == placement.openingFrame.height)
+
+        model.showGroup("🤖 AI 服务")
+        settle(controller.window, window)
+        #expect(model.detail == .group("🤖 AI 服务"))
+        #expect(controller.flyoutWindow === window)
+        #expect(window.frame == frame)
+        let pushed = try #require(controller.flyoutFrameInWindow)
+        #expect(pushed.height <= placement.panelFrame.height)
+        #expect(pushed.height != placement.openingFrame.height)
+
+        #expect(model.goBack())
+        settle(controller.window, window)
+        #expect(model.detail == .groups)
+        #expect(controller.flyoutWindow === window)
+        #expect(window.frame == frame)
+
+        model.showGroup("🔯 故障转移")
+        model.panelClickBegan()
+        model.toggleDetail(.groups, anchor: 340)
+        #expect(model.detail == nil)
         #expect(controller.flyoutWindow == nil)
-        #expect(second.frame == placement.windowFrame)
         #expect(controller.window.frame == main)
-        #expect(first.contentView == nil)
     }
 
     /// Fades a test runs by hand: each change lands at once, its end waits for `settleAll()`.
@@ -274,14 +298,16 @@ struct MenuBarControllerTests {
         let (controller, _) = openController(model)
         let fades = ManualFades()
         fades.install(on: controller)
-        let old = try openFlyout(model, controller, group: "🔯 故障转移", anchor: 250)
+        model.toggleDetail(.menu(.core), anchor: 250)
+        let old = try #require(controller.flyoutWindow)
+        settle(controller.window, old)
         let oldPresentation = try #require(controller.flyoutPresentation)
 
         // A click closes the open list, then its row opens its own, in one turn.
         model.panelClickBegan()
-        model.toggleDetail(.group("🤖 AI 服务"), anchor: 362)
+        model.toggleDetail(.groups, anchor: 362)
         let new = try #require(controller.flyoutWindow)
-        let newFrame = try #require(controller.flyoutPlacement).panelFrame
+        let newFrame = try #require(controller.flyoutPlacement).openingFrame
         settle(controller.window, old, new)
         #expect(controller.flyoutWindows == [old, new])
         #expect(old.contentView != nil)
@@ -303,7 +329,7 @@ struct MenuBarControllerTests {
 
         model.closeDetail()
         settle(controller.window)
-        model.toggleDetail(.group("🔯 故障转移"), anchor: 250)
+        model.toggleDetail(.menu(.core), anchor: 250)
         #expect(controller.flyoutWindows == [new, try #require(controller.flyoutWindow)])
         #expect(controller.heldMask(of: new) == nil)
         fades.settleAll()
@@ -319,11 +345,11 @@ struct MenuBarControllerTests {
         let (controller, _) = openController(model)
         let fades = ManualFades()
         fades.install(on: controller)
-        let groups = ["🔯 故障转移", "🤖 AI 服务", "📺 流媒体", "📲 Telegram"]
+        let details: [MenuBarModel.Detail] = [.subscriptions, .groups, .menu(.core), .subscriptions]
         var windows: [NSWindow] = []
-        for (index, group) in groups.enumerated() {
+        for (index, detail) in details.enumerated() {
             model.panelClickBegan()
-            model.toggleDetail(.group(group), anchor: 250 + CGFloat(index) * 28)
+            model.toggleDetail(detail, anchor: 250 + CGFloat(index) * 28)
             let window = try #require(controller.flyoutWindow)
             windows.append(window)
             settle(controller.window, window)
@@ -339,9 +365,9 @@ struct MenuBarControllerTests {
         #expect(controller.flyoutWindows == [windows[3]])
         #expect(windows.dropLast().allSatisfy { $0.contentView == nil })
 
-        for (index, group) in groups.prefix(3).enumerated() {
+        for (index, detail) in [MenuBarModel.Detail.groups, .menu(.core), .subscriptions].enumerated() {
             model.panelClickBegan()
-            model.toggleDetail(.group(group), anchor: 250 + CGFloat(index) * 28)
+            model.toggleDetail(detail, anchor: 250 + CGFloat(index) * 28)
             settle(controller.window, controller.flyoutWindow)
         }
         #expect(controller.flyoutWindows.count == 4)
@@ -361,9 +387,11 @@ struct MenuBarControllerTests {
         let (controller, _) = openController(model)
         let fades = ManualFades()
         fades.install(on: controller)
-        let old = try openFlyout(model, controller, group: "🔯 故障转移", anchor: 250)
+        model.toggleDetail(.menu(.core), anchor: 250)
+        let old = try #require(controller.flyoutWindow)
+        settle(controller.window, old)
         model.panelClickBegan()
-        model.toggleDetail(.group("🤖 AI 服务"), anchor: 362)
+        model.toggleDetail(.groups, anchor: 362)
         let new = try #require(controller.flyoutWindow)
         #expect(controller.flyoutWindows == [old, new])
         #expect(controller.heldMask(of: old)?.held == 1)
@@ -384,7 +412,10 @@ struct MenuBarControllerTests {
     /// Every flyout gets a window of its own, and however it closes - on its own, by a swap
     /// or with the panel - that window leaves the screen with no content view: a closed
     /// flyout's rows never follow the model.
-    @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)])
+    /// 故障转移 lists too few nodes for a search field: Esc still steps back.
+    @Test(arguments: [
+        MenuBarModel.Detail.groups, .group("🤖 AI 服务"), .group("🔯 故障转移"), .global, .subscriptions, .menu(.core),
+    ])
     func everyFlyoutClosesToAWindowWithoutContent(_ detail: MenuBarModel.Detail) throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
@@ -420,7 +451,7 @@ struct MenuBarControllerTests {
     @Test func everyOpenStartsItsFlyoutHidden() throws {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
-        let details: [MenuBarModel.Detail] = [.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)]
+        let details: [MenuBarModel.Detail] = [.groups, .group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)]
         var shown: [FlyoutPresentation] = []
         for detail in details {
             for _ in 0..<2 {
@@ -438,14 +469,24 @@ struct MenuBarControllerTests {
         #expect(FlyoutPresentation().isShown == false)
     }
 
-    /// Esc closes the open flyout first, then the panel: for every kind of flyout.
-    @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)])
+    /// Esc closes the open flyout first, then the panel: for every kind of flyout. From a
+    /// group's nodes it first goes back to the groups, in the same window.
+    /// 故障转移 lists too few nodes for a search field: Esc still steps back.
+    @Test(arguments: [
+        MenuBarModel.Detail.groups, .group("🤖 AI 服务"), .group("🔯 故障转移"), .global, .subscriptions, .menu(.core),
+    ])
     func escapeClosesTheFlyoutThenThePanel(_ detail: MenuBarModel.Detail) {
         let model = MenuBarModel(platform: .mock())
         let (controller, _) = openController(model)
         model.toggleDetail(detail, anchor: 300)
         #expect(controller.flyoutWindow != nil)
         #expect(model.detail == detail)
+        if detail != detail.flyout {
+            let window = controller.flyoutWindow
+            controller.escape()
+            #expect(model.detail == .groups)
+            #expect(controller.flyoutWindow === window)
+        }
         controller.escape()
         #expect(controller.flyoutWindow == nil)
         #expect(model.detail == nil)
@@ -554,7 +595,7 @@ struct MenuBarControllerTests {
         case submenuFlyout
     }
 
-    /// Every scroll area (the unfolded group list, each flyout's list) shows macOS's
+    /// Every scroll area (each flyout's list, the groups' included) shows macOS's
     /// overlay knob while scrolling but never a track behind it. 全局's middle has none
     /// (`PanelMiddleTests.nothingScrollsOutsideRule`).
     @Test(arguments: ScrollArea.allCases)
@@ -567,7 +608,7 @@ struct MenuBarControllerTests {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             switch area {
-            case .groups: model.isGroupsExpanded = true
+            case .groups: model.toggleDetail(.groups, anchor: 300)
             case .groupFlyout: model.toggleDetail(.group("🎬 Netflix"), anchor: 300)
             case .globalFlyout:
                 model.mode = .global

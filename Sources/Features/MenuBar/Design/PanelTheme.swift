@@ -28,7 +28,7 @@ public enum PanelMetrics {
     static let dividerInset: CGFloat = gutter
     /// Row highlights sit this far in from the panel edge.
     static let highlightInset: CGFloat = 6
-    /// Every one-line list row: groups, the chain, menu rows.
+    /// Every one-line list row: groups, menu rows.
     static let rowHeight: CGFloat = 28
     /// A row of two lines, a name over a caption: a subscription entry, a node.
     static let twoLineRowHeight: CGFloat = 44
@@ -71,6 +71,10 @@ public enum PanelMetrics {
 
     /// Between the pieces of a flyout row's status area.
     static let statusSpacing: CGFloat = 6
+    /// The subscription flyout's leading column, from the gutter: each entry's usage ring
+    /// and its actions' symbols, centred in the same width, so the names and the actions'
+    /// titles start at the same x, `railWidth + columnSpacing` past the gutter.
+    static let railWidth: CGFloat = 22
 }
 
 /// How the panel moves. One curve for every expand and collapse, with no bounce: at the
@@ -230,6 +234,7 @@ extension Latency.Tone {
     var color: Color {
         switch self {
         case .fast: PanelColor.good
+        case .fair: PanelColor.fair
         case .slow: PanelColor.warning
         case .failed: PanelColor.critical
         }

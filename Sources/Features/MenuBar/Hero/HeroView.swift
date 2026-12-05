@@ -399,10 +399,7 @@ enum HeroHeadline: Equatable {
 
         var parts: [HeroSubtitlePart] = []
         if !busiest.isDirect {
-            parts += join([
-                viaDescription(busiest.via, model: model),
-                marker(for: model.exitLocation(of: busiest.name), nodeName: busiest.name),
-            ])
+            parts += join([marker(for: model.exitLocation(of: busiest.name), nodeName: busiest.name)])
         }
         for other in places.dropFirst().prefix(2) {
             if other.busiest.isDirect {
@@ -424,28 +421,22 @@ enum HeroHeadline: Equatable {
     /// With none (the main group picks 直连), the title stays empty, as in 直连 mode.
     private static func resolveRuleStandby(model: MenuBarModel) -> HeroHeadline {
         guard let standby = model.standbyExit else { return .direct }
-        let location = model.exitLocation(of: standby.name)
+        let location = model.exitLocation(of: standby)
         return .exits(
-            title: HeroPlace.label(of: standby.name, at: location),
-            subtitle: join([viaDescription(standby.via, model: model), marker(for: location, nodeName: standby.name)]),
-            nodes: ProxyName.string(standby.name)
+            title: HeroPlace.label(of: standby, at: location),
+            subtitle: join([marker(for: location, nodeName: standby)]),
+            nodes: ProxyName.string(standby)
         )
     }
 
     /// Leads with the measured exit facts the checked proxy row below does not carry.
     private static func resolveGlobal(model: MenuBarModel) -> HeroHeadline {
         let exit = model.activeExits.first
-        let proxyName =
-            exit?.name
-            ?? (model.globalSelection == model.chain.name ? model.chain.exitName : model.globalSelection)
-        let via =
-            exit?.via
-            ?? (model.globalSelection == model.chain.name ? model.dialers[model.chain.exitName].map { [$0] } ?? [] : [])
+        let proxyName = exit?.name ?? model.globalSelection
 
         if proxyName == ExitTraffic.direct {
             return .direct
         }
-        let viaNote = viaDescription(via, model: model)
         let location = model.exitLocation(of: proxyName)
 
         switch location {
@@ -457,21 +448,21 @@ enum HeroHeadline: Equatable {
                     measured.ipAndColoDiffer
                     ? String(localized: "Routed via \(measured.placeName) · \(measured.ip)", bundle: .module)
                     : String(localized: "Exit IP \(measured.ip)", bundle: .module)
-                return .exits(title: title, subtitle: join([viaNote, detail]))
+                return .exits(title: title, subtitle: join([detail]))
             }
             if measured.ipAndColoDiffer {
                 let title = String(localized: "Websites see \(country)", bundle: .module)
                 let detail = String(localized: "Routed via \(measured.placeName) · \(measured.ip)", bundle: .module)
-                return .exits(title: title, subtitle: join([viaNote, detail]))
+                return .exits(title: title, subtitle: join([detail]))
             }
             if measured.hasSeveralExits {
                 let title = String(localized: "\(measured.placeName) · Multiple exits", bundle: .module)
                 let detail = String(localized: "Load-balanced", bundle: .module)
-                return .exits(title: title, subtitle: join([viaNote, detail]))
+                return .exits(title: title, subtitle: join([detail]))
             }
             let title = measured.placeName == country ? country : "\(measured.placeName) · \(country)"
             let detail = String(localized: "Exit IP \(measured.ip)", bundle: .module)
-            return .exits(title: title, subtitle: join([viaNote, detail]))
+            return .exits(title: title, subtitle: join([detail]))
 
         case .approximate(let approximation):
             let guessedPlace = HeroPlace.name(of: approximation.guess)
@@ -489,7 +480,7 @@ enum HeroHeadline: Equatable {
                 case (.notProbed, true): String(localized: "Not measured yet · Guessed from the name", bundle: .module)
                 case (.notProbed, false): nil
                 }
-            return .exits(title: title, subtitle: join([viaNote, reason]))
+            return .exits(title: title, subtitle: join([reason]))
         }
     }
 
@@ -510,12 +501,6 @@ enum HeroHeadline: Equatable {
         case .approximate:
             return String(localized: "Location not measured", bundle: .module)
         }
-    }
-
-    private static func viaDescription(_ via: [String], model: MenuBarModel) -> String? {
-        guard !via.isEmpty else { return nil }
-        let path = via.map { HeroPlace.label(of: $0, at: model.exitLocation(of: $0)) }.joined(separator: " → ")
-        return String(localized: "via \(path)", bundle: .module)
     }
 
     private static func join(_ parts: [String?]) -> [HeroSubtitlePart] {

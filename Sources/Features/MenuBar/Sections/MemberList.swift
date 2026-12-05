@@ -1,7 +1,9 @@
 import AppKitBridge
+import Observation
 import SwiftUI
 
-/// A node flyout's rows: a group's members or 全局's proxies, as `DetailList` lists them.
+/// A node flyout's rows: a group's members or 全局's proxies, as `DetailList` lists them:
+/// the policies first, then an inset hairline, then the nodes (`MenuBarModel.ordered`).
 ///
 /// Only the rows on screen exist, plus a few either side: every row is the same height,
 /// so empty room stands in for the rest and the list's height never changes. The clip
@@ -15,6 +17,10 @@ struct NodeRows: View {
     let model: MenuBarModel
     let detail: MenuBarModel.Detail
     let names: [String]
+    /// The first node's row when policies come before it: the divider sits on its top
+    /// edge, taking no room, so every row stays one height and a capped list always ends
+    /// on a whole row.
+    let dividerAt: Int?
     var hoveredEntryID: String?
     /// The scrolling part's height: how many rows show at once.
     let viewportHeight: CGFloat
@@ -26,16 +32,17 @@ struct NodeRows: View {
     /// Rows kept beyond each end of the visible ones, so a fast scroll never shows a gap
     /// before the window catches up.
     static let bufferRows = 3
-    static let rowHeight = PanelMetrics.twoLineRowHeight
+    static let rowHeight = PanelMetrics.rowHeight
 
     /// `initialOffset` is where the list opens (`DetailList.initialOffset`).
     init(
-        model: MenuBarModel, detail: MenuBarModel.Detail, names: [String], hoveredEntryID: String?,
+        model: MenuBarModel, detail: MenuBarModel.Detail, names: [String], dividerAt: Int?, hoveredEntryID: String?,
         viewportHeight: CGFloat, topInset: CGFloat, initialOffset: CGFloat
     ) {
         self.model = model
         self.detail = detail
         self.names = names
+        self.dividerAt = dividerAt
         self.hoveredEntryID = hoveredEntryID
         self.viewportHeight = viewportHeight
         self.topInset = topInset
@@ -56,6 +63,13 @@ struct NodeRows: View {
             }
             Color.clear.frame(height: CGFloat(names.count - shown.upperBound) * Self.rowHeight)
         }
+        // Under the rows, centred on the boundary: a hovered row's highlight covers it.
+        .background(alignment: .top) {
+            if let dividerAt {
+                Hairline()
+                    .offset(y: CGFloat(dividerAt) * Self.rowHeight - 0.5)
+            }
+        }
         .onScrollOffsetChange { offset in
             let row = Self.firstVisibleRow(at: offset, topInset: topInset)
             if row != firstVisibleRow { firstVisibleRow = row }
@@ -74,14 +88,14 @@ struct NodeRows: View {
         return max(first - bufferRows, 0)..<min(first + visible + bufferRows, count)
     }
 
-    private func row(_ name: String, in group: ProxyGroup?, actions: MemberRowActions) -> MemberRow {
+    private func row(_ name: String, in group: ProxyGroup?, actions: MemberRowActions)
+        -> MemberRow
+    {
         let canTest = model.isNode(name)
         if let group {
-            // A member that is itself a group shows where it leads.
-            let leadsTo = model.isGroup(name) ? model.pick(of: name).path.last : nil
             return MemberRow(
                 name: name,
-                caption: Self.caption(of: name, in: model, leadsTo: leadsTo),
+                caption: Self.caption(of: name, in: model),
                 latency: model.latency(of: name),
                 isSelected: group.kind.acceptsPick && group.selected == name,
                 isSelectable: group.kind.acceptsPick,
@@ -118,11 +132,12 @@ struct NodeRows: View {
         )
     }
 
-    /// The second line: the node's type and UDP, or how a member group picks and, when
-    /// known, where it leads now.
-    static func caption(of name: String, in model: MenuBarModel, leadsTo: String? = nil) -> String {
+    /// A member's protocol: the node's type and UDP, or how a member group picks and,
+    /// when known, where it leads now. The row's tooltip shows it under the name; VoiceOver
+    /// reads it as the row's value.
+    static func caption(of name: String, in model: MenuBarModel) -> String {
         let kind = captionText(for: model.caption(of: name))
-        guard let leadsTo else { return kind }
+        guard model.isGroup(name), let leadsTo = model.pick(of: name).path.last else { return kind }
         return "\(kind) → \(ProxyName.string(leadsTo))"
     }
 
@@ -143,7 +158,7 @@ struct NoMatchingNodes: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, PanelMetrics.gutter)
-            .frame(height: PanelMetrics.twoLineRowHeight)
+            .frame(height: NodeRows.rowHeight)
     }
 }
 
@@ -156,16 +171,18 @@ struct MemberRowActions {
     static let none = MemberRowActions(select: { _ in }, test: { _ in })
 }
 
-/// One proxy to pick, in a group or in 全局, in a flyout's row (`FlyoutRow`):
+/// One proxy to pick, in a group or in 全局, on one line like a native menu item:
 ///
-///     🇭🇰【亚洲】香港01丨直连
-///     Shadowsocks · UDP                       📌 86 ms
+///     ✓ 🇭🇰【亚洲】香港01丨直连                       86 ms
 ///
-/// The name verbatim from the gutter; the second line is the node's type as mihomo
-/// reports it, or how a member that is a group picks and where it leads. No flag or rate
-/// is pulled out of the name. The status area, centred on the row at the trailing
-/// gutter: a pin on the node a person fixed in a url-test or fallback group, then the
-/// delay. The current pick has the accent highlight and its name in the emphasis weight.
+/// The name starts at the gutter, verbatim, truncating at its tail; then the status
+/// area at the trailing gutter: the delay. The current pick is marked by a short accent
+/// bar (`FlyoutSelectionBar`) inside the row's highlight, before the name; it takes no
+/// room, so nothing moves. The pick has no background of its own; hover keeps the normal
+/// highlight. A node a person fixed in a url-test or fallback group is
+/// that group's checked row, so it has no mark of its own; the nav bar says the group is
+/// fixed. The node's protocol is not drawn: the tooltip shows it under the full name, and
+/// VoiceOver reads it (and Fixed) as the row's value.
 ///
 /// Under the pointer, a bolt replaces a node's delay and tests just this node; it sits
 /// over the row, so its click never picks. While the node is under test, a spinner takes
@@ -192,9 +209,9 @@ struct MemberRow: View, Equatable {
 
     static func == (lhs: MemberRow, rhs: MemberRow) -> Bool {
         lhs.name == rhs.name && lhs.caption == rhs.caption && lhs.latency == rhs.latency
-            && lhs.isSelected == rhs.isSelected && lhs.isSelectable == rhs.isSelectable
-            && lhs.isPinned == rhs.isPinned && lhs.canTest == rhs.canTest && lhs.isTesting == rhs.isTesting
-            && lhs.isHoveredOverride == rhs.isHoveredOverride
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isSelectable == rhs.isSelectable && lhs.isPinned == rhs.isPinned && lhs.canTest == rhs.canTest
+            && lhs.isTesting == rhs.isTesting && lhs.isHoveredOverride == rhs.isHoveredOverride
     }
 
     var body: some View {
@@ -206,17 +223,23 @@ struct MemberRow: View, Equatable {
         Button {
             actions.select(name)
         } label: {
-            FlyoutRow {
+            HStack(spacing: PanelMetrics.columnSpacing) {
                 ProxyName.text(name)
-                    .font(isSelected ? PanelFont.rowEmphasis : PanelFont.row)
-            } caption: {
-                Text(verbatim: caption)
-            } status: {
+                    .font(PanelFont.row)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 delay(showsTest: showsTest)
             }
+            .frame(height: NodeRows.rowHeight)
         }
-        .buttonStyle(PanelRowButtonStyle(isHovered: showsHover, isSelected: isSelected))
+        .buttonStyle(PanelRowButtonStyle(isHovered: showsHover))
         .disabled(!isSelectable)
+        .overlay(alignment: .leading) {
+            if isSelected {
+                FlyoutSelectionBar(height: FlyoutSelectionBar.rowHeight, contentStart: PanelMetrics.gutter)
+            }
+        }
         .overlay(alignment: .trailing) {
             if showsTest {
                 RowActionButton(systemName: Self.testIcon, label: Text("Test delay", bundle: .module)) {
@@ -227,21 +250,29 @@ struct MemberRow: View, Equatable {
         }
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityAction(named: Text("Test delay", bundle: .module)) {
             if canTest { actions.test(name) }
         }
-        .help(Text(verbatim: name))
+        .help(Text(verbatim: Self.tooltip(name: name, caption: caption)))
     }
 
-    /// The delay, or a spinner while it is measured, right-aligned in the delay column,
-    /// with the pin just before it; a pin widens the column, so delays still line up.
+    private var accessibilityValue: Text {
+        guard isPinned else { return Text(verbatim: caption) }
+        let fixed = Text("Fixed", bundle: .module)
+        return caption.isEmpty ? fixed : Text(verbatim: caption + ", ") + fixed
+    }
+
+    /// The full name, then the protocol on its own line when there is one.
+    static func tooltip(name: String, caption: String) -> String {
+        caption.isEmpty ? name : name + "\n" + caption
+    }
+
+    /// The delay, or a spinner while it is measured, right-aligned in the delay column.
     /// Under the test button the delay keeps its room, unseen, so nothing beside it moves.
     @ViewBuilder private func delay(showsTest: Bool) -> some View {
-        HStack(spacing: PinMark.spacing) {
-            if isPinned {
-                PinMark()
-            }
+        Group {
             if isTesting {
                 SmallSpinner(label: Text("Test delay", bundle: .module))
             } else if let latency {
@@ -249,9 +280,7 @@ struct MemberRow: View, Equatable {
                     .opacity(showsTest ? 0 : 1)
             }
         }
-        .frame(
-            width: PanelMetrics.latencyColumn + (isPinned ? PinMark.width + PinMark.spacing : 0),
-            alignment: .trailing)
+        .frame(width: PanelMetrics.latencyColumn, alignment: .trailing)
     }
 
     #if DEBUG
@@ -263,34 +292,48 @@ struct MemberRow: View, Equatable {
     #endif
 }
 
-/// The node a person fixed in a url-test or fallback group, beside its delay.
-struct PinMark: View {
-    static let width: CGFloat = 10
-    /// Between the pin and the delay.
-    static let spacing: CGFloat = 4
-
-    var body: some View {
-        Image(systemName: "pin.fill")
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .frame(width: Self.width, height: PanelMetrics.firstLineHeight)
-            .accessibilityLabel(Text("Pinned", bundle: .module))
-    }
-}
-
-/// A node flyout's top row, level with the row that opened it: the search field, which
-/// fills the row, then two small buttons: the sort order, which each click moves on, and a
-/// delay test of every node the list shows, disabled while it shows none. It spans the
-/// rows' names and status areas: from the gutter to the trailing gutter.
-struct NodeToolbar: View {
+/// A node list's navigation bar, at the flyout's top: ‹ back to the groups, the group's
+/// name verbatim with how it picks dimmed after it (and how many members it has when no
+/// search field says so), the name truncating first; then, at the trailing gutter, a pin
+/// (恢复自动) while a person has fixed a url-test or fallback group's pick, the sort
+/// order, which each click moves on, and a delay test of every node the list shows,
+/// disabled while it shows none.
+///
+/// 全局 opens from the panel and has no title or back: its one row holds the search
+/// field (none below `MenuBarModel.searchHiddenBelow` members) and the sort and test buttons.
+struct NodeListHeader: View {
     @Bindable var model: MenuBarModel
     let detail: MenuBarModel.Detail
     /// Whether the list shows a node to test (`MenuBarModel.listedNodeCount`).
     let canTestAll: Bool
+    /// The members it lists, said after the type when no search field says it.
+    var memberCount: Int?
+
+    static let height = PanelMetrics.rowHeight
+    static let backIcon = "chevron.left"
+    /// 恢复自动: the pin says the group is fixed; a click unfixes it.
+    /// Outlined like the sort and bolt beside it: a filled pin weighs more at the same size.
+    static let resumeAutoIcon = "pin"
 
     var body: some View {
         HStack(spacing: 4) {
-            MemberSearchField(query: $model.memberQuery)
+            if detail == .global {
+                if model.showsSearch(in: detail) {
+                    MemberSearchField(query: $model.memberQuery, memberCount: model.memberCounts(of: detail).members)
+                } else {
+                    Spacer(minLength: 0)
+                }
+            } else {
+                groupTitle
+            }
+            if let fixedGroup = Self.fixedGroup(of: detail, in: model) {
+                RowActionButton(
+                    systemName: Self.resumeAutoIcon, label: Text("Resume Auto", bundle: .module),
+                    tooltip: Text("Fixed. Click to let the group choose automatically", bundle: .module)
+                ) {
+                    model.unpin(fixedGroup)
+                }
+            }
             let order = model.nodeOrder
             if let systemName = order.systemImage {
                 RowActionButton(systemName: systemName, label: Text(verbatim: order.stateLabel)) {
@@ -309,63 +352,72 @@ struct NodeToolbar: View {
             }
             .disabled(!canTestAll)
         }
-        .padding(.leading, PanelMetrics.gutter)
+        // The buttons' washes reach past the gutters, so their glyphs line up with the text.
+        .padding(.leading, detail == .global ? PanelMetrics.gutter : PanelMetrics.gutter - RowActionButton.outset)
         .padding(.trailing, PanelMetrics.gutter - RowActionButton.outset)
-    }
-}
-
-/// The line pinned under a node flyout's list, between the gutters like the rows: on the
-/// left how the group picks, how many nodes it has (or how many match the search) and
-/// whether one is pinned; on the right the order. It never scrolls. When it is too long,
-/// the way the group picks gives way first.
-struct NodeFooterView: View {
-    let footer: MenuBarModel.NodeFooter
-
-    static let height: CGFloat = 16
-
-    var body: some View {
-        let leading = footer.leading
-        HStack(spacing: 0) {
-            Text(verbatim: leading[0])
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Text(verbatim: " · " + leading.dropFirst().joined(separator: " · "))
-                .lineLimit(1)
-                .fixedSize()
-                .layoutPriority(1)
-            Spacer(minLength: PanelMetrics.columnSpacing)
-            Text(verbatim: footer.trailing)
-                .lineLimit(1)
-                .fixedSize()
-                .layoutPriority(1)
-        }
-        .font(PanelFont.caption)
-        .foregroundStyle(.secondary)
-        .monospacedDigit()
         .frame(height: Self.height)
-        .padding(.horizontal, PanelMetrics.gutter)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: footer.text))
+    }
+
+    /// The dimmed words after the name: "Selector", and " · 6" after it with the count.
+    static func kindLabel(_ kind: GroupKind, memberCount: Int?) -> String {
+        var parts = [kind.mihomoType]
+        if let memberCount { parts.append("\(memberCount)") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The group the list shows when a person has fixed its pick (a url-test or fallback
+    /// group with a pin), which 恢复自动 unfixes.
+    static func fixedGroup(of detail: MenuBarModel.Detail, in model: MenuBarModel) -> String? {
+        guard case .group(let name) = detail, let group = model.group(named: name),
+            group.kind.pins, group.pinned != nil
+        else { return nil }
+        return group.name
+    }
+
+    /// ‹ back, then the group's name and kind.
+    @ViewBuilder private var groupTitle: some View {
+        RowActionButton(systemName: Self.backIcon, label: Text("Back to Proxy Groups", bundle: .module)) {
+            model.showGroups()
+        }
+        if case .group(let name) = detail, let group = model.group(named: name) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                ProxyName.text(group.name)
+                    .font(PanelFont.rowEmphasis)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(verbatim: Self.kindLabel(group.kind, memberCount: memberCount))
+                    .font(PanelFont.detail)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .help(Text(verbatim: group.name))
+        }
     }
 }
 
-/// Filters a node flyout as the person types, and takes the keyboard as it opens.
+/// Filters a node flyout as the person types, and takes the keyboard as it opens. It
+/// fills the width its caller gives it (the rows' names and status areas, gutter to
+/// gutter, in a group's list) and says how many members it searches.
 struct MemberSearchField: View {
     @Binding var query: String
+    /// The members the list holds with nothing searched.
+    let memberCount: Int
     @FocusState private var isFocused: Bool
 
     static let height: CGFloat = 26
-    /// From the field's bottom to where the first node row starts: the divider under the
-    /// toolbar, with room above and below it.
-    static let bottomSpacing: CGFloat = 1 + 2 * DetailList.dividerSpacing
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
-            TextField(text: $query, prompt: Text("Search nodes", bundle: .module)) {
-                Text("Search nodes", bundle: .module)
+            let prompt = Text("Search \(memberCount) nodes…", bundle: .module)
+            TextField(text: $query, prompt: prompt) {
+                prompt
             }
             .textFieldStyle(.plain)
             .font(PanelFont.row)

@@ -8,6 +8,8 @@ import SwiftUI
 /// Like the main panel, it takes its own height (up to the placement's) and sits at the
 /// top of its window: when a search shortens the list, the window keeps its size and only
 /// transparent room grows below. `heightChanged` tells the window where the flyout ends.
+/// The groups' flyout shows the groups or a group's nodes (`FlyoutLevels`); its window
+/// has room for the taller of the two, so a push never resizes it.
 public struct FlyoutView: View {
     private let model: MenuBarModel
     private let detail: MenuBarModel.Detail
@@ -66,19 +68,28 @@ public struct FlyoutView: View {
         #if DEBUG
             let hoveredEntryID = hoveredEntryID ?? presentation.benchmarkHoveredEntryID
         #endif
-        DetailList(
-            model: model,
-            detail: detail,
-            maxHeight: placement.panelFrame.height,
-            hoveredEntryID: hoveredEntryID,
-            dismiss: dismiss,
-            openSettings: { PanelSettingsOpener.open(dismiss: dismiss, openSettings: openSettings) }
-        )
+        let openPanelSettings = { PanelSettingsOpener.open(dismiss: dismiss, openSettings: openSettings) }
+        Group {
+            if detail.flyout == .groups {
+                FlyoutLevels(
+                    model: model, opened: detail, maxHeight: placement.panelFrame.height,
+                    hoveredEntryID: hoveredEntryID, dismiss: dismiss, openSettings: openPanelSettings)
+            } else {
+                DetailList(
+                    model: model,
+                    detail: detail,
+                    maxHeight: placement.panelFrame.height,
+                    hoveredEntryID: hoveredEntryID,
+                    dismiss: dismiss,
+                    openSettings: openPanelSettings
+                )
+            }
+        }
         .frame(width: PanelMetrics.flyoutWidth)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
             heightChanged(height)
         }
-        .panelChrome(material: model.material, isDark: colorScheme == .dark)
+        .panelChrome(material: model.material, isDark: colorScheme == .dark, room: placement.windowInsets)
         .opacity(presentation.isShown || presentation.isHeld ? 1 : 0)
         .offset(
             x: Self.slide(
@@ -98,6 +109,61 @@ public struct FlyoutView: View {
     static func slide(side: FlyoutPlacement.Side, isShown: Bool, isHeld: Bool, reduceMotion: Bool) -> CGFloat {
         guard !isShown, !isHeld, !reduceMotion else { return 0 }
         return side == .left ? slideDistance : -slideDistance
+    }
+}
+
+/// The groups' flyout's two levels, like a navigation stack inside one window: the groups,
+/// or a group's nodes pushed over them. A push slides the nodes in from the trailing edge
+/// as the groups leave to the leading edge; back does the reverse. The flyout's height
+/// moves to the new level's in the same animation, inside a window already tall enough
+/// for either (`FlyoutPlacement.roomHeight`), so the window never resizes and only the
+/// flyout's bottom edge glides. Reduce Motion cross-fades the levels instead.
+struct FlyoutLevels: View {
+    let model: MenuBarModel
+    let maxHeight: CGFloat
+    let hoveredEntryID: String?
+    let dismiss: () -> Void
+    let openSettings: () -> Void
+    /// The level on screen: follows the model's list while it stays in this flyout, and
+    /// keeps the last one while the flyout fades out.
+    @State private var shown: MenuBarModel.Detail
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// `opened` is the level the flyout opens at: the groups, or a group's nodes.
+    init(
+        model: MenuBarModel, opened: MenuBarModel.Detail, maxHeight: CGFloat, hoveredEntryID: String?,
+        dismiss: @escaping () -> Void, openSettings: @escaping () -> Void
+    ) {
+        self.model = model
+        self.maxHeight = maxHeight
+        self.hoveredEntryID = hoveredEntryID
+        self.dismiss = dismiss
+        self.openSettings = openSettings
+        _shown = State(initialValue: opened)
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            DetailList(
+                model: model, detail: shown, maxHeight: maxHeight, hoveredEntryID: hoveredEntryID,
+                dismiss: dismiss, openSettings: openSettings
+            )
+            .id(shown)
+            .transition(transition(isPushed: shown != .groups))
+        }
+        .frame(height: DetailList.shownHeight(of: shown, in: model, cappedAt: maxHeight), alignment: .top)
+        .clipped()
+        .onChange(of: model.detail) { _, detail in
+            guard let detail, detail.flyout == .groups, detail != shown else { return }
+            withAnimation(PanelMotion.expand) { shown = detail }
+        }
+    }
+
+    /// A level enters and leaves on its own side: the groups on the leading one, nodes on
+    /// the trailing one.
+    private func transition(isPushed: Bool) -> AnyTransition {
+        if reduceMotion { return .opacity }
+        return .move(edge: isPushed ? .trailing : .leading)
     }
 }
 

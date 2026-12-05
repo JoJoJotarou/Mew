@@ -148,8 +148,8 @@
             try await measureHover(group, name: "group(1000) hover")
             try await measureScroll(group, name: "group(1000) scroll")
             try await measureTestAll(group, name: "group(1000) test all")
-            let short = MenuBarModel.Detail.group(MenuBarModel.benchmarkShortGroupName)
-            try await measureSwap(group, short, name: "swap 1000↔\(model.benchmarkRowCount(of: short))")
+            // A group's nodes push inside the groups' flyout; a submenu's row swaps the window.
+            try await measureSwap(group, .menu(.core), name: "swap 1000↔core menu")
             model.benchmarkClose()
             await pause()
 

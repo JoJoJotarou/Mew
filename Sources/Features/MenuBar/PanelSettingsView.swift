@@ -30,6 +30,18 @@ public struct PanelSettingsView: View {
             } header: {
                 Text("Appearance", bundle: .module)
             }
+            Section {
+                Stepper(value: $model.searchHiddenBelow, in: MenuBarModel.searchHiddenBelowRange) {
+                    Text("Hide search when fewer than \(model.searchHiddenBelow) nodes", bundle: .module)
+                        .monospacedDigit()
+                }
+            } header: {
+                Text("Node Lists", bundle: .module)
+            } footer: {
+                Text("0 always shows search.", bundle: .module)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             #if DEBUG
                 Section {
                     Picker(selection: $model.scenario) {

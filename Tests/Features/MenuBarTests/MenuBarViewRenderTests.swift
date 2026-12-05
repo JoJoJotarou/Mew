@@ -45,14 +45,6 @@ struct MenuBarViewRenderTests {
         try renderHero(model, theme, name: "chart-flightArc-multiExit-\(theme.rawValue)")
     }
 
-    /// Relay chain: 本机 → first hop (香港) → landing exit (圣何塞), plus secondary exit.
-    @Test(arguments: Theme.allCases)
-    func flightArcThroughChain(_ theme: Theme) throws {
-        let model = makeModel(style: .flightArc)
-        model.isChainActive = true
-        try renderHero(model, theme, name: "chart-flightArc-chain-\(theme.rawValue)")
-    }
-
     /// Probe failed / unprobed: hollow dot, dashed arc, estimated place.
     @Test(arguments: Theme.allCases)
     func flightArcApproximate(_ theme: Theme) throws {
@@ -105,7 +97,7 @@ struct MenuBarViewRenderTests {
         try renderHero(model, theme, name: "chart-flightArc-direct-\(theme.rawValue)")
     }
 
-    /// First, mid and last frames of a pan-and-zoom framing transition (Hong Kong → San Jose chain).
+    /// First, mid and last frames of a pan-and-zoom framing transition (Hong Kong → San Jose).
     @Test(arguments: Theme.allCases)
     func flightArcFramingChange(_ theme: Theme) throws {
         let heroSize = CGSize(width: PanelMetrics.width, height: PanelMetrics.heroHeight)
@@ -116,7 +108,7 @@ struct MenuBarViewRenderTests {
 
         let endModel = makeModel(style: .flightArc)
         endModel.mode = .global
-        endModel.selectGlobal("落地 · 我的 VPS")
+        endModel.selectGlobal("🇺🇸【北美洲】圣何塞04丨IEPL【3x】限时特价 CN2 GIA 专线 Premium")
         let endFrame = FlightArcMap.targetFrame(
             home: endModel.homePoint, routes: endModel.mapRoutes, in: heroSize)
 
@@ -269,35 +261,16 @@ struct MenuBarViewRenderTests {
 
     // MARK: Groups
 
-    /// The default panel: nothing open, the groups folded.
+    /// The default panel: nothing open.
     @Test(arguments: Theme.allCases)
     func collapsed(_ theme: Theme) throws {
         try renderPanel(makeModel(), theme, name: "collapsed-\(theme.rawValue)")
     }
 
-    /// 代理组 unfolded: every group under it, then the relay chain.
-    @Test(arguments: Theme.allCases)
-    func groupsExpanded(_ theme: Theme) throws {
-        let model = makeModel()
-        model.isGroupsExpanded = true
-        try renderPanel(model, theme, name: "groups-expanded-\(theme.rawValue)")
-    }
-
-    /// The large provider's 22 groups unfolded at the 13" cap: top, and scrolled to the end.
-    @Test(arguments: Theme.allCases)
-    func manyGroups(_ theme: Theme) throws {
-        let model = makeModel()
-        model.scenario = .manyGroups
-        model.isGroupsExpanded = true
-        try renderPanel(model, theme, maxHeight: cap, name: "many-groups-\(theme.rawValue)")
-        try renderPanel(
-            model, theme, maxHeight: cap, scrollAnchor: .bottom, name: "many-groups-scrolled-\(theme.rawValue)")
-    }
-
-    /// Group and node names show verbatim, flags and rates inside them; group rows draw
-    /// nothing in the icon column, a flyout's member row starts its name at the gutter
-    /// (no column before it), and nothing draws in the old multiplier column left of the
-    /// delay.
+    /// Group and node names show verbatim, flags and rates inside them; group rows have no
+    /// icon column, their names start at the gutter; a flyout's member row starts its name
+    /// right after its check slot, which stays empty on a row that is not the pick, and
+    /// nothing draws in the old multiplier column left of the delay.
     @Test func namesShowVerbatimWithNoIconOrMultiplier() throws {
         for scenario in [PrototypeScenario.normal, .manyGroups] {
             let names = PrototypeData.groups(for: scenario).map(\.name) + PrototypeData.nodeNames(for: scenario)
@@ -308,24 +281,24 @@ struct MenuBarViewRenderTests {
         let model = makeModel()
         let size = CGSize(width: PanelMetrics.width, height: PanelMetrics.rowHeight)
         let gutter = PanelMetrics.gutter
-        let iconColumn = CGRect(x: gutter, y: 0, width: PanelMetrics.iconColumn, height: size.height)
         for group in model.groups {
-            let row = GroupRow(model: model, group: group, scroll: MiddleScrollState())
-            let bitmap = try rasterize(onWhite(row), size: size, appearance: .aqua)
-            #expect(inkPixels(in: bitmap, rect: iconColumn) == 0, "\(group.name)")
+            let bitmap = try rasterize(onWhite(groupRow(model, group)), size: size, appearance: .aqua)
+            let nameStart = leftmostInk(in: bitmap, height: size.height)
+            // At the gutter, give or take the leading emoji's own side bearing; far short
+            // of where a 20pt icon column would put it.
+            #expect(nameStart >= gutter - 1 && nameStart <= gutter + 5, "\(group.name): \(nameStart)")
         }
         let member = MemberRow(name: "A【2x】", caption: "", latency: .milliseconds(80), isSelected: false)
-        let memberSize = CGSize(width: size.width, height: PanelMetrics.twoLineRowHeight)
+        let memberSize = CGSize(width: size.width, height: NodeRows.rowHeight)
         let bitmap = try rasterize(onWhite(member, height: memberSize.height), size: memberSize, appearance: .aqua)
         let memberLatencyLeading = size.width - gutter - PanelMetrics.latencyColumn
         let memberMultiplierColumn = CGRect(
             x: memberLatencyLeading - PanelMetrics.columnSpacing - 30, y: 0, width: 30, height: memberSize.height)
         #expect(inkPixels(in: bitmap, rect: memberMultiplierColumn) == 0)
-        // The name itself, 【2x】 included, draws from the gutter: its first letter is in
-        // the old icon column.
-        let oldIconColumn = CGRect(x: gutter, y: 0, width: PanelMetrics.iconColumn, height: memberSize.height)
-        #expect(inkPixels(in: bitmap, rect: oldIconColumn) > 10)
-        #expect(inkPixels(in: bitmap, rect: CGRect(x: 0, y: 0, width: gutter - 1, height: memberSize.height)) == 0)
+        // The name itself, 【2x】 included, draws at the gutter, with no check slot before it.
+        let nameStart = gutter
+        #expect(abs(leftmostInk(in: bitmap, height: memberSize.height) - nameStart) <= 1)
+        #expect(inkPixels(in: bitmap, rect: CGRect(x: 0, y: 0, width: nameStart - 1, height: memberSize.height)) == 0)
     }
 
     /// 订阅's row, 代理组's, 节点's and every bottom menu row share the row grammar: each
@@ -351,7 +324,7 @@ struct MenuBarViewRenderTests {
 
         let rows: [(String, AnyView)] = [
             ("subscription", AnyView(SubscriptionMenuRow(model: model, scroll: MiddleScrollState()))),
-            ("groups", AnyView(ProxyGroupsRow(model: model))),
+            ("groups", AnyView(ProxyGroupsRow(model: model, scroll: MiddleScrollState()))),
             ("node", AnyView(GlobalNodeRow(model: model, scroll: MiddleScrollState()))),
             ("copy", AnyView(ActionRow(model: model, action: .copyProxyCommand, dismiss: {}, openSettings: {}))),
         ]
@@ -383,34 +356,69 @@ struct MenuBarViewRenderTests {
         }
     }
 
-    /// A flyout's lines all start at the gutter: an action row lays its glyph at the
-    /// column's leading edge, its ink level with a subscription entry's name and usage
-    /// ring, which have no column before them; its title still starts at `titleInset`,
-    /// the same place on every action row of the flyout, with a glyph or without one. An
-    /// update row's time ends at the trailing gutter, as a menu's shortcut does.
-    @Test func aFlyoutsActionIconsStartWhereItsNamesStart() throws {
+    /// The subscription flyout's rail: each entry's usage ring is centred in it, the
+    /// entry's name starts one column space past it, with usage info or without; the
+    /// actions under the entries centre their symbols in the same rail and start their
+    /// titles where the names start.
+    @Test func theSubscriptionFlyoutsRailLinesUpRingsIconsAndNames() throws {
         let model = makeModel()
         let gutter = PanelMetrics.gutter
+        let rail = PanelMetrics.railWidth
         let entrySize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
-        let entry = SubscriptionEntry(
-            subscription: Subscription(
-                name: "机场 A", updatedAt: .seconds(-180), failure: nil,
-                usage: .init(
-                    usedGigabytes: 38.2, totalGigabytes: 200, expiresAt: .seconds(28 * 86_400),
-                    expiryDate: "12-31")),
-            isCurrent: false, ago: .justNow, actions: SubscriptionEntryActions(model: model))
-        let entryBitmap = try rasterize(
-            entry.frame(width: entrySize.width, height: entrySize.height)
-                .background(Color.white)
-                .environment(\.colorScheme, .light),
-            size: entrySize, appearance: .aqua)
-        let namesStart = leftmostInk(in: entryBitmap, height: entrySize.height)
-        #expect(namesStart == gutter, "the entry's ring and name start at the gutter: \(namesStart)")
+        let expectedNamesStart = gutter + rail + PanelMetrics.columnSpacing
+        var namesStarts: [CGFloat] = []
+        let usage = Subscription.Usage(
+            usedGigabytes: 38.2, totalGigabytes: 200, expiresAt: .seconds(28 * 86_400), expiryDate: "12-31")
+        for usage in [usage, nil] {
+            let entry = SubscriptionEntry(
+                subscription: Subscription(name: "机场 A", updatedAt: .seconds(-180), failure: nil, usage: usage),
+                isCurrent: false, ago: .justNow, actions: SubscriptionEntryActions(model: model))
+            let bitmap = try rasterize(
+                entry.frame(width: entrySize.width, height: entrySize.height)
+                    .background(Color.white)
+                    .environment(\.colorScheme, .light),
+                size: entrySize, appearance: .aqua)
+            let ringStart = leftmostInk(in: bitmap, height: entrySize.height)
+            let ringEnd = rightmostInk(in: bitmap, height: entrySize.height, before: gutter + rail + 2)
+            // The dotted track runs on the ring's centreline, inside its outer edge.
+            let inset = (rail - UsageRing.diameter) / 2 + (usage == nil ? UsageRing.lineWidth / 2 : 0)
+            #expect(abs(ringStart - (gutter + inset)) <= 1, "the ring starts: \(ringStart)")
+            #expect(abs(ringEnd - (gutter + rail - inset)) <= 1, "the ring ends: \(ringEnd)")
+            let namesStart = leftmostInk(in: bitmap, height: entrySize.height, past: gutter + rail + 2)
+            #expect(abs(namesStart - expectedNamesStart) <= 1, "name: \(namesStart)")
+            namesStarts.append(namesStart)
+        }
+        #expect(namesStarts[0] == namesStarts[1], "with usage and without: \(namesStarts)")
 
         let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.rowHeight)
-        for action in PanelAction.subscriptionActions + PanelSubmenu.core.actions(in: model) {
+        for action in PanelAction.subscriptionActions {
             let row = ActionRow(
-                model: model, action: action, dismiss: {}, openSettings: {}, alignsIconToGutter: true
+                model: model, action: action, dismiss: {}, openSettings: {}, iconPlacement: .subscriptionRail
+            )
+            .frame(width: rowSize.width, height: rowSize.height)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+            let bitmap = try rasterize(row, size: rowSize, appearance: .aqua)
+            let iconStart = leftmostInk(in: bitmap, height: rowSize.height)
+            let iconEnd = rightmostInk(in: bitmap, height: rowSize.height, before: gutter + rail)
+            let iconCentre = (iconStart + iconEnd) / 2
+            #expect(abs(iconCentre - (gutter + rail / 2)) <= 1, "\(action) icon centre: \(iconCentre)")
+            let titleStart = leftmostInk(in: bitmap, height: rowSize.height, past: gutter + rail + 2)
+            #expect(abs(titleStart - namesStarts[0]) <= 1, "\(action) title: \(titleStart) against \(namesStarts)")
+        }
+    }
+
+    /// A submenu flyout's lines all start at the gutter: an action row lays its glyph at
+    /// the column's leading edge, its ink on the gutter; its title still starts at
+    /// `titleInset`, the same place on every action row, with a glyph or without one. An
+    /// update row's time ends at the trailing gutter, as a menu's shortcut does.
+    @Test func aSubmenusActionIconsStartAtTheGutter() throws {
+        let model = makeModel()
+        let gutter = PanelMetrics.gutter
+        let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.rowHeight)
+        for action in PanelSubmenu.core.actions(in: model) {
+            let row = ActionRow(
+                model: model, action: action, dismiss: {}, openSettings: {}, iconPlacement: .flyoutGutter
             )
             .frame(width: rowSize.width, height: rowSize.height)
             .background(Color.white)
@@ -418,7 +426,7 @@ struct MenuBarViewRenderTests {
             let bitmap = try rasterize(row, size: rowSize, appearance: .aqua)
             if action.icon != nil {
                 let iconStart = leftmostInk(in: bitmap, height: rowSize.height)
-                #expect(abs(iconStart - namesStart) <= 1, "\(action): \(iconStart) against \(namesStart)")
+                #expect(abs(iconStart - gutter) <= 1, "\(action): \(iconStart)")
             }
             let titleStart = leftmostInk(
                 in: bitmap, height: rowSize.height, past: gutter + PanelMetrics.iconColumn + 4)
@@ -431,86 +439,278 @@ struct MenuBarViewRenderTests {
         }
     }
 
-    /// A node row's second line is drawn from the data: its type, and UDP when it relays
-    /// it (more ink, the first line unchanged); DIRECT draws no second line.
-    @Test func aNodeRowDrawsItsTypeAndUDPOnTheSecondLine() throws {
+    /// A node row is one line and never draws its protocol: its tooltip shows it under the
+    /// full name, from the data: its type, and UDP when it relays it. DIRECT has none, so
+    /// its tooltip is its name alone.
+    @Test func aNodesProtocolShowsInItsTooltip() throws {
         let model = makeModel()
-        let size = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
-        let titleLeading = PanelMetrics.gutter
-        let firstLine = CGRect(
-            x: titleLeading, y: PanelMetrics.twoLineVerticalPadding, width: 150, height: PanelMetrics.firstLineHeight)
-        let secondLine = CGRect(
-            x: titleLeading,
-            y: PanelMetrics.twoLineVerticalPadding + PanelMetrics.firstLineHeight + PanelMetrics.lineSpacing,
-            width: 200, height: PanelMetrics.captionHeight)
-        func ink(_ name: String) throws -> (first: Int, second: Int) {
+        let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: NodeRows.rowHeight)
+        func rowInk(caption: String) throws -> Int {
+            let row = MemberRow(name: "🇸🇬 【亚洲】新加坡01丨Vless", caption: caption, latency: nil, isSelected: false)
+                .frame(width: rowSize.width, height: rowSize.height)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            return inkPixels(
+                in: try rasterize(row, size: rowSize, appearance: .aqua), rect: CGRect(origin: .zero, size: rowSize))
+        }
+        #expect(try rowInk(caption: "Vless · UDP") == rowInk(caption: ""))
+
+        let withUDP = "🇸🇬 【亚洲】新加坡01丨Vless"
+        let withoutUDP = "🇸🇬 【亚洲】新加坡02丨Vless"
+        #expect(NodeRows.caption(of: withUDP, in: model) == "Vless · UDP")
+        #expect(NodeRows.caption(of: withoutUDP, in: model) == "Vless")
+        #expect(
+            MemberRow.tooltip(name: withUDP, caption: NodeRows.caption(of: withUDP, in: model))
+                == withUDP + "\nVless · UDP")
+        #expect(MemberRow.tooltip(name: "DIRECT", caption: NodeRows.caption(of: "DIRECT", in: model)) == "DIRECT")
+    }
+
+    /// A node's leading bar sits inside the row's highlight, as far from the highlight's
+    /// leading edge as from the name after it, and takes no room: the name starts at the
+    /// gutter, selected or not.
+    @Test func theLeadingBarSitsInsideTheHighlightAndTakesNoRoom() throws {
+        let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: NodeRows.rowHeight)
+        func nodeRow(isSelected: Bool) throws -> NSBitmapImageRep {
             let row = MemberRow(
-                name: name, caption: NodeRows.caption(of: name, in: model), latency: nil, isSelected: false
+                name: "🇭🇰【亚洲】香港01丨直连", caption: "", latency: nil, isSelected: isSelected
             )
+            .frame(width: rowSize.width, height: rowSize.height)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+            return try rasterize(row, size: rowSize, appearance: .aqua)
+        }
+        /// Where the bar starts and ends, and the ink after it starts.
+        func barAndNext(in bitmap: NSBitmapImageRep, height: CGFloat) -> (start: CGFloat, end: CGFloat, next: CGFloat) {
+            let start = leftmostInk(in: bitmap, height: height)
+            let end = rightmostInk(in: bitmap, height: height, before: start + FlyoutSelectionBar.width + 1.5)
+            return (start, end, leftmostInk(in: bitmap, height: height, past: end + 0.5))
+        }
+        let bar = barAndNext(in: try nodeRow(isSelected: true), height: rowSize.height)
+        // The room before the bar, inside the highlight, matches the room after it.
+        let before = bar.start - PanelMetrics.highlightInset
+        let after = bar.next - bar.end
+        #expect(before >= 3, "\(bar)")
+        #expect(abs(bar.end - bar.start - FlyoutSelectionBar.width) <= 1, "\(bar)")
+        #expect(abs(before - after) <= 1.5, "\(bar)")
+        let nameStart = bar.next
+        #expect(abs(nameStart - leftmostInk(in: try nodeRow(isSelected: false), height: rowSize.height)) <= 0.5)
+        #expect(abs(nameStart - PanelMetrics.gutter) <= 2, "\(nameStart)")
+    }
+
+    /// A flyout's window stops at the gap on the side facing the main panel, closer than
+    /// its shadow reaches; the shadow fades out by that edge, so where the flyout hangs
+    /// below the main panel it ends softly, not in a band cut off by the window. Dark mode's
+    /// shadow is the stronger one.
+    @Test func aFlyoutsShadowFadesOutByTheWindowsEdge() throws {
+        let model = makeModel()
+        let placement = try scene(model, opening: .subscriptions).placement
+        #expect(placement.side == .left)
+        #expect(placement.windowInsets.trailing < PanelShadow.reach)
+        let size = placement.windowFrame.size
+        let bitmap = try rasterize(
+            flyoutView(model, .subscriptions, placement), size: size, appearance: .darkAqua)
+        func maxAlpha(column x: Int) -> Int {
+            (0..<bitmap.pixelsHigh).reduce(0) { most, y in
+                var pixel = [Int](repeating: 0, count: 4)
+                bitmap.getPixel(&pixel, atX: x, y: y)
+                return max(most, pixel[3])
+            }
+        }
+        // The window's edge on the gap side, and for reference just inside it.
+        let edge = maxAlpha(column: bitmap.pixelsWide - 1)
+        let inside = maxAlpha(column: bitmap.pixelsWide - Int(placement.windowInsets.trailing))
+        #expect(inside > 10, "the shadow shows beside the flyout")
+        #expect(edge <= 3, "the shadow is cut off by the window's edge: alpha \(edge)")
+    }
+
+    /// Every row of the groups' flyout with a delay ends it on one edge, before the
+    /// accessory column, whatever the row's kind.
+    @Test func theGroupsFlyoutsDelaysEndOnOneEdge() throws {
+        let model = makeModel()
+        let rowHeight = PanelMetrics.rowHeight
+        let size = CGSize(width: PanelMetrics.flyoutWidth, height: CGFloat(model.groups.count) * rowHeight)
+        let list = ProxyGroupList(model: model)
             .frame(width: size.width, height: size.height)
             .background(Color.white)
             .environment(\.colorScheme, .light)
-            let bitmap = try rasterize(row, size: size, appearance: .aqua)
-            return (inkPixels(in: bitmap, rect: firstLine), inkPixels(in: bitmap, rect: secondLine))
+        let bitmap = try rasterize(list, size: size, appearance: .aqua)
+        let delayEdge = size.width - PanelMetrics.gutter - PanelMetrics.accessoryColumn - PanelMetrics.columnSpacing
+        func inkEnd(row: Int) -> CGFloat? {
+            var x = Int(delayEdge * 2) + 1
+            while x >= 0 {
+                let column = CGRect(x: CGFloat(x) / 2, y: CGFloat(row) * rowHeight, width: 0.5, height: rowHeight)
+                if inkPixels(in: bitmap, rect: column) > 0 { return CGFloat(x + 1) / 2 }
+                x -= 1
+            }
+            return nil
         }
-        // Two Vless nodes whose names differ by one digit; only the first relays UDP.
-        let withUDP = try ink("🇸🇬 【亚洲】新加坡01丨Vless")
-        let withoutUDP = try ink("🇸🇬 【亚洲】新加坡02丨Vless")
-        #expect(withoutUDP.second > 40, "the type shows")
-        #expect(withUDP.second > withoutUDP.second * 5 / 4, "UDP adds to it: \(withUDP) \(withoutUDP)")
-        #expect(abs(withUDP.first - withoutUDP.first) < withoutUDP.first / 10)
-        #expect(try ink("DIRECT").second == 0)
+        // The rows with a delay: groups whose pick has one.
+        let delayed = model.groups.indices.filter { GroupSummary(model: model, group: model.groups[$0]).latency != nil }
+        #expect(delayed.count >= 4)
+        // A relay's total delay and a fixed pick's delay are among them.
+        #expect(delayed.contains { model.groups[$0].kind == .relay })
+        #expect(delayed.contains { model.groups[$0].pinned != nil })
+        for row in delayed {
+            let end = try #require(inkEnd(row: row))
+            #expect(abs(end - delayEdge) <= 1.5, "row \(row) ends at \(end), the edge is \(delayEdge)")
+        }
     }
 
-    /// The selection mark is a menu's checkmark: the label color, never the system accent,
-    /// in light and dark.
-    @Test func theSelectionMarkIsNotTheAccentColor() throws {
-        for theme in Theme.allCases {
-            let isDark = theme == .dark
-            let mark = SelectionMark(isOn: true)
-                .frame(width: 24, height: 24)
-                .background(isDark ? Color.black : Color.white)
-                .environment(\.colorScheme, isDark ? .dark : .light)
-            let bitmap = try rasterize(mark, size: CGSize(width: 24, height: 24), appearance: theme.appearance)
-            var accent: [Int] = []
-            NSAppearance(named: theme.appearance)?.performAsCurrentDrawingAppearance {
-                let color = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .systemBlue
-                accent = [color.redComponent, color.greenComponent, color.blueComponent].map { Int($0 * 255) }
-            }
-            let accentHex = UInt32(accent[0] << 16 | accent[1] << 8 | accent[2])
-            #expect(countPixels(in: bitmap, near: accentHex) == 0, "\(theme)")
-            #expect(countPixels(in: bitmap, near: 0x0A84FF) == 0, "\(theme)")
-            #expect(countPixels(in: bitmap, near: 0x007AFF) == 0, "\(theme)")
-            // It draws, in a neutral grey to full ink: no hue.
-            var drawn = 0
+    /// Every group's type badge sits at the gutter and every name starts one column after
+    /// it, whatever the group's kind or state.
+    @Test func theGroupsFlyoutStartsBadgesAtTheGutterAndNamesAfterThem() throws {
+        let model = makeModel()
+        // A pick, a fixed pick, and no pick.
+        let picked = try #require(model.groups.first)
+        let fixed = try #require(model.group(named: PrototypeData.pinnedGroupName))
+        let balanced = try #require(model.groups.first { $0.kind == .loadBalance })
+        let nameColumn = PanelMetrics.gutter + GroupTypeBadgeView.size + PanelMetrics.columnSpacing
+        for group in [picked, fixed, balanced] {
+            let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.rowHeight)
+            let row = groupRow(model, group)
+                .frame(width: rowSize.width, height: rowSize.height)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            let bitmap = try rasterize(row, size: rowSize, appearance: .aqua)
+            let badgeStart = leftmostInk(in: bitmap, height: rowSize.height)
+            #expect(abs(badgeStart - PanelMetrics.gutter) <= 1.5, "\(group.name): badge at \(badgeStart)")
+            let nameStart = leftmostInk(
+                in: bitmap, height: rowSize.height, past: PanelMetrics.gutter + GroupTypeBadgeView.size + 1)
+            #expect(abs(nameStart - nameColumn) <= 3, "\(group.name): name at \(nameStart), column \(nameColumn)")
+        }
+    }
+
+    /// A fixed url-test group's badge is drawn inverted, a normal group's is not: the
+    /// inverted square is dark (label-coloured), the grey-filled one stays light.
+    @Test func onlyAFixedGroupsBadgeIsInverted() throws {
+        let model = makeModel()
+        let fixed = try #require(model.group(named: PrototypeData.pinnedGroupName))
+        let normal = try #require(model.group(named: PrototypeData.mainGroupName))
+        #expect(GroupSummary(model: model, group: fixed).isFixed)
+        #expect(!GroupSummary(model: model, group: normal).isFixed)
+        let size = CGSize(width: GroupTypeBadgeView.size, height: GroupTypeBadgeView.size)
+        func brightness(_ group: ProxyGroup) throws -> Double {
+            let summary = GroupSummary(model: model, group: group)
+            let badge = GroupTypeBadgeView(kind: summary.kind, isFixed: summary.isFixed)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            let bitmap = try rasterize(badge, size: size, appearance: .aqua)
             let data = try #require(bitmap.bitmapData)
+            var total = 0
             for y in 0..<bitmap.pixelsHigh {
                 for x in 0..<bitmap.pixelsWide {
-                    let offset = y * bitmap.bytesPerRow + x * 4
-                    let rgb = (0..<3).map { Int(data[offset + $0]) }
-                    let background = isDark ? 0 : 255
-                    guard rgb.contains(where: { abs($0 - background) > 40 }) else { continue }
-                    drawn += 1
-                    #expect((rgb.max() ?? 0) - (rgb.min() ?? 0) <= 12, "\(theme): \(rgb)")
+                    total += Int(data[y * bitmap.bytesPerRow + x * 4 + 1])
                 }
             }
-            #expect(drawn > 20, "\(theme)")
+            return Double(total) / Double(bitmap.pixelsHigh * bitmap.pixelsWide)
         }
+        let fixedBrightness = try brightness(fixed)
+        let normalBrightness = try brightness(normal)
+        #expect(fixedBrightness < 100, "inverted badge brightness \(fixedBrightness)")
+        #expect(normalBrightness > 180, "normal badge brightness \(normalBrightness)")
+    }
+
+    /// When a long name and a long pick both overflow, the pick gives way first but keeps
+    /// about `GroupRow.stateFloor` before the delay; the name takes the rest from the gutter.
+    @Test func aGroupRowsPickGivesWayFirstDownToItsFloor() throws {
+        let model = makeModel()
+        // A relay's path is worked out from its members, so the group needs no place in
+        // the model; both hops have delays, so the delay column shows.
+        let group = ProxyGroup(
+            name: String(repeating: "很长的名字", count: 8), kind: .relay,
+            members: ["🇭🇰【亚洲】香港03丨IEPL【1.5x】", "🇺🇸【北美洲】美国01原生丨直连【2x】"], selected: nil)
+        #expect(GroupSummary(model: model, group: group).latency != nil)
+        let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.rowHeight)
+        let row = groupRow(model, group)
+            .frame(width: rowSize.width, height: rowSize.height)
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+        let bitmap = try rasterize(row, size: rowSize, appearance: .aqua)
+        let delayStart =
+            rowSize.width - PanelMetrics.gutter - PanelMetrics.accessoryColumn - PanelMetrics.columnSpacing
+            - PanelMetrics.latencyColumn
+        // The pick's stub: ink all along the floor's span before the delay column.
+        let floorStart = delayStart - PanelMetrics.columnSpacing - GroupRow.stateFloor
+        for x in stride(from: floorStart + 4, to: delayStart - PanelMetrics.columnSpacing - 4, by: 12) {
+            let band = CGRect(x: x, y: 0, width: 8, height: rowSize.height)
+            #expect(inkPixels(in: bitmap, rect: band) > 0, "no pick ink at \(x)")
+        }
+        // The name still fills from the gutter to near the pick.
+        let nameBand = CGRect(x: floorStart - 40, y: 0, width: 20, height: rowSize.height)
+        #expect(inkPixels(in: bitmap, rect: nameBand) > 0)
     }
 
     // MARK: Flyout
 
-    /// The AI group's flyout alone, scrolled to its selected member, at the 13" cap: no
-    /// header, the search field first.
+    /// 代理组's flyout at its first level, one line per group: the name, then the state.
+    /// Selectors on a node (with its delay), following another group, and on DIRECT and
+    /// REJECT; url-test automatic and fixed (its badge inverted); fallback; load-balance
+    /// with no state; relay with its path and total delay.
+    @Test(arguments: Theme.allCases)
+    func flyoutGroups(_ theme: Theme) throws {
+        let model = makeModel()
+        // Every row shows, none scrolled out of the render.
+        #expect(
+            DetailList.height(of: .groups, in: model, cappedAt: TestScreen.thirteenInch.cap)
+                == DetailList.height(of: .groups, in: model))
+        try renderFlyout(model, opening: .groups, theme, name: "flyout-groups-\(theme.rawValue)")
+    }
+
+    /// A group with fewer nodes than the search threshold: no search field; the count
+    /// follows the type in the navigation bar.
+    @Test(arguments: Theme.allCases)
+    func flyoutGroupWithoutSearch(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .group("🔯 故障转移"), theme, name: "flyout-group-no-search-\(theme.rawValue)")
+    }
+
+    /// The AI group's nodes pushed over the groups, scrolled to its pick (checked, no
+    /// background), at the 13" cap: the navigation bar, then the search field; 节点选择
+    /// above the divider, then the nodes. The window keeps
+    /// the room below for the taller of the two levels.
     @Test(arguments: Theme.allCases)
     func flyoutGroup(_ theme: Theme) throws {
         try renderFlyout(makeModel(), opening: .group("🤖 AI 服务"), theme, name: "flyout-group-\(theme.rawValue)")
     }
 
+    /// The pointer on a node: the row shows its test button. Its protocol is in its
+    /// tooltip, which a render does not show.
+    @Test(arguments: Theme.allCases)
+    func flyoutGroupHoveredProtocol(_ theme: Theme) throws {
+        try renderFlyout(
+            makeModel(), opening: .group("🤖 AI 服务"), hovering: "🇺🇸【北美洲】美国01原生丨直连【2x】", theme,
+            name: "flyout-group-hovered-protocol-\(theme.rawValue)")
+    }
+
+    /// Delay colours on delays across the bands: 40, 120, 200, 350, 700 ms and a timeout,
+    /// then an untested row.
+    @Test(arguments: Theme.allCases)
+    func delayColors(_ theme: Theme) throws {
+        let size = CGSize(width: PanelMetrics.flyoutWidth, height: NodeRows.rowHeight)
+        let delays: [Latency?] = [
+            .milliseconds(40), .milliseconds(120), .milliseconds(200), .milliseconds(350), .milliseconds(700),
+            .timeout, nil,
+        ]
+        let view = VStack(spacing: 0) {
+            ForEach(delays.indices, id: \.self) { index in
+                MemberRow(
+                    name: "🇭🇰【亚洲】香港0\(index + 1)", caption: "Vless",
+                    latency: delays[index], isSelected: index == 0
+                )
+                .frame(width: size.width, height: size.height)
+            }
+        }
+        .padding(.vertical, DetailList.topPadding)
+        .frame(width: PanelMetrics.flyoutWidth)
+        .panelChrome(material: .gradient, isDark: theme == .dark)
+        .environment(\.colorScheme, theme == .dark ? .dark : .light)
+        try render(view, appearance: theme.appearance, function: "delay-colors-\(theme.rawValue)")
+    }
+
     // MARK: Node flyout
 
-    /// The main group's nodes, two lines each (type and UDP), in the subscription's order;
-    /// the footer pinned under its divider.
+    /// The main group's nodes in the subscription's order, under the navigation bar and the
+    /// search field; no footer.
     @Test(arguments: Theme.allCases)
     func flyoutNodesDefault(_ theme: Theme) throws {
         try renderFlyout(
@@ -575,7 +775,8 @@ struct MenuBarViewRenderTests {
             makeModel(), opening: .group("♻️ 自动选择"), theme, name: "flyout-nodes-urltest-\(theme.rawValue)")
     }
 
-    /// url-test with a node pinned, the longest footer.
+    /// url-test with a node fixed: it is the checked row, and the nav bar's pin (恢复自动)
+    /// leads its actions, the dim part reading only "URLTest".
     @Test(arguments: Theme.allCases)
     func flyoutNodesURLTestPinned(_ theme: Theme) throws {
         let model = makeModel()
@@ -591,7 +792,7 @@ struct MenuBarViewRenderTests {
             name: "flyout-nodes-loadbalance-\(theme.rawValue)")
     }
 
-    /// 全局's flyout alone: the relay chain first, then every node.
+    /// 全局's flyout alone: every node.
     @Test(arguments: Theme.allCases)
     func flyoutGlobal(_ theme: Theme) throws {
         let model = makeModel()
@@ -680,6 +881,48 @@ struct MenuBarViewRenderTests {
         try render(view, appearance: theme.appearance, function: "subscription-flyout-row-states-\(theme.rawValue)")
     }
 
+    /// The current subscription's check: current with usage, current with no usage info,
+    /// current under the pointer (the ↻ replaces the check), current while updating, and a
+    /// plain row.
+    @Test(arguments: Theme.allCases)
+    func subscriptionSelection(_ theme: Theme) throws {
+        let model = makeModel()
+        let usage = Subscription.Usage(
+            usedGigabytes: 38.2, totalGigabytes: 200, expiresAt: .seconds(28 * 86_400), expiryDate: "12-31")
+        func entry(
+            _ name: String, usage: Subscription.Usage?, isCurrent: Bool = true,
+            isUpdating: Bool = false, hovered: Bool = false
+        ) -> SubscriptionEntry {
+            SubscriptionEntry(
+                subscription: Subscription(name: name, updatedAt: .seconds(-180), failure: nil, usage: usage),
+                isCurrent: isCurrent, isUpdating: isUpdating,
+                ago: SubscriptionText.Ago(.seconds(180)), isHoveredOverride: hovered,
+                actions: SubscriptionEntryActions(model: model))
+        }
+        let entries = [
+            entry("机场 A", usage: usage),
+            entry("朋友分享", usage: nil),
+            entry("机场 A · hovered", usage: usage, hovered: true),
+            entry("Nebula Cloud · updating", usage: usage, isUpdating: true),
+            entry("机场 B", usage: usage, isCurrent: false),
+        ]
+        let insets = PanelMetrics.shadowInsets
+        let view = VStack(spacing: 0) {
+            ForEach(entries.indices, id: \.self) { index in
+                entries[index]
+                    .frame(width: PanelMetrics.flyoutWidth, height: PanelMetrics.twoLineRowHeight)
+            }
+        }
+        .padding(.vertical, DetailList.topPadding)
+        .frame(width: PanelMetrics.flyoutWidth)
+        .panelChrome(material: .gradient, isDark: theme == .dark)
+        .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
+        .environment(\.colorScheme, theme == .dark ? .dark : .light)
+        try render(
+            view, appearance: theme.appearance,
+            function: "subscription-selection-\(theme.rawValue)")
+    }
+
     /// The panel and the AI group's flyout as they sit on a 13" screen, the flyout's
     /// search field level with the open row: on the right where it fits, and on the left
     /// for a panel near the screen's right edge.
@@ -687,7 +930,6 @@ struct MenuBarViewRenderTests {
     func onScreenGroup(_ theme: Theme) throws {
         for spot in [PanelSpot.roomOnTheRight, .nearTheRightEdge] {
             let model = makeModel()
-            model.isGroupsExpanded = true
             try renderOnScreen(
                 model, opening: .group("🤖 AI 服务"), at: spot, theme,
                 name: "onscreen-group-\(spot == .roomOnTheRight ? "right" : "left")-\(theme.rawValue)")
@@ -705,15 +947,13 @@ struct MenuBarViewRenderTests {
             name: "onscreen-subscriptions-\(theme.rawValue)")
     }
 
-    /// The large provider: every group unfolded, the middle scrolled, and Netflix's 42
-    /// members in a flyout at the cap.
+    /// The large provider: Netflix's 42 members pushed in the groups' flyout at the cap.
     @Test(arguments: Theme.allCases)
     func manyGroupsOnScreen(_ theme: Theme) throws {
         let model = makeModel()
         model.scenario = .manyGroups
-        model.isGroupsExpanded = true
         try renderOnScreen(
-            model, opening: .group("🎬 Netflix"), scrolledTo: 200, theme, name: "many-onscreen-group-\(theme.rawValue)")
+            model, opening: .group("🎬 Netflix"), theme, name: "many-onscreen-group-\(theme.rawValue)")
     }
 
     @Test(arguments: Theme.allCases)
@@ -881,7 +1121,7 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, theme, maxHeight: cap, name: "mode-global-\(theme.rawValue)")
     }
 
-    /// 节点's flyout beside its row: the search field first, the relay chain, then
+    /// 节点's flyout beside its row: the search field first, then
     /// every node.
     @Test(arguments: Theme.allCases)
     func globalFlyout(_ theme: Theme) throws {
@@ -934,13 +1174,12 @@ struct MenuBarViewRenderTests {
         _ model: MenuBarModel,
         _ theme: Theme,
         maxHeight: CGFloat = 2000,
-        scrollAnchor: UnitPoint? = nil,
         name: String
     ) throws {
         let height = HeightProbe()
         func view() -> MenuBarView {
             MenuBarView(
-                model: model, maxHeight: maxHeight, scrollAnchor: scrollAnchor, partFramesChanged: nil,
+                model: model, maxHeight: maxHeight, partFramesChanged: nil,
                 panelHeightChanged: { height.value = $0 }, dismiss: {})
         }
         let insets = PanelMetrics.shadowInsets
@@ -953,7 +1192,6 @@ struct MenuBarViewRenderTests {
             view(),
             size: CGSize(width: width, height: height.value + insets.top + insets.bottom),
             appearance: theme.appearance,
-            inWindow: scrollAnchor != nil,
             function: name
         )
     }
@@ -961,7 +1199,6 @@ struct MenuBarViewRenderTests {
     private struct Scene {
         let mainWindow: NSRect
         let placement: FlyoutPlacement
-        let scrollAnchor: UnitPoint?
     }
 
     /// Where the panel sits on the 13" screen, which decides the flyout's side.
@@ -975,26 +1212,19 @@ struct MenuBarViewRenderTests {
     }
 
     private func scene(
-        _ model: MenuBarModel, opening detail: MenuBarModel.Detail, at spot: PanelSpot = .nearTheRightEdge,
-        scrolledTo offset: CGFloat?
+        _ model: MenuBarModel, opening detail: MenuBarModel.Detail, at spot: PanelSpot = .nearTheRightEdge
     ) throws -> Scene {
         let screen = TestScreen.thirteenInch
         let scroll = MiddleScrollState()
         let panel = PanelHarness(model: model, maxHeight: screen.cap, scroll: scroll)
-        var scrollAnchor: UnitPoint?
-        if let offset {
-            let scrollView = try #require(panel.scrollViews.first)
-            let range = (scrollView.documentView?.frame.height ?? 0) - scrollView.contentView.bounds.height
-            try #require(range > offset)
-            panel.scrollMiddle(to: offset)
-            scrollAnchor = UnitPoint(x: 0, y: offset / range)
-        }
         let height = try #require(panel.reports.last)
         if case .menu(let submenu) = detail {
             let bottomMenu = try #require(panel.parts[.bottomMenu])
             model.toggleDetail(detail, anchor: bottomMenu.minY + BottomMenu.rowOffset(of: submenu))
         } else {
-            model.toggleDetail(detail, anchor: scroll.anchor(for: detail))
+            // A group's nodes open as a click on 代理组, then on the group's row, would.
+            model.toggleDetail(detail.flyout, anchor: scroll.anchor(for: detail.flyout))
+            if case .group(let name) = detail { model.showGroup(name) }
         }
         let insets = PanelMetrics.shadowInsets
         let width = PanelMetrics.width
@@ -1004,14 +1234,15 @@ struct MenuBarViewRenderTests {
             width: width, height: height)
         let placement = FlyoutPlacement(
             mainPanelFrame: main, rowTop: main.maxY - model.detailAnchor,
-            contentHeight: FlyoutPlacement.contentHeight(of: detail, in: model, cappedAt: screen.cap),
+            contentHeight: FlyoutPlacement.contentHeight(of: detail.flyout, in: model, cappedAt: screen.cap),
+            roomHeight: FlyoutPlacement.roomHeight(of: detail, in: model, cappedAt: screen.cap),
             maxHeight: screen.cap,
             visibleFrame: screen.visibleFrame)
         let mainWindow = NSRect(
             x: main.minX - insets.left, y: main.minY - insets.bottom, width: width + insets.left + insets.right,
             height: height + insets.top + insets.bottom)
         #expect(placement.side == (spot == .roomOnTheRight ? .right : .left))
-        return Scene(mainWindow: mainWindow, placement: placement, scrollAnchor: scrollAnchor)
+        return Scene(mainWindow: mainWindow, placement: placement)
     }
 
     private func flyoutView(
@@ -1029,7 +1260,7 @@ struct MenuBarViewRenderTests {
         _ model: MenuBarModel, opening detail: MenuBarModel.Detail, query: String = "", hovering: String? = nil,
         _ theme: Theme, name: String
     ) throws {
-        let scene = try scene(model, opening: detail, scrolledTo: nil)
+        let scene = try scene(model, opening: detail)
         model.memberQuery = query
         try render(
             flyoutView(model, detail, scene.placement, hovering: hovering), size: scene.placement.windowFrame.size,
@@ -1039,15 +1270,15 @@ struct MenuBarViewRenderTests {
     /// The panel and its flyout side by side, cropped to the two windows.
     private func renderOnScreen(
         _ model: MenuBarModel, opening detail: MenuBarModel.Detail, at spot: PanelSpot = .nearTheRightEdge,
-        scrolledTo offset: CGFloat? = nil, hovering: String? = nil, _ theme: Theme, name: String
+        hovering: String? = nil, _ theme: Theme, name: String
     ) throws {
-        let scene = try scene(model, opening: detail, at: spot, scrolledTo: offset)
+        let scene = try scene(model, opening: detail, at: spot)
         let flyoutWindow = scene.placement.windowFrame
         let canvas = scene.mainWindow.union(flyoutWindow)
         let view = ZStack(alignment: .topLeading) {
             MenuBarView(
-                model: model, maxHeight: TestScreen.thirteenInch.cap, scrollAnchor: scene.scrollAnchor,
-                partFramesChanged: nil, panelHeightChanged: { _ in }, dismiss: {}
+                model: model, maxHeight: TestScreen.thirteenInch.cap, partFramesChanged: nil,
+                panelHeightChanged: { _ in }, dismiss: {}
             )
             .frame(width: scene.mainWindow.width, height: scene.mainWindow.height)
             .offset(x: scene.mainWindow.minX - canvas.minX, y: canvas.maxY - scene.mainWindow.maxY)
@@ -1159,6 +1390,10 @@ struct MenuBarViewRenderTests {
         return (mean, p10)
     }
 
+    private func groupRow(_ model: MenuBarModel, _ group: ProxyGroup) -> GroupRow {
+        GroupRow(summary: GroupSummary(model: model, group: group), actions: GroupRowActions(model: model))
+    }
+
     private func onWhite(_ row: some View, height: CGFloat = PanelMetrics.rowHeight) -> some View {
         row.frame(width: PanelMetrics.width, height: height)
             .background(Color.white)
@@ -1226,10 +1461,10 @@ struct MenuBarViewRenderTests {
         return -1
     }
 
-    /// The rightmost ink column of `height` points, in points (its right edge); -1 when
-    /// the band holds no ink.
-    private func rightmostInk(in bitmap: NSBitmapImageRep, height: CGFloat) -> CGFloat {
-        var x = bitmap.pixelsWide - 1
+    /// The rightmost ink column of `height` points left of `endX` (the whole width when
+    /// nil), in points (its right edge); -1 when the band holds no ink.
+    private func rightmostInk(in bitmap: NSBitmapImageRep, height: CGFloat, before endX: CGFloat? = nil) -> CGFloat {
+        var x = endX.map { min(Int($0 * 2), bitmap.pixelsWide) - 1 } ?? bitmap.pixelsWide - 1
         while x >= 0 {
             let column = CGRect(x: CGFloat(x) / 2, y: 0, width: 0.5, height: height)
             if inkPixels(in: bitmap, rect: column) > 0 { return CGFloat(x + 1) / 2 }

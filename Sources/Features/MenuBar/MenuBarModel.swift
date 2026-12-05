@@ -7,10 +7,12 @@ import Platform
 /// Proxy data comes from `PrototypeData` until the mihomo domain exists.
 @Observable
 public final class MenuBarModel {
-    /// A second-level list, opened from its row as a flyout beside the panel: a group's
-    /// nodes, 全局's nodes or the subscriptions (from the middle), or one of the bottom
-    /// menu's submenus. One at a time.
+    /// A second-level list, opened from its row as a flyout beside the panel: 规则's
+    /// groups, 全局's nodes or the subscriptions (from the middle), or one of the bottom
+    /// menu's submenus. One flyout at a time. A group's nodes are pushed inside the groups'
+    /// flyout, in place of the groups (`showGroup(_:)`).
     public enum Detail: Hashable, Sendable {
+        case groups
         case group(String)
         case global
         case subscriptions
@@ -20,6 +22,19 @@ public final class MenuBarModel {
         var listsNodes: Bool {
             switch self {
             case .group, .global: true
+            case .groups, .subscriptions, .menu: false
+            }
+        }
+
+        /// The flyout that shows this list: a group's nodes show in the groups' flyout.
+        public var flyout: Detail {
+            if case .group = self { .groups } else { self }
+        }
+
+        /// Belongs to the mode it was opened in: 规则's groups or 全局's nodes.
+        var belongsToMode: Bool {
+            switch self {
+            case .groups, .group, .global: true
             case .subscriptions, .menu: false
             }
         }
@@ -36,7 +51,6 @@ public final class MenuBarModel {
     public var scenario: PrototypeScenario = .normal {
         didSet {
             groups = PrototypeData.groups(for: scenario)
-            chain = PrototypeData.chain(for: scenario)
             subscriptions = PrototypeData.subscriptions(for: scenario)
             currentSubscriptionID = subscriptions.first?.id ?? ""
             for task in updateTasks.values { task.cancel() }
@@ -44,22 +58,22 @@ public final class MenuBarModel {
             updatingSubscriptionIDs = [PrototypeData.updatingSubscriptionName]
             if isStreaming { startUpdate(PrototypeData.updatingSubscriptionName) }
             detail = nil
-            isGroupsExpanded = false
             globalSelection = defaultGlobalSelection
             resetNodeTests()
             warmUpTraffic()
         }
     }
 
-    /// Each mode shows its own middle; a node flyout belongs to the mode it was opened in.
+    /// Each mode shows its own middle; a groups or node flyout belongs to the mode it was
+    /// opened in.
     var mode: OutboundMode = .rule {
         didSet {
             guard mode != oldValue else { return }
-            if detail?.listsNodes == true { detail = nil }
+            if detail?.belongsToMode == true { detail = nil }
             reseedExitTraffic()
         }
     }
-    /// The proxy 全局 routes everything through: a node, or the relay chain.
+    /// The proxy 全局 routes everything through.
     private(set) var globalSelection = ""
     var isSystemProxyOn = true
     /// Turned on only through `setTun(_:)`, which needs the TUN helper approved.
@@ -71,17 +85,9 @@ public final class MenuBarModel {
     @ObservationIgnored public var openTunApproval: (() -> Void)?
     /// Counts ⌘, presses while the panel is open; the panel opens Settings on each.
     private(set) var settingsRequests = 0
-    /// Whether traffic leaves through the relay chain instead of the main group.
-    var isChainActive = false {
-        didSet {
-            guard isChainActive != oldValue else { return }
-            reseedExitTraffic()
-        }
-    }
     private(set) var groups: [ProxyGroup] = PrototypeData.groups {
         didSet { groupsVersion &+= 1 }
     }
-    private(set) var chain = PrototypeData.chain(for: .normal)
     private(set) var subscriptions: [Subscription] = PrototypeData.subscriptions(for: .normal)
     private(set) var currentSubscriptionID = PrototypeData.subscriptionName
     private(set) var updatingSubscriptionIDs: Set<String> = [PrototypeData.updatingSubscriptionName]
@@ -111,13 +117,9 @@ public final class MenuBarModel {
     @ObservationIgnored private var groupIndexCache: (version: Int, index: [String: Int])?
     /// The open node list's rows and how many of them are nodes, for their key.
     @ObservationIgnored private var listedMembersCache: (key: ListedMembersKey, names: [String], nodeCount: Int)?
-    /// A node list's node count, for the footer.
-    @ObservationIgnored private var nodeCountCache: (key: NodeCountKey, count: Int)?
     /// Time on the injected clock since the model started; subscription times are on the
     /// same timeline. Refreshed every second while the panel is open.
     private(set) var now: Duration = .zero
-    /// Whether 规则's group list is unfolded under its row. Folded whenever the panel opens.
-    var isGroupsExpanded = false
     /// The open second-level list. Changing it clears its search and tells the panel's
     /// window owner (`onDetailChange`), which shows or hides the flyout.
     public private(set) var detail: Detail? {
@@ -212,6 +214,20 @@ public final class MenuBarModel {
         set { preferences[.nodeOrder] = newValue }
     }
 
+    /// A node list with fewer members than this shows no search field; 0 always shows it.
+    public var searchHiddenBelow: Int {
+        get { preferences[.searchHiddenBelow] }
+        set { preferences[.searchHiddenBelow] = min(max(newValue, 0), Self.searchHiddenBelowRange.upperBound) }
+    }
+
+    public static let searchHiddenBelowRange = 0...100
+
+    /// Whether `detail`'s node list shows its search field: it lists at least
+    /// `searchHiddenBelow` members with nothing searched (the count its placeholder says).
+    func showsSearch(in detail: Detail) -> Bool {
+        detail.listsNodes && memberCounts(of: detail).members >= searchHiddenBelow
+    }
+
     /// The sort button's click: the next order.
     func cycleNodeOrder() {
         nodeOrder = nodeOrder.next
@@ -248,19 +264,10 @@ public final class MenuBarModel {
         return resolved
     }
 
-    /// Which proxy each relay landing node dials through first.
-    var dialers: [String: String] {
-        guard let firstHop = pick(of: chain.via).path.last,
-            !ProxyName.builtIns.contains(firstHop),
-            firstHop != chain.exitName
-        else { return [:] }
-        return [chain.exitName: firstHop]
-    }
-
     /// Every exit that moved bytes over the recent window, largest share first.
     var activeExits: [ExitShare] {
         guard isCoreRunning, !exitTraffic.isIdle else { return [] }
-        return exitTraffic.exits(dialers: dialers)
+        return exitTraffic.exits()
     }
 
     /// Where an exit proxy really sits, from its `/cdn-cgi/trace` probes or its name.
@@ -268,27 +275,21 @@ public final class MenuBarModel {
         ExitLocation.resolve(nodeName: proxyName, attempts: PrototypeData.probes[proxyName] ?? [])
     }
 
-    /// The proxy that stands ready while idle: the main group's pick (or the chain) in
-    /// 规则, the global pick in 全局, nothing in 直连.
-    var standbyExit: (name: String, via: [String])? {
+    /// The proxy that stands ready while idle: the main group's pick in 规则, the global
+    /// pick in 全局, nothing in 直连.
+    var standbyExit: String? {
         guard isCoreRunning else { return nil }
         switch mode {
         case .direct:
             return nil
         case .rule:
-            if isChainActive {
-                return (chain.exitName, dialers[chain.exitName].map { [$0] } ?? [])
-            }
             guard let main = mainGroupName, let picked = pick(of: main).path.last,
                 !ProxyName.builtIns.contains(picked)
             else { return nil }
-            return (picked, [])
+            return picked
         case .global:
-            if globalSelection == chain.name {
-                return (chain.exitName, dialers[chain.exitName].map { [$0] } ?? [])
-            }
             guard !globalSelection.isEmpty, !ProxyName.builtIns.contains(globalSelection) else { return nil }
-            return (globalSelection, [])
+            return globalSelection
         }
     }
 
@@ -298,19 +299,18 @@ public final class MenuBarModel {
         guard isCoreRunning else { return [] }
         if isIdle {
             guard let standby = standbyExit,
-                let route = makeMapRoute(
-                    exitName: standby.name, via: standby.via, share: 1, isStandby: true)
+                let route = makeMapRoute(exitName: standby, share: 1, isStandby: true)
             else { return [] }
             return [route]
         }
         return activeExits.compactMap { exit in
             guard !exit.isDirect else { return nil }
-            return makeMapRoute(exitName: exit.name, via: exit.via, share: exit.share, isStandby: false)
+            return makeMapRoute(exitName: exit.name, share: exit.share, isStandby: false)
         }
     }
 
-    private func makeMapRoute(exitName: String, via: [String], share: Double, isStandby: Bool) -> MapRoute? {
-        let hops = (via + [exitName]).compactMap(makeMapHop)
+    private func makeMapRoute(exitName: String, share: Double, isStandby: Bool) -> MapRoute? {
+        let hops = [exitName].compactMap(makeMapHop)
         guard !hops.isEmpty else { return nil }
         let style: MapRoute.Style
         if isStandby {
@@ -352,8 +352,8 @@ public final class MenuBarModel {
     // MARK: Groups and route
 
     /// The group the others route through: the one listed as a member of the most other
-    /// groups; on a tie, the first. 全局 starts on its pick, the relay chain dials through
-    /// it, and 规则's standby route is its pick.
+    /// groups; on a tie, the first. 全局 starts on its pick, and 规则's standby route is
+    /// its pick.
     var mainGroupName: String? { Self.mainGroupName(in: groups) }
 
     static func mainGroupName(in groups: [ProxyGroup]) -> String? {
@@ -369,21 +369,20 @@ public final class MenuBarModel {
 
     /// What 全局 starts on: wherever the main group points now.
     private var defaultGlobalSelection: String {
-        mainGroupName.flatMap { pick(of: $0).path.last } ?? chain.name
+        mainGroupName.flatMap { pick(of: $0).path.last } ?? ""
     }
 
-    /// Every proxy 全局 can pick, matching the query, in the chosen order: the relay chain
-    /// (it is a proxy too) and each node of the current subscription, which is also the
-    /// default order. Info entries never show.
+    /// Every proxy 全局 can pick, matching the query, in the chosen order: each node of the
+    /// current subscription, which is also the default order. Info entries never show.
     func globalMembers(matching query: String = "") -> [String] {
         let query = query.trimmingCharacters(in: .whitespaces)
-        let members = ([chain.name] + PrototypeData.nodeNames(for: scenario)).filter { name in
+        let members = PrototypeData.nodeNames(for: scenario).filter { name in
             !ProxyName.isInfoEntry(name) && (query.isEmpty || name.localizedCaseInsensitiveContains(query))
         }
         return ordered(members)
     }
 
-    /// 全局's pick's delay: the chain's or the node's.
+    /// 全局's pick's delay.
     func globalLatency(of name: String) -> Latency? {
         latency(of: name, in: nodeLatencies)
     }
@@ -396,15 +395,6 @@ public final class MenuBarModel {
         guard globalSelection != name else { return }
         globalSelection = name
         if mode == .global { reseedExitTraffic() }
-    }
-
-    /// The relay chain's delay: the first hop's, through the group it dials, plus its own.
-    var chainLatency: Latency {
-        chainLatency(in: nodeLatencies)
-    }
-
-    private func chainLatency(in latencies: [String: Latency]) -> Latency {
-        (pick(of: chain.via).path.last.flatMap { latencies[$0] } ?? .timeout) + chain.exitLegLatency
     }
 
     /// Follows a group's pick through any groups it names until a node or built-in.
@@ -441,16 +431,16 @@ public final class MenuBarModel {
         latency(of: member, in: nodeLatencies)
     }
 
-    /// A member's delay out of `latencies`: a node's own, a group's through its pick, the
-    /// chain's through its first hop; nil for DIRECT, REJECT and a node never tested.
+    /// A member's delay out of `latencies`: a node's own, a group's through its pick;
+    /// nil for DIRECT, REJECT and a node never tested.
     private func latency(of member: String, in latencies: [String: Latency]) -> Latency? {
-        if member == chain.name { return chainLatency(in: latencies) }
         if isGroup(member) { return pick(of: member).path.last.flatMap { latencies[$0] } }
         return latencies[member]
     }
 
-    /// The members a person can pick, matching the query, in the chosen order. Provider
-    /// info entries are left out: the subscription section shows the facts they carry.
+    /// The members a person can pick, matching the query: its policies first, then its
+    /// nodes in the chosen order (`ordered(_:)`). Provider info entries are left out: the
+    /// subscription section shows the facts they carry.
     func selectableMembers(of group: ProxyGroup, matching query: String = "") -> [String] {
         let query = query.trimmingCharacters(in: .whitespaces)
         let members = group.members.filter { member in
@@ -460,11 +450,26 @@ public final class MenuBarModel {
         return ordered(members)
     }
 
-    /// `names` in the chosen order. By delay it sorts on the delays from before the running
-    /// tests began, so rows settle only when the last result is in.
+    /// `names`' policies (`isPolicy`) in the subscription's order, then its nodes in the
+    /// chosen order: a sort never moves a policy among the nodes. By delay it sorts on the
+    /// delays from before the running tests began, so rows settle only when the last result
+    /// is in.
     private func ordered(_ names: [String]) -> [String] {
         let latencies = latenciesBeforeTests ?? nodeLatencies
-        return nodeOrder.sorted(names) { latency(of: $0, in: latencies) }
+        let policies = names.filter(isPolicy)
+        let nodes = names.filter { !isPolicy($0) }
+        return policies + nodeOrder.sorted(nodes) { latency(of: $0, in: latencies) }
+    }
+
+    /// Whether a member is a policy rather than a server: a built-in or a group. A node list keeps them on top, above a divider.
+    func isPolicy(_ member: String) -> Bool {
+        ProxyName.builtInPolicies.contains(member) || isGroup(member)
+    }
+
+    /// How many of `names`, a list from `selectableMembers` or `globalMembers`, lead it as
+    /// policies; the divider under them shows when nodes follow.
+    func policyCount(in names: [String]) -> Int {
+        names.prefix(while: isPolicy).count
     }
 
     /// The open node list's rows: `detail`'s members (`selectableMembers` or
@@ -475,8 +480,22 @@ public final class MenuBarModel {
         listed(detail).names
     }
 
-    /// How many of `listedMembers(of:)` are nodes: what the test button would test and
-    /// what a search's footer counts.
+    /// How many rows `detail`'s node list has with nothing searched, and how many of them
+    /// are policies. Counted without sorting: policies always lead, whatever the order.
+    func memberCounts(of detail: Detail) -> (members: Int, policies: Int) {
+        let members: [String]
+        switch detail {
+        case .group(let name):
+            members = group(named: name)?.members.filter { !ProxyName.isInfoEntry($0) } ?? []
+        case .global:
+            members = PrototypeData.nodeNames(for: scenario).filter { !ProxyName.isInfoEntry($0) }
+        case .groups, .subscriptions, .menu:
+            members = []
+        }
+        return (members.count, members.count(where: isPolicy))
+    }
+
+    /// How many of `listedMembers(of:)` are nodes: what the test button would test.
     func listedNodeCount(of detail: Detail) -> Int {
         listed(detail).nodeCount
     }
@@ -495,7 +514,7 @@ public final class MenuBarModel {
         switch detail {
         case .group(let name): names = group(named: name).map { selectableMembers(of: $0, matching: key.query) } ?? []
         case .global: names = globalMembers(matching: key.query)
-        case .subscriptions, .menu: names = []
+        case .groups, .subscriptions, .menu: names = []
         }
         let nodeCount = names.count(where: isNode)
         listedMembersCache = (key, names, nodeCount)
@@ -532,8 +551,7 @@ public final class MenuBarModel {
         return .current(version: nodeLatenciesVersion)
     }
 
-    /// Whether a member is a node, not a group or a built-in: what a delay test measures
-    /// and what a footer counts.
+    /// Whether a member is a node, not a group or a built-in: what a delay test measures.
     func isNode(_ member: String) -> Bool {
         PrototypeData.nodes[member] != nil
     }
@@ -562,11 +580,19 @@ public final class MenuBarModel {
         } else {
             groups[index].selected = member
         }
-        if groupName == mainGroupName, isChainActive {
-            isChainActive = false
-        } else if groups[index].selected != before {
+        if groups[index].selected != before {
             reseedExitTraffic()
         }
+    }
+
+    /// Clears a fixed url-test or fallback group's pin, as a click on its pinned node does,
+    /// so the group chooses automatically again (恢复自动).
+    func unpin(_ groupName: String) {
+        guard let pinned = group(named: groupName)?.pinned else {
+            Log.menuBar.error("cannot unpin \(groupName, privacy: .public): not fixed")
+            return
+        }
+        select(pinned, in: groupName)
     }
 
     /// What an unpinned url-test group routes through (the fastest node) or fallback group
@@ -767,13 +793,13 @@ public final class MenuBarModel {
         nodeLatencies = PrototypeData.initialLatencies
     }
 
-    // MARK: Node rows and footer
+    // MARK: Node rows
 
-    /// What a member's second line says.
+    /// A member's protocol, for its row's tooltip and VoiceOver.
     enum MemberCaption: Equatable {
         /// mihomo's `type`, verbatim, and whether the node relays UDP.
         case node(type: String, supportsUDP: Bool)
-        /// A group, or the relay chain, by how it picks.
+        /// A group, by how it picks.
         case group(GroupKind)
         /// DIRECT and REJECT: their name already says it.
         case none
@@ -781,96 +807,38 @@ public final class MenuBarModel {
 
     func caption(of member: String) -> MemberCaption {
         if let node = PrototypeData.nodes[member] { return .node(type: node.type, supportsUDP: node.supportsUDP) }
-        if member == chain.name { return .group(.relay) }
         if let group = group(named: member) { return .group(group.kind) }
         return .none
-    }
-
-    /// The pinned line under a node flyout's list. On the left how the group picks, how
-    /// many nodes it has (or during a search, how many of them match) and whether a person
-    /// fixed one; on the right the order.
-    struct NodeFooter: Equatable {
-        let kind: GroupKind
-        let nodeCount: Int
-        /// The nodes the search leaves showing; nil while nothing is searched.
-        var matchCount: Int?
-        let isPinned: Bool
-        let order: NodeOrder
-
-        /// The left side's pieces, in order; the first gives way when the line is too long.
-        var leading: [String] {
-            let count =
-                if let matchCount {
-                    String(localized: "\(matchCount) of \(nodeCount) nodes", bundle: .module)
-                } else {
-                    String(localized: "\(nodeCount) nodes", bundle: .module)
-                }
-            var segments = [kind.mihomoType, count]
-            if isPinned { segments.append(String(localized: "Pinned", bundle: .module)) }
-            return segments
-        }
-
-        var trailing: String { order.stateLabel }
-
-        /// The whole line, for VoiceOver and tests.
-        var text: String { (leading + [trailing]).joined(separator: " · ") }
-    }
-
-    /// nil for a list with no nodes to count.
-    func footer(for detail: Detail) -> NodeFooter? {
-        let isSearching = !memberQuery.trimmingCharacters(in: .whitespaces).isEmpty
-        let matchCount = isSearching ? listedNodeCount(of: detail) : nil
-        switch detail {
-        case .group(let name):
-            guard let group = group(named: name) else { return nil }
-            return NodeFooter(
-                kind: group.kind, nodeCount: nodeCount(of: detail), matchCount: matchCount,
-                isPinned: group.pinned != nil, order: nodeOrder)
-        case .global:
-            return NodeFooter(
-                kind: PrototypeData.globalKind, nodeCount: nodeCount(of: detail), matchCount: matchCount,
-                isPinned: false, order: nodeOrder)
-        case .subscriptions, .menu:
-            return nil
-        }
-    }
-
-    private struct NodeCountKey: Equatable {
-        let detail: Detail
-        let scenario: PrototypeScenario
-        let groupsVersion: Int
-    }
-
-    /// How many nodes a node list holds, counted once per change of its members.
-    private func nodeCount(of detail: Detail) -> Int {
-        let key = NodeCountKey(detail: detail, scenario: scenario, groupsVersion: observedGroupsVersion)
-        if let cache = nodeCountCache, cache.key == key { return cache.count }
-        let count: Int
-        switch detail {
-        case .group(let name):
-            count = group(named: name)?.members.count(where: isNode) ?? 0
-        case .global:
-            count = PrototypeData.nodeNames(for: scenario).count { !ProxyName.isInfoEntry($0) && isNode($0) }
-        case .subscriptions, .menu:
-            count = 0
-        }
-        nodeCountCache = (key, count)
-        return count
     }
 
     // MARK: Second-level lists
 
     /// Opens a list from its row, whose top sits `anchor` below the panel's top; the
-    /// same row again closes it, another row swaps it.
+    /// same row again closes its flyout, another row swaps it.
     func toggleDetail(_ detail: Detail, anchor: CGFloat) {
         defer { detailClosedByClick = nil }
-        guard detailClosedByClick != detail else { return }
+        guard detailClosedByClick?.flyout != detail.flyout else { return }
         if case .group(let name) = detail, !isGroup(name) {
             Log.menuBar.error("cannot open \(name, privacy: .public): no such group")
             return
         }
         detailAnchor = anchor
-        self.detail = self.detail == detail ? nil : detail
+        self.detail = self.detail?.flyout == detail.flyout ? nil : detail
+    }
+
+    /// A group's row in the groups' flyout: pushes its nodes in place of the groups.
+    func showGroup(_ name: String) {
+        guard detail?.flyout == .groups, isGroup(name) else {
+            Log.menuBar.error("cannot show \(name, privacy: .public): no groups flyout or no such group")
+            return
+        }
+        detail = .group(name)
+    }
+
+    /// The pushed node list's back control: the groups again.
+    func showGroups() {
+        guard case .group = detail else { return }
+        detail = .groups
     }
 
     /// Closes the open list. Returns whether one was open.
@@ -888,10 +856,14 @@ public final class MenuBarModel {
         detail = nil
     }
 
-    /// What Esc does before it closes the panel: closes the open flyout. Returns whether
-    /// one was open.
+    /// What Esc does before it closes the panel: back from a group's nodes to the groups,
+    /// or closes the open flyout. Returns whether there was somewhere to go back from.
     public func goBack() -> Bool {
-        closeDetail()
+        if case .group = detail {
+            showGroups()
+            return true
+        }
+        return closeDetail()
     }
 
     // MARK: Actions
@@ -954,9 +926,8 @@ public final class MenuBarModel {
     // MARK: Traffic stream
 
     /// Starts one sample per second on the injected clock, and any update already under
-    /// way; the panel calls this on open, with the groups folded.
+    /// way; the panel calls this on open.
     public func panelDidOpen() {
-        isGroupsExpanded = false
         now = elapsed()
         for id in updatingSubscriptionIDs { startUpdate(id) }
         guard streamTask == nil else { return }
@@ -980,7 +951,6 @@ public final class MenuBarModel {
         streamTask = nil
         isStreaming = false
         detail = nil
-        isGroupsExpanded = false
         endCopyConfirmation()
     }
 
@@ -1034,17 +1004,13 @@ public final class MenuBarModel {
         case .direct:
             return [.init(chains: [ExitTraffic.direct], weight: 1, connections: count)]
         case .global:
-            let exit = globalSelection == chain.name ? chain.exitName : globalSelection
-            return [.init(chains: [exit, "GLOBAL"], weight: 1, connections: count)]
+            return [.init(chains: [globalSelection, PrototypeData.globalName], weight: 1, connections: count)]
         case .rule:
             let flows = PrototypeData.ruleFlows(for: scenario)
             let total = flows.reduce(0) { $0 + $1.connections }
             return flows.compactMap { flow in
                 let path = pick(of: flow.group).path
-                guard var exit = path.last else { return nil }
-                if isChainActive, let main = mainGroupName, flow.group == main || path.contains(main) {
-                    exit = chain.exitName
-                }
+                guard let exit = path.last else { return nil }
                 // Idle keeps a few connections open, spread like the busy ones.
                 let connections = max(
                     flow.connections * count / max(total, 1), scenario == .idle ? 1 : flow.connections)
@@ -1082,4 +1048,9 @@ public final class MenuBarModel {
             return true
         }
     #endif
+}
+
+extension PreferenceKey where Value == Int {
+    /// `MenuBarModel.searchHiddenBelow`.
+    static var searchHiddenBelow: Self { Self("panel.searchHiddenBelow", default: 10) }
 }

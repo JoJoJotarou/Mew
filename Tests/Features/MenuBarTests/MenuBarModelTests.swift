@@ -58,7 +58,7 @@ struct MenuBarModelTests {
 
     @Test func heroKeepsTheRawNameOfAnExitWithNoGuessablePlace() {
         func share(_ name: String, _ share: Double) -> ExitShare {
-            ExitShare(name: name, via: [], rate: .zero, share: share)
+            ExitShare(name: name, rate: .zero, share: share)
         }
         let unmeasured = ExitLocation.approximate(.init(guess: nil, reason: .notProbed))
         let places = HeroPlace.group([share("Node A", 0.5), share("Node B", 0.3), share("Node C", 0.2)]) { _ in
@@ -94,18 +94,6 @@ struct MenuBarModelTests {
         #expect(model.pick(of: "🛑 广告拦截") == .init(path: ["REJECT"], latency: nil))
         model.select(japan, in: "节点选择")
         #expect(model.pick(of: "📺 流媒体").path == ["节点选择", japan])
-    }
-
-    @Test func chainRouteAddsItsExitLegAndCarriesFirstHopInExits() throws {
-        let model = MenuBarModel(platform: .mock())
-        model.isChainActive = true
-        #expect(model.chainLatency == .milliseconds(182))
-        let top = try #require(model.activeExits.first)
-        #expect(top.name == "我的 VPS")
-        #expect(top.via == [hongKong])
-        #expect(model.mapRoutes.first?.hops.count == 2)
-        model.select(japan, in: "节点选择")
-        #expect(!model.isChainActive)
     }
 
     @Test func infoEntriesAreNeverSelectable() throws {
@@ -150,16 +138,18 @@ struct MenuBarModelTests {
     /// that control is the flyout's own row, it stays closed instead of opening again.
     @Test func aClickInThePanelClosesTheFlyoutAndItsOwnRowKeepsItClosed() {
         let model = MenuBarModel(platform: .mock())
-        model.toggleDetail(.group("🤖 AI 服务"), anchor: 100)
+        model.toggleDetail(.groups, anchor: 100)
+        model.showGroup("🤖 AI 服务")
         model.panelClickBegan()
         #expect(model.detail == nil)
-        model.toggleDetail(.group("🤖 AI 服务"), anchor: 100)
+        // 代理组's row: the flyout it just closed, at either level.
+        model.toggleDetail(.groups, anchor: 100)
         #expect(model.detail == nil)
 
-        model.toggleDetail(.group("🤖 AI 服务"), anchor: 100)
+        model.toggleDetail(.groups, anchor: 100)
         model.panelClickBegan()
-        model.toggleDetail(.group("节点选择"), anchor: 60)
-        #expect(model.detail == .group("节点选择"))
+        model.toggleDetail(.subscriptions, anchor: 60)
+        #expect(model.detail == .subscriptions)
 
         model.panelClickBegan()
         model.setTun(!model.isTunOn)
@@ -169,19 +159,32 @@ struct MenuBarModelTests {
         #expect(model.detail == .group("节点选择"))
     }
 
-    /// The groups row is folded whenever the panel opens, however it was left.
-    @Test func theGroupsAreFoldedEachTimeThePanelOpens() {
+    /// A group's nodes push inside the groups' flyout, never without it; back (Esc) pops to
+    /// the groups, then closes the flyout. The flyout belongs to 规则: switching modes
+    /// closes it at either level.
+    @Test func aGroupsNodesPushInsideTheGroupsFlyout() {
         let model = MenuBarModel(platform: .mock())
-        #expect(!model.isGroupsExpanded)
-        model.panelDidOpen()
-        model.isGroupsExpanded = true
-        model.panelDidClose()
-        model.panelDidOpen()
-        #expect(!model.isGroupsExpanded)
-        model.isGroupsExpanded = true
-        model.panelDidOpen()
-        #expect(!model.isGroupsExpanded)
-        model.panelDidClose()
+        model.showGroup("节点选择")
+        #expect(model.detail == nil)
+        model.toggleDetail(.groups, anchor: 60)
+        model.showGroup("no such group")
+        #expect(model.detail == .groups)
+        model.showGroup("节点选择")
+        #expect(model.detail == .group("节点选择"))
+        #expect(model.goBack())
+        #expect(model.detail == .groups)
+        #expect(model.goBack())
+        #expect(model.detail == nil)
+        #expect(!model.goBack())
+
+        model.toggleDetail(.groups, anchor: 60)
+        model.showGroup("节点选择")
+        model.mode = .global
+        #expect(model.detail == nil)
+        model.mode = .rule
+        model.toggleDetail(.groups, anchor: 60)
+        model.mode = .direct
+        #expect(model.detail == nil)
     }
 
     // MARK: Groups
@@ -209,12 +212,12 @@ struct MenuBarModelTests {
         #expect(
             model.groups.map(\.name) == [
                 "节点选择", "🤖 AI 服务", "📺 流媒体", "📲 Telegram", "📱 社交媒体", "🌐 Google 服务", "🎮 游戏平台",
-                "🍎 Apple 服务", "🪟 Microsoft 服务", "🛑 广告拦截", "♻️ 自动选择", "🔯 故障转移", "⚖️ 负载均衡",
+                "🍎 Apple 服务", "🪟 Microsoft 服务", "🛑 广告拦截", "♻️ 自动选择", "🇯🇵 日本自动", "🔯 故障转移",
+                "⚖️ 负载均衡", "🔗 中转链路",
             ])
         model.scenario = .manyGroups
         #expect(model.groups.count == 22)
         #expect(model.subscriptions.count == 7)
-        #expect(model.chain.via == "🚀 节点选择")
     }
 
     /// The benchmark's stress scenario (⌃6) has the sizes it advertises.
@@ -227,12 +230,14 @@ struct MenuBarModelTests {
         let main = try #require(model.group(named: MenuBarModel.benchmarkGroupName))
         #expect(model.selectableMembers(of: main).count == 1000)
         #expect(main.members.count(where: ProxyName.isInfoEntry) == PrototypeData.infoEntries.count)
-        #expect(model.globalMembers().count == 2001)  // the relay chain and every node
+        #expect(model.globalMembers().count == 2000)
         #expect(model.subscriptions.count == 30)
         let types = Set(StressData.nodes.map(\.type))
         #expect(types == ["Shadowsocks", "Vless", "Trojan", "Hysteria2", "Tuic", "AnyTLS", "Vmess"])
         #expect(Set(StressData.nodes.map(\.supportsUDP)) == [true, false])
-        #expect(model.footer(for: .group(MenuBarModel.benchmarkGroupName))?.nodeCount == 1000)
+        let counts = model.memberCounts(of: .group(MenuBarModel.benchmarkGroupName))
+        #expect(counts.members == 1000)
+        #expect(counts.policies == 0)
     }
 
     @Test func pickingKeepsTheListOpen() {
@@ -245,12 +250,17 @@ struct MenuBarModelTests {
         #expect(model.detail == .subscriptions)
     }
 
-    /// Esc closes an open list (a group, the subscriptions or a submenu) before the panel.
-    @Test(arguments: [MenuBarModel.Detail.group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)])
+    /// Esc closes an open list (the groups, 全局's nodes, the subscriptions or a submenu)
+    /// before the panel; from a group's nodes it first goes back to the groups.
+    @Test(arguments: [MenuBarModel.Detail.groups, .group("🤖 AI 服务"), .global, .subscriptions, .menu(.core)])
     func escapeClosesTheOpenListFirst(_ detail: MenuBarModel.Detail) {
         let model = MenuBarModel(platform: .mock())
         model.toggleDetail(detail, anchor: 0)
         #expect(model.detail == detail)
+        if detail != detail.flyout {
+            #expect(model.goBack())
+            #expect(model.detail == .groups)
+        }
         #expect(model.goBack())
         #expect(model.detail == nil)
         #expect(!model.goBack())
@@ -291,8 +301,7 @@ struct MenuBarModelTests {
         let model = MenuBarModel(platform: .mock())
         #expect(model.globalSelection == hongKong)
         let members = model.globalMembers()
-        #expect(members.first == "落地 · 我的 VPS")
-        #expect(members.count == 1 + 26)
+        #expect(members.count == 26)
         #expect(!members.contains { ProxyName.isInfoEntry($0) })
         #expect(model.globalMembers(matching: "日本").count == 5)
 
@@ -323,20 +332,15 @@ struct MenuBarModelTests {
                 == .exits(title: "Near Japan", subtitle: [.text("Couldn't measure · Guessed from the name")])
         )
 
-        model.selectGlobal("落地 · 我的 VPS")
-        #expect(model.chainLatency == .milliseconds(182))
-        #expect(model.activeExits.first?.name == "我的 VPS")
-        #expect(model.activeExits.first?.via == [hongKong])
-
         model.selectGlobal("剩余流量：58.14 GB")
-        #expect(model.globalSelection == "落地 · 我的 VPS")
+        #expect(model.globalSelection == japan)
 
         model.mode = .direct
         #expect(HeroHeadline.resolve(for: model) == .direct)
         #expect(model.mapRoutes.isEmpty)
 
         model.scenario = .manyGroups
-        #expect(model.globalMembers().count == 1 + 40)
+        #expect(model.globalMembers().count == 40)
         #expect(model.globalSelection == "🇭🇰【亚洲】香港03丨IEPL【1.5x】")
     }
 
@@ -354,7 +358,7 @@ struct MenuBarModelTests {
             Issue.record("idle hero has no exit title")
             return
         }
-        #expect(standby.name == hongKong)
+        #expect(standby == hongKong)
         #expect(title == "Hong Kong")
         #expect(share == nil)
         #expect(nodes == hongKong)

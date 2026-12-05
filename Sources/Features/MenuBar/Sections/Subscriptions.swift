@@ -1,4 +1,5 @@
 import Foundation
+import Platform
 import SwiftUI
 
 /// The middle's first row, a menu row like the bottom menu's: 订阅, then the current
@@ -119,19 +120,25 @@ struct SubscriptionEntryActions {
     func update(_ id: String) { model.updateSubscription(id) }
 }
 
-/// One subscription in the subscription flyout, in a flyout's row (`FlyoutRow`):
+/// One subscription in the subscription flyout: its usage ring in the flyout's rail, then
+/// a flyout's row (`FlyoutRow`):
 ///
-///     机场 A                                         ↻
-///     ◔ 38.2 / 200 GB · Expires 12-31        3 minutes ago
+///      ╭─╮   机场 A                                        ✓
+///      ╰─╯   38.2 / 200 GB · Expires 12-31       3 minutes ago
 ///
-/// The first line is the name; at its end a spinner while it updates, or under the
-/// pointer a ↻ that updates just this subscription (it sits over the row, so its click
-/// never switches). The second line: the usage ring and the quota, then the plan's end;
-/// or "No usage info" when the provider sends none; at its end when it last updated, or
-/// "Update failed" in red with the reason in its tooltip. No badges: a plan near or past
-/// its end colours its date, little traffic left colours the ring (orange, red). The
-/// current subscription has the accent highlight and its name in the emphasis weight. A
-/// click switches to it.
+/// The ring spans both lines, centred on the row, in a rail as wide on every entry (and
+/// under the flyout's actions' symbols), so names and quotas start at one x. A provider
+/// that sends no usage gets a dotted track in its place. The first line is the name; at
+/// its end a spinner while it updates, or under the pointer a ↻ that updates just this
+/// subscription (it sits over the row, so its click never switches). The second line:
+/// the quota, then the plan's end, or "No usage info"; at its end when it last updated,
+/// or "Update failed" in red with the reason in its tooltip. No badges: a plan near or
+/// past its end colours its date, little traffic left colours the ring (orange, red).
+///
+/// The current subscription has no highlight. It is marked by an accent check
+/// (`SubscriptionCheck`) at the first line's end where the ↻ shows, the ↻ taking its place
+/// under the pointer and the spinner while it updates. Its name keeps the row's weight, as
+/// a menu's checked item does. A click switches to it.
 struct SubscriptionEntry: View, Equatable {
     let subscription: Subscription
     let isCurrent: Bool
@@ -146,44 +153,53 @@ struct SubscriptionEntry: View, Equatable {
     static let updateIcon = "arrow.clockwise"
 
     static func == (lhs: SubscriptionEntry, rhs: SubscriptionEntry) -> Bool {
-        lhs.subscription == rhs.subscription && lhs.isCurrent == rhs.isCurrent && lhs.isUpdating == rhs.isUpdating
-            && lhs.expiryAlert == rhs.expiryAlert && lhs.ago == rhs.ago
+        lhs.subscription == rhs.subscription && lhs.isCurrent == rhs.isCurrent
+            && lhs.isUpdating == rhs.isUpdating && lhs.expiryAlert == rhs.expiryAlert && lhs.ago == rhs.ago
             && lhs.isHoveredOverride == rhs.isHoveredOverride
     }
 
     var body: some View {
         let showsHover = isHovered || isHoveredOverride
         let showsUpdate = showsHover && !isUpdating
+        let checksAfterName = isCurrent && !showsUpdate && !isUpdating
         Button {
             actions.select(subscription.id)
         } label: {
-            FlyoutRow {
-                HStack(spacing: PanelMetrics.columnSpacing) {
-                    Text(verbatim: subscription.name)
-                        .font(isCurrent ? PanelFont.rowEmphasis : PanelFont.row)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    // The ↻'s room, kept so the name never runs under it.
-                    ZStack(alignment: .trailing) {
-                        if isUpdating { SmallSpinner() }
+            HStack(spacing: PanelMetrics.columnSpacing) {
+                UsageRing(fractionUsed: subscription.usage?.fractionUsed, alert: subscription.usage?.trafficAlert)
+                    .frame(width: PanelMetrics.railWidth)
+                FlyoutRow {
+                    HStack(spacing: PanelMetrics.columnSpacing) {
+                        Text(verbatim: subscription.name)
+                            .font(PanelFont.row)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // The ↻'s room, kept so the name never runs under it.
+                        ZStack(alignment: .trailing) {
+                            if isUpdating {
+                                SmallSpinner()
+                            } else if checksAfterName {
+                                SubscriptionCheck()
+                            }
+                        }
+                        .frame(width: RowActionButton.statusWidth, alignment: .trailing)
                     }
-                    .frame(width: RowActionButton.statusWidth, alignment: .trailing)
+                } caption: {
+                    HStack(spacing: PanelMetrics.columnSpacing) {
+                        usage
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        lastUpdate
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .monospacedDigit()
+                } status: {
+                    EmptyView()
                 }
-            } caption: {
-                HStack(spacing: PanelMetrics.columnSpacing) {
-                    usage
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    lastUpdate
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                .monospacedDigit()
-            } status: {
-                EmptyView()
             }
         }
-        .buttonStyle(PanelRowButtonStyle(isHovered: showsHover, isSelected: isCurrent))
+        .buttonStyle(PanelRowButtonStyle(isHovered: showsHover))
         .overlay(alignment: .topTrailing) {
             if showsUpdate {
                 RowActionButton(systemName: Self.updateIcon, label: Text("Update", bundle: .module)) {
@@ -201,16 +217,12 @@ struct SubscriptionEntry: View, Equatable {
         .help(Text(verbatim: subscription.name))
     }
 
-    /// The ring, the quota and the plan's end; when the provider sends no usage, the
-    /// words saying so in the ring's and the quota's place.
+    /// The quota and the plan's end; when the provider sends no usage, the words saying so.
     @ViewBuilder private var usage: some View {
         if let usage = subscription.usage {
-            HStack(spacing: 5) {
-                UsageRing(fractionUsed: usage.fractionUsed, alert: usage.trafficAlert)
-                (Text(verbatim: SubscriptionText.usage(usage) + " · ") + expiry(usage))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
+            (Text(verbatim: SubscriptionText.usage(usage) + " · ") + expiry(usage))
+                .lineLimit(1)
+                .truncationMode(.tail)
         } else {
             Text("No usage info", bundle: .module)
                 .foregroundStyle(.tertiary)
@@ -241,27 +253,75 @@ struct SubscriptionEntry: View, Equatable {
     }
 }
 
-/// A small donut of the share of a plan's traffic used, in the row's grey; orange or red
-/// when little or none is left. The quota beside it says the numbers.
+/// A donut of the share of a plan's traffic used, centred in the subscription flyout's rail
+/// and as large as the actions' symbols below it:
+/// a grey track, the used share in the secondary colour, orange or red when little or none
+/// is left. With no usage from the provider, a dotted track keeps the rail's place without
+/// reading as an empty plan.
 struct UsageRing: View {
-    let fractionUsed: Double
+    let fractionUsed: Double?
     var alert: SubscriptionAlert?
 
-    static let diameter: CGFloat = 11
+    static let diameter: CGFloat = 16
+    /// Where the ring's ink starts, from its row's leading edge: centred in the rail.
+    static let leadingInk = PanelMetrics.gutter + (PanelMetrics.railWidth - diameter) / 2
     static let lineWidth: CGFloat = 2.5
+    /// The dotted track: dots this wide, a whole number of them around the ring.
+    private static let dotWidth: CGFloat = 1.5
+    private static let dotCount: CGFloat = 14
 
     var body: some View {
         ZStack {
-            Circle()
-                .stroke(PanelColor.fillStrong, lineWidth: Self.lineWidth)
-            Circle()
-                .trim(from: 0, to: min(max(fractionUsed, 0), 1))
-                .stroke(alert?.color ?? Color.secondary, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .butt))
-                .rotationEffect(.degrees(-90))
+            if let fractionUsed {
+                Circle()
+                    .stroke(PanelColor.fillStrong, lineWidth: Self.lineWidth)
+                Circle()
+                    .trim(from: 0, to: min(max(fractionUsed, 0), 1))
+                    .stroke(
+                        alert?.color ?? Color.secondary, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .butt)
+                    )
+                    .rotationEffect(.degrees(-90))
+            } else {
+                let circumference = .pi * (Self.diameter - Self.lineWidth)
+                Circle()
+                    .stroke(
+                        PanelColor.fillStrong,
+                        style: StrokeStyle(
+                            lineWidth: Self.dotWidth, lineCap: .round, dash: [0, circumference / Self.dotCount]))
+            }
         }
         .padding(Self.lineWidth / 2)
         .frame(width: Self.diameter, height: Self.diameter)
         .accessibilityHidden(true)
+    }
+}
+
+/// The current subscription's check: a thin drawn stroke with round ends in the system
+/// accent colour, in the ↻'s room at the end of the first line. It draws 2pt smaller than
+/// that room, as it read too large beside the name at the ↻'s size.
+struct SubscriptionCheck: View {
+    static let side = RowActionButton.statusWidth - 2
+
+    var body: some View {
+        CheckShape()
+            .stroke(
+                Color.accentColor,
+                style: StrokeStyle(lineWidth: max(1.3, Self.side * 0.1), lineCap: .round, lineJoin: .round)
+            )
+            .frame(width: Self.side * 0.72, height: Self.side * 0.56)
+            .frame(width: Self.side, height: Self.side)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A check's two strokes across its rect: a short one down to the bottom, a long one up.
+private struct CheckShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.55))
+            path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.36, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        }
     }
 }
 

@@ -13,9 +13,6 @@ struct MihomoConnection: Hashable, Sendable {
 struct ExitShare: Equatable, Sendable {
     /// The proxy it left through, or `ExitTraffic.direct`.
     let name: String
-    /// The proxies this exit dials through before it, nearest 本机 first: a relay's
-    /// landing proxy dials through its first hop. Empty for an ordinary node.
-    let via: [String]
     /// Bytes per second, averaged over the window.
     let rate: TrafficSample
     /// Of all bytes over the window, 0...1.
@@ -92,9 +89,7 @@ struct ExitTraffic {
     }
 
     /// Every exit that moved bytes in the window, largest share first (ties by name).
-    /// `dialers` maps a proxy to the one it dials through, as a relay's landing proxy
-    /// dials its first hop; the caller knows its config, mihomo's connections do not say.
-    func exits(dialers: [String: String] = [:]) -> [ExitShare] {
+    func exits() -> [ExitShare] {
         var totals: [String: TrafficSample] = [:]
         for interval in intervals {
             for (exit, rate) in interval {
@@ -110,7 +105,6 @@ struct ExitTraffic {
             guard bytes > 0 else { return nil }
             return ExitShare(
                 name: exit,
-                via: Self.hops(before: exit, dialers: dialers),
                 rate: TrafficSample(upload: total.upload / count, download: total.download / count),
                 share: bytes / all
             )
@@ -121,16 +115,5 @@ struct ExitTraffic {
     private static func delta(_ value: Int64, since before: Int64?) -> Int64 {
         guard let before, value >= before else { return max(value, 0) }
         return value - before
-    }
-
-    /// The dialer chain in front of `exit`, nearest 本机 first; a loop stops it.
-    private static func hops(before exit: String, dialers: [String: String]) -> [String] {
-        var hops: [String] = []
-        var name = exit
-        while let next = dialers[name], next != exit, !hops.contains(next) {
-            hops.insert(next, at: 0)
-            name = next
-        }
-        return hops
     }
 }

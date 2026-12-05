@@ -10,7 +10,7 @@
     import os
 
     /// Films a flyout swap on the real windows, for `scripts/dev/bench-panel.sh swap`: opens
-    /// group A's flyout, waits until it settles, clicks group B's row (as the model sees a
+    /// list A's flyout, waits until it settles, clicks list B's row (as the model sees a
     /// click) and records every frame the display shows over the flyouts and a strip of the
     /// panel for `duration`.
     ///
@@ -31,15 +31,16 @@
 
         private struct Pair {
             let name: String
-            let a: (group: String, anchor: CGFloat)
-            let b: (group: String, anchor: CGFloat)
+            let a: (detail: MenuBarModel.Detail, anchor: CGFloat)
+            let b: (detail: MenuBarModel.Detail, anchor: CGFloat)
         }
 
         /// A short list swapped for a long one lower down, and back: both leave room only one
-        /// of them covers.
+        /// of them covers. A group's nodes push inside the groups' flyout, so the short list
+        /// is the core submenu.
         private let pairs = [
-            Pair(name: "short-to-long", a: ("🔯 故障转移", 250), b: ("🤖 AI 服务", 362)),
-            Pair(name: "long-to-short", a: ("🤖 AI 服务", 250), b: ("🔯 故障转移", 362)),
+            Pair(name: "short-to-long", a: (.menu(.core), 250), b: (.group("🤖 AI 服务"), 362)),
+            Pair(name: "long-to-short", a: (.group("🤖 AI 服务"), 250), b: (.menu(.core), 362)),
         ]
         private let backdrops: [(name: String, white: CGFloat)] = [("black", 0), ("gray", 0.5), ("white", 1)]
         private let repeats = 3
@@ -62,7 +63,7 @@
                 switch self {
                 case .noScreen: "no screen to place the panel on"
                 case .noDisplay: "ScreenCaptureKit lists no display for the panel's screen"
-                case .noFlyout(let group): "\(group) opened no flyout window"
+                case .noFlyout(let detail): "\(detail) opened no flyout window"
                 case .disturbed(let run): "\(run): the panel kept leaving the film (Space switch, screen lock?)"
                 }
             }
@@ -212,8 +213,8 @@
             _ pair: Pair, look: String, backdrop: String, index: Int, filter: SCContentFilter,
             configuration: SCStreamConfiguration, region: NSRect
         ) async throws -> SwapRun {
-            model.benchmarkClick(.group(pair.a.group), anchor: pair.a.anchor)
-            guard let aPlacement = controller.flyoutPlacement else { throw Failure.noFlyout(pair.a.group) }
+            model.benchmarkClick(pair.a.detail, anchor: pair.a.anchor)
+            guard let aPlacement = controller.flyoutPlacement else { throw Failure.noFlyout("\(pair.a.detail)") }
             await pause(.milliseconds(600))
 
             let sink = FrameSink()
@@ -222,8 +223,8 @@
             try await stream.startCapture()
             await pause(.milliseconds(120))
             let swapTime = mach_absolute_time()
-            model.benchmarkClick(.group(pair.b.group), anchor: pair.b.anchor)
-            guard let bPlacement = controller.flyoutPlacement else { throw Failure.noFlyout(pair.b.group) }
+            model.benchmarkClick(pair.b.detail, anchor: pair.b.anchor)
+            guard let bPlacement = controller.flyoutPlacement else { throw Failure.noFlyout("\(pair.b.detail)") }
             await pause(duration)
             try await stream.stopCapture()
 
@@ -233,7 +234,7 @@
                 pair: "\(look)-\(pair.name)", backdrop: backdrop,
                 backdropLevel: backdrops.first { $0.name == backdrop }.map { Double($0.white) } ?? 0, index: index,
                 swapTime: swapTime, frames: sink.frames,
-                region: region, a: aPlacement.panelFrame, b: bPlacement.panelFrame,
+                region: region, a: aPlacement.openingFrame, b: bPlacement.openingFrame,
                 panel: controller.panelFrameOnScreen)
             if !run.keepsFrames { run.dropFrames() }
             return run

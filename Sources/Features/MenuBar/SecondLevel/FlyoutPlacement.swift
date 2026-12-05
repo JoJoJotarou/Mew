@@ -8,7 +8,10 @@ import SwiftUI
 ///   room; `PanelMetrics.flyoutGap` apart, shape to shape. With room on neither side (a
 ///   very narrow screen), the side with more room, pushed back inside the visible frame.
 /// - Width: `PanelMetrics.flyoutWidth`, narrower than the panel.
-/// - Height: its list's, up to the same cap as the main panel.
+/// - Height: its list's, up to the same cap as the main panel. The groups' flyout, whose
+///   pushed node list may be taller than its groups, gets room for the taller level below
+///   the same top, down to the visible frame's margin (`roomHeight`); the flyout takes
+///   only its current level's height of it.
 /// - Top: its first item level with the row that opened it, like a macOS submenu, then
 ///   moved up as far as it must to stay inside the visible frame.
 ///
@@ -22,8 +25,11 @@ public struct FlyoutPlacement: Equatable, Sendable {
     }
 
     public let side: Side
-    /// The flyout itself, without its shadow.
+    /// The room the flyout may take, without its shadow: its own frame, or for the groups'
+    /// flyout the taller of its levels.
     public let panelFrame: NSRect
+    /// The flyout as it opens: the top of `panelFrame` at its first level's height.
+    public let openingFrame: NSRect
     /// The window: `panelFrame` plus `windowInsets`.
     public let windowFrame: NSRect
     /// The room for the shadow on each side of the flyout, inside its window.
@@ -32,11 +38,14 @@ public struct FlyoutPlacement: Equatable, Sendable {
     /// `mainPanelFrame` is the main panel's shape on screen; `rowTop` the top of the row
     /// that opened the flyout; `contentHeight` the flyout's list, already shrunk to whole
     /// rows when the cap cuts into it (`contentHeight(of:in:cappedAt:)`); `maxHeight` the
-    /// main panel's cap on this screen, which no flyout may exceed.
+    /// main panel's cap on this screen, which no flyout may exceed; `roomHeight` the tallest
+    /// the flyout may become while open (`roomHeight(of:in:cappedAt:)`), `contentHeight` when
+    /// it never changes level.
     public init(
         mainPanelFrame: NSRect,
         rowTop: CGFloat,
         contentHeight: CGFloat,
+        roomHeight: CGFloat? = nil,
         maxHeight: CGFloat,
         visibleFrame: NSRect
     ) {
@@ -60,7 +69,9 @@ public struct FlyoutPlacement: Equatable, Sendable {
         let height = min(contentHeight, maxHeight)
         var top = min(rowTop + DetailList.firstRowTop, visibleFrame.maxY)
         top = max(top, visibleFrame.minY + margin + height)
-        panelFrame = NSRect(x: x, y: top - height, width: width, height: height)
+        openingFrame = NSRect(x: x, y: top - height, width: width, height: height)
+        let room = max(height, min(roomHeight ?? contentHeight, maxHeight, top - visibleFrame.minY - margin))
+        panelFrame = NSRect(x: x, y: top - room, width: width, height: room)
 
         let shadow = PanelMetrics.shadowInsets
         windowInsets = EdgeInsets(
@@ -73,7 +84,7 @@ public struct FlyoutPlacement: Equatable, Sendable {
             x: panelFrame.minX - windowInsets.leading,
             y: panelFrame.minY - windowInsets.bottom,
             width: width + windowInsets.leading + windowInsets.trailing,
-            height: height + windowInsets.top + windowInsets.bottom
+            height: room + windowInsets.top + windowInsets.bottom
         )
     }
 
@@ -85,5 +96,17 @@ public struct FlyoutPlacement: Equatable, Sendable {
         -> CGFloat
     {
         DetailList.height(of: detail, in: model, cappedAt: cap)
+    }
+
+    /// The tallest a flyout may become while open: for the groups' flyout, the taller of
+    /// its groups and every group's node list; for any other, its list's height.
+    @MainActor
+    public static func roomHeight(of detail: MenuBarModel.Detail, in model: MenuBarModel, cappedAt cap: CGFloat)
+        -> CGFloat
+    {
+        guard detail.flyout == .groups else { return contentHeight(of: detail, in: model, cappedAt: cap) }
+        return model.groups.reduce(contentHeight(of: .groups, in: model, cappedAt: cap)) { tallest, group in
+            max(tallest, contentHeight(of: .group(group.name), in: model, cappedAt: cap))
+        }
     }
 }

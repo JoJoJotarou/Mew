@@ -29,7 +29,7 @@ enum NodeOrder: String, CaseIterable, Sendable, PreferenceValue {
         }
     }
 
-    /// The order as a state: the footer's, and the sort button's tooltip and label.
+    /// The order as a state: the sort button's tooltip and label.
     @MainActor var stateLabel: String {
         switch self {
         case .subscription: String(localized: "Default order", bundle: .module)

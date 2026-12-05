@@ -5,8 +5,8 @@ import Testing
 
 @testable import MenuBarFeature
 
-/// The node flyout's sorting, delay tests, footer, second lines and pinning, in the model
-/// and in the flyout itself.
+/// The node flyout's sorting, delay tests and colours, navigation bar, protocols and
+/// pinning, in the model and in the flyout itself.
 @MainActor
 struct NodeFlyoutTests {
     private let ai = "🤖 AI 服务"
@@ -58,31 +58,39 @@ struct NodeFlyoutTests {
         let second = MenuBarModel(platform: .mock(preferences: preferences))
         #expect(second.nodeOrder == .latency)
         #expect(preferences[.nodeOrder] == .latency)
-        // Both a group's list and 全局's put the fastest first.
+        // Both a group's list and 全局's put the fastest node first after their policies.
         let group = try #require(second.group(named: auto))
-        let groupTop = try #require(second.selectableMembers(of: group).first)
+        let groupTop = try #require(second.selectableMembers(of: group).first { !second.isPolicy($0) })
         #expect(second.latency(of: groupTop) == .milliseconds(48))
-        let globalTop = try #require(second.globalMembers().first)
+        let globalTop = try #require(second.globalMembers().first { !second.isPolicy($0) })
         #expect(second.globalLatency(of: globalTop) == .milliseconds(48))
     }
 
-    /// Fastest first; timeouts after the numbers, untested last; equal rows keep the
-    /// subscription's order.
-    @Test func delaysReadFastUnder300SlowAboveAndRedWhenTheyFail() {
+    /// Green under 150 ms, yellow to 300, orange to 600, red beyond and on a
+    /// timeout.
+    @Test func fourStepDelaysGradeGreenYellowOrangeRed() {
         #expect(Latency.milliseconds(0).tone == .fast)
-        #expect(Latency.milliseconds(299).tone == .fast)
+        #expect(Latency.milliseconds(149).tone == .fast)
+        #expect(Latency.milliseconds(150).tone == .fair)
+        #expect(Latency.milliseconds(299).tone == .fair)
         #expect(Latency.milliseconds(300).tone == .slow)
-        #expect(Latency.milliseconds(4_000).tone == .slow)
+        #expect(Latency.milliseconds(599).tone == .slow)
+        #expect(Latency.milliseconds(600).tone == .failed)
         #expect(Latency.timeout.tone == .failed)
     }
 
+    /// Fastest first; timeouts after the numbers, untested last; equal rows keep the
+    /// subscription's order. The policies stay on top in the subscription's order.
     @Test func latencyOrderPutsTimeoutsThenUntestedLast() throws {
         let model = MenuBarModel(platform: .mock())
         model.cycleNodeOrder()
-        // 流媒体 lists 节点选择 (a group, delayed by its pick), DIRECT (no delay) and every node.
-        let ordered = try members(model, streaming)
+        // 流媒体 lists 节点选择 (a group, delayed by its pick), DIRECT (no delay), then every node.
+        let listed = try members(model, streaming)
         let all = try #require(model.group(named: streaming)).members.filter { !ProxyName.isInfoEntry($0) }
-        #expect(Set(ordered) == Set(all))
+        #expect(Set(listed) == Set(all))
+        #expect(Array(listed.prefix(2)) == [PrototypeData.mainGroupName, "DIRECT"])
+        let ordered = Array(listed.dropFirst(2))
+        #expect(ordered.allSatisfy(model.isNode))
         let latencies = ordered.map { model.latency(of: $0) }
         let numbers = latencies.compactMap { latency -> Int? in
             if case .milliseconds(let value)? = latency { value } else { nil }
@@ -94,11 +102,70 @@ struct NodeFlyoutTests {
         #expect(latencies.prefix(numbers.count).allSatisfy { $0 != nil && $0 != .timeout })
         #expect(latencies.dropFirst(numbers.count).prefix(timeouts).allSatisfy { $0 == .timeout })
         #expect(latencies.suffix(untested).allSatisfy { $0 == nil })
-        #expect(ordered.last == "DIRECT" || ordered.suffix(untested).contains("DIRECT"))
         // Back to the subscription's order.
         model.cycleNodeOrder()
         model.cycleNodeOrder()
         #expect(try members(model, streaming) == all)
+    }
+
+    /// A policy whose delay falls between two nodes' delays still stays above every node:
+    /// 节点选择 follows a node of 86 ms, between 48 ms and 4 s nodes, yet leads 按延迟 too.
+    @Test func aPolicyWithADelayStaysOnTopUnderDelayOrder() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.cycleNodeOrder()
+        let policyDelay = try #require(model.latency(of: PrototypeData.mainGroupName))
+        guard case .milliseconds(let policyValue) = policyDelay else {
+            Issue.record("节点选择 should have a measured delay")
+            return
+        }
+        let listed = try members(model, streaming)
+        let nodeDelays = listed.filter(model.isNode).compactMap { name -> Int? in
+            if case .milliseconds(let value)? = model.latency(of: name) { value } else { nil }
+        }
+        #expect(nodeDelays.contains { $0 < policyValue } && nodeDelays.contains { $0 > policyValue })
+        #expect(listed.first == PrototypeData.mainGroupName)
+        #expect(model.policyCount(in: listed) == 2)
+        // In the open list the divider sits under the two policies.
+        model.toggleDetail(.group(streaming), anchor: 0)
+        #expect(DetailList.dividerAt(of: .group(streaming), in: model) == 2)
+    }
+
+    /// The divider shows only when both parts have rows: not when a search leaves only
+    /// policies or only nodes, nor in a group of nodes alone.
+    @Test func theDividerShowsOnlyBetweenTwoNonEmptyParts() throws {
+        let model = MenuBarModel(platform: .mock())
+        let detail = MenuBarModel.Detail.group(streaming)
+        model.toggleDetail(detail, anchor: 0)
+        #expect(DetailList.dividerAt(of: detail, in: model) == 2)
+        model.memberQuery = "DIRECT"
+        #expect(model.listedMembers(of: detail) == ["DIRECT"])
+        #expect(DetailList.dividerAt(of: detail, in: model) == nil)
+        model.memberQuery = "日本"
+        #expect(model.listedMembers(of: detail).allSatisfy(model.isNode))
+        #expect(DetailList.dividerAt(of: detail, in: model) == nil)
+        model.toggleDetail(.group(auto), anchor: 0)
+        #expect(model.memberCounts(of: .group(auto)).policies == 0)
+        #expect(DetailList.dividerAt(of: .group(auto), in: model) == nil)
+    }
+
+    /// The divider takes no room: the list is as tall with it as without, every row one
+    /// height, so a capped list always ends on a whole row.
+    @Test func theDividerTakesNoRoom() {
+        let model = MenuBarModel(platform: .mock())
+        let detail = MenuBarModel.Detail.group(streaming)
+        model.toggleDetail(detail, anchor: 0)
+        #expect(DetailList.dividerAt(of: detail, in: model) == 2)
+        let chrome =
+            DetailList.topPadding + NodeListHeader.height + DetailList.headerSpacing + MemberSearchField.height
+            + DetailList.dividerSpacing + 1 + DetailList.dividerSpacing + DetailList.bottomPadding
+        let count = CGFloat(model.listedMembers(of: detail).count)
+        #expect(
+            DetailList.shownHeight(of: detail, in: model, cappedAt: .infinity) == chrome + count * NodeRows.rowHeight)
+        #expect(DetailList.height(of: detail, in: model) == chrome + count * NodeRows.rowHeight)
+        model.memberQuery = "日本"
+        let matches = CGFloat(model.listedMembers(of: detail).count)
+        #expect(
+            DetailList.shownHeight(of: detail, in: model, cappedAt: .infinity) == chrome + matches * NodeRows.rowHeight)
     }
 
     /// Names compare the way Finder does: 2 before 10.
@@ -145,7 +212,9 @@ struct NodeFlyoutTests {
         // Results are in, and the rows still stand where they stood.
         #expect(try members(model, ai) == list)
         let subscriptionOrder = group.members.filter { !ProxyName.isInfoEntry($0) }
-        let live = NodeOrder.latency.sorted(subscriptionOrder) { model.latency(of: $0) }
+        let live =
+            subscriptionOrder.filter(model.isPolicy)
+            + NodeOrder.latency.sorted(subscriptionOrder.filter { !model.isPolicy($0) }) { model.latency(of: $0) }
         #expect(live != list, "the new delays would move rows: the test has to hold them")
 
         clock.advance(by: PrototypeData.testTimeout)
@@ -181,8 +250,7 @@ struct NodeFlyoutTests {
             #expect(model.listedMembers(of: detail).count == (query == "DIRECT" ? 1 : 0))
             #expect(model.listedNodeCount(of: detail) == 0, "\(query)")
             let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: TestScreen.thirteenInch.cap)
-            flyout.click(
-                at: CGPoint(x: Self.testAllButtonCenter, y: DetailList.firstRowTop + MemberSearchField.height / 2))
+            flyout.click(at: CGPoint(x: Self.testAllButtonCenter, y: Self.navigationBarCenter))
             #expect(!model.isTestingAll && model.testingNodes.isEmpty, "\(query)")
         }
     }
@@ -221,7 +289,7 @@ struct NodeFlyoutTests {
         #expect(model.isTesting(japan))
         #expect(model.group(named: ai)?.selected == usNative)
         // The same row, off the bolt, picks it.
-        flyout.click(at: CGPoint(x: 120, y: row + Self.firstLineCenter))
+        flyout.click(at: CGPoint(x: 120, y: row + Self.rowCenter))
         #expect(model.group(named: ai)?.selected == japan)
     }
 
@@ -264,107 +332,60 @@ struct NodeFlyoutTests {
         #expect(model.listedMembers(of: .global) == model.globalMembers())
     }
 
-    // MARK: Top row
+    // MARK: Header
 
-    /// The search field fills the row, level with the clicked row, and the two buttons sit
-    /// at its end in the same row: the sort button cycles, the test button runs a test.
-    @Test func theTopRowHoldsTheSearchFieldAndBothButtons() throws {
+    /// The navigation bar sits level with the clicked row: ‹, the group's name and kind,
+    /// then the sort and test buttons at the trailing gutter. The search field spans the
+    /// row below it, gutter to gutter.
+    @Test func theNavigationBarHoldsBothButtonsAndTheSearchFieldSpansTheRowBelow() throws {
         let model = MenuBarModel(platform: .mock())
         let detail = MenuBarModel.Detail.group(ai)
         model.toggleDetail(detail, anchor: 0)
         let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: TestScreen.thirteenInch.cap)
         let field = try #require(flyout.searchFieldFrame)
-        #expect(abs(field.minY - DetailList.firstRowTop) <= 0.5)
+        #expect(abs(field.minY - Self.searchTop) <= 0.5)
         #expect(field.height == MemberSearchField.height)
-        let buttonsLeading = Self.sortButtonCenter - RowActionButton.size / 2
-        #expect(field.maxX <= buttonsLeading)
-        #expect(buttonsLeading - field.maxX < 16, "the field fills the row up to its buttons")
-        let y = DetailList.firstRowTop + MemberSearchField.height / 2
-        flyout.click(at: CGPoint(x: Self.sortButtonCenter, y: y))
+        // The text field sits inside the capsule, past its glass and before its trailing room.
+        #expect(field.minX > PanelMetrics.gutter && field.minX < PanelMetrics.gutter + 30)
+        #expect(field.maxX > PanelMetrics.flyoutWidth - PanelMetrics.gutter - 20)
+        flyout.click(at: CGPoint(x: Self.sortButtonCenter, y: Self.navigationBarCenter))
         #expect(model.nodeOrder == .latency)
         #expect(!model.isTestingAll)
-        flyout.click(at: CGPoint(x: Self.testAllButtonCenter, y: y))
+        flyout.click(at: CGPoint(x: Self.testAllButtonCenter, y: Self.navigationBarCenter))
         #expect(model.isTestingAll)
     }
 
-    // MARK: Footer
-
-    @Test func theFooterNamesTheTypeCountAndOrder() {
+    /// The search field says how many rows it searches: the list's members, policies too.
+    @Test func theSearchFieldCountsTheListsMembers() {
         let model = MenuBarModel(platform: .mock())
-        #expect(model.footer(for: .group(ai))?.text == "Selector · 26 nodes · Default order")
-        #expect(model.footer(for: .group(auto))?.text == "URLTest · 26 nodes · Default order")
-        #expect(model.footer(for: .group(fallback))?.text == "Fallback · 6 nodes · Default order")
-        #expect(model.footer(for: .group(balanced))?.text == "LoadBalance · 14 nodes · Default order")
-        // 全局 is mihomo's GLOBAL selector over every node; the relay chain is not a node.
-        #expect(model.footer(for: .global)?.text == "Selector · 26 nodes · Default order")
-        model.cycleNodeOrder()
-        #expect(model.footer(for: .group(ai))?.text == "Selector · 26 nodes · Sorted by delay")
-        model.cycleNodeOrder()
-        #expect(model.footer(for: .group(ai))?.text == "Selector · 26 nodes · Sorted by name")
-        #expect(model.footer(for: .subscriptions) == nil)
-        #expect(model.footer(for: .menu(.core)) == nil)
+        #expect(model.memberCounts(of: .group(ai)).members == 27)
+        #expect(model.memberCounts(of: .group(ai)).policies == 1)
+        // 全局 lists every node.
+        #expect(model.memberCounts(of: .global).members == model.globalMembers().count)
+        #expect(model.memberCounts(of: .global).policies == 0)
+        #expect(model.memberCounts(of: .subscriptions).members == 0)
     }
 
-    /// During a search the left side counts the nodes that match, out of all of them; a
-    /// group or DIRECT that matches is not a node. The order stays on the right.
-    @Test func theFooterCountsTheMatchesDuringASearch() throws {
-        let model = MenuBarModel(platform: .mock())
-        model.memberQuery = "日本"
-        let matches = model.listedMembers(of: .group(ai)).filter(model.isNode).count
-        #expect(matches > 1 && matches < 26)
-        let footer = try #require(model.footer(for: .group(ai)))
-        #expect(footer.leading == ["Selector", "\(matches) of 26 nodes"])
-        #expect(footer.trailing == "Default order")
-        model.memberQuery = "火星"
-        #expect(model.footer(for: .group(ai))?.text == "Selector · 0 of 26 nodes · Default order")
-        model.memberQuery = "  "
-        #expect(model.footer(for: .group(ai))?.text == "Selector · 26 nodes · Default order")
-    }
-
-    /// A pinned url-test group under 按延迟, its longest line, fits whole between the
-    /// gutters with room between its sides: for a group of 126 nodes searched or not, and
-    /// for 1,126 without a search. Searched at 1,126, only the type gives way: the count,
-    /// pin and order still fit whole.
-    @Test func theLongestFooterFitsItsLine() throws {
-        let room = PanelMetrics.flyoutWidth - 2 * PanelMetrics.gutter - PanelMetrics.columnSpacing
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
-        for kind in [GroupKind.select, .urlTest, .fallback, .loadBalance] {
-            for order in NodeOrder.allCases {
-                for (nodeCount, matchCount) in [(126, nil), (126, 126), (1126, nil), (1126, 1126)] {
-                    let footer = MenuBarModel.NodeFooter(
-                        kind: kind, nodeCount: nodeCount, matchCount: matchCount, isPinned: kind.pins, order: order)
-                    let whole = width(footer.leading.joined(separator: " · ") + footer.trailing)
-                    let withoutType = width(
-                        " · " + footer.leading.dropFirst().joined(separator: " · ") + footer.trailing)
-                    if nodeCount < 1000 || matchCount == nil {
-                        #expect(whole <= room, "\(footer.text): \(whole) in \(room)")
-                    }
-                    #expect(withoutType <= room - 20, "\(footer.text): \(withoutType) in \(room)")
-                }
-            }
-        }
-    }
-
-    /// The footer is under the list, not in it: a scrolled list never moves it, and the
-    /// scrolled rows stop at its divider.
-    @Test func theFooterStaysWhileTheListScrolls() throws {
+    /// The header is above the list, not in it: a scrolled list never moves it, and the
+    /// list runs to the flyout's bottom, with no footer.
+    @Test func theHeaderStaysWhileTheListScrolls() throws {
         let model = MenuBarModel(platform: .mock())
         let detail = MenuBarModel.Detail.group(ai)
         model.toggleDetail(detail, anchor: 0)
-        let cap = TestScreen.thirteenInch.cap
+        // A short screen's cap.
+        let cap: CGFloat = 400
         let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: cap)
         // The cap cuts into the list, which then shows whole rows only.
         let height = DetailList.height(of: detail, in: model, cappedAt: cap)
         #expect(height < cap)
-        #expect(cap - height < PanelMetrics.twoLineRowHeight)
+        #expect(cap - height < NodeRows.rowHeight)
         let scroll = try #require(flyout.scrollViews.first)
         let document = try #require(scroll.documentView)
         #expect(document.frame.height > scroll.contentView.bounds.height + 200, "the list scrolls")
-        let footerTop = height - DetailList.bottomPadding - NodeFooterView.height
-        let divider = footerTop - DetailList.dividerSpacing - 1
         let listBefore = flyout.frame(of: scroll)
-        #expect(abs(listBefore.maxY - divider) <= 0.5)
+        let divider = Self.searchTop + MemberSearchField.height + DetailList.dividerSpacing + 1
+        #expect(abs(listBefore.minY - divider) <= 0.5)
+        #expect(abs(listBefore.maxY - height) <= 0.5)
         for offset in [0, document.frame.height] {
             scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, offset - scroll.contentView.bounds.height)))
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -376,9 +397,10 @@ struct NodeFlyoutTests {
 
     // MARK: Rows
 
-    /// The second line is the node's type as mihomo reports it, then UDP when it relays
-    /// it; a member that is a group shows how it picks; DIRECT says nothing more.
-    @Test func theSecondLineComesFromTheData() throws {
+    /// A node's protocol (its row's tooltip shows it) is its type as mihomo reports it,
+    /// then UDP when it relays it; a member that is a group shows how it picks; DIRECT says
+    /// nothing more.
+    @Test func theProtocolComesFromTheData() throws {
         let model = MenuBarModel(platform: .mock())
         #expect(model.caption(of: "🇸🇬 【亚洲】新加坡01丨Vless") == .node(type: "Vless", supportsUDP: true))
         #expect(model.caption(of: "🇸🇬 【亚洲】新加坡02丨Vless") == .node(type: "Vless", supportsUDP: false))
@@ -387,7 +409,6 @@ struct NodeFlyoutTests {
         #expect(model.caption(of: "🇭🇰【亚洲】香港03丨IEPL【1.5x】") == .node(type: "Trojan", supportsUDP: true))
         #expect(model.caption(of: PrototypeData.mainGroupName) == .group(.select))
         #expect(model.caption(of: auto) == .group(.urlTest))
-        #expect(model.caption(of: model.chain.name) == .group(.relay))
         #expect(model.caption(of: "DIRECT") == .none)
         #expect(
             Set(PrototypeData.nodeList.map(\.type)).isSuperset(of: ["Vless", "Shadowsocks", "Trojan", "Hysteria2"]))
@@ -417,14 +438,12 @@ struct NodeFlyoutTests {
         model.select(japan, in: auto)
         var group = try #require(model.group(named: auto))
         #expect(group.pinned == japan && group.selected == japan)
-        #expect(model.footer(for: .group(auto))?.text.contains(" · Pinned · ") == true)
         model.select(usNative, in: auto)
         group = try #require(model.group(named: auto))
         #expect(group.pinned == usNative && group.selected == usNative)
         model.select(usNative, in: auto)
         group = try #require(model.group(named: auto))
         #expect(group.pinned == nil && group.selected == fastest)
-        #expect(model.footer(for: .group(auto))?.text.contains("Pinned") == false)
 
         // Fallback goes back to the first node that answers.
         model.select(hongKong, in: fallback)  // not a member: refused
@@ -434,6 +453,60 @@ struct NodeFlyoutTests {
         #expect(model.group(named: fallback)?.selected == second)
         model.select(second, in: fallback)
         #expect(model.group(named: fallback)?.pinned == nil && model.group(named: fallback)?.selected == japan)
+    }
+
+    /// A fixed url-test or fallback group's navigation bar leads its actions with the pin
+    /// (恢复自动); a click on it unfixes the group and the pin goes. No other group, and no
+    /// unfixed one, shows it.
+    @Test func thePinResumesAutomaticSelection() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.select(japan, in: auto)
+        #expect(NodeListHeader.fixedGroup(of: .group(auto), in: model) == auto)
+        #expect(NodeListHeader.fixedGroup(of: .group(fallback), in: model) == nil)
+        model.select(japan, in: fallback)
+        #expect(NodeListHeader.fixedGroup(of: .group(fallback), in: model) == fallback)
+        model.select(hongKong, in: ai)
+        #expect(NodeListHeader.fixedGroup(of: .group(ai), in: model) == nil)
+        #expect(NodeListHeader.fixedGroup(of: .group(balanced), in: model) == nil)
+        #expect(NodeListHeader.fixedGroup(of: .global, in: model) == nil)
+
+        let detail = MenuBarModel.Detail.group(auto)
+        model.toggleDetail(detail, anchor: 0)
+        let flyout = FlyoutHarness(model: model, detail: detail, maxHeight: TestScreen.thirteenInch.cap)
+        let pin = CGPoint(x: Self.sortButtonCenter - RowActionButton.size - 4, y: Self.navigationBarCenter)
+        flyout.click(at: pin)
+        let group = try #require(model.group(named: auto))
+        #expect(group.pinned == nil && group.selected == "🇭🇰【亚洲】香港03丨IEPL【1.5x】")
+        #expect(NodeListHeader.fixedGroup(of: detail, in: model) == nil)
+        // Unpinning an unfixed group changes nothing.
+        model.unpin(auto)
+        #expect(model.group(named: auto)?.pinned == nil && model.detail == detail)
+    }
+
+    /// The fixed group's navigation bar keeps its pin, sort and test buttons whole however
+    /// little room the title has: the name gives way. At 200pt the name has room for
+    /// barely an ellipsis, yet the trailing actions draw the same pixels.
+    @Test func aLongGroupNameTruncatesBeforeTheActions() throws {
+        let model = MenuBarModel(platform: .mock())
+        model.select(japan, in: auto)
+        func header(width: CGFloat) -> some View {
+            NodeListHeader(model: model, detail: .group(auto), canTestAll: true, memberCount: 12)
+                .frame(width: width, height: NodeListHeader.height)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+        }
+        let wide = PanelMetrics.flyoutWidth
+        let narrow: CGFloat = 200
+        let actions = 3 * RowActionButton.size + 2 * 4 + PanelMetrics.gutter - RowActionButton.outset
+        let full = try bitmap(header(width: wide), size: CGSize(width: wide, height: NodeListHeader.height))
+        let squeezed = try bitmap(header(width: narrow), size: CGSize(width: narrow, height: NodeListHeader.height))
+        let fullRegion = CGRect(x: wide - actions, y: 0, width: actions, height: NodeListHeader.height)
+        let squeezedRegion = CGRect(x: narrow - actions, y: 0, width: actions, height: NodeListHeader.height)
+        #expect(pixels(full, in: fullRegion) == pixels(squeezed, in: squeezedRegion))
+        // The title is still drawn in what is left, after the back button.
+        let title = CGRect(
+            x: PanelMetrics.gutter + RowActionButton.size, y: 0, width: 20, height: NodeListHeader.height)
+        #expect(Set(pixels(squeezed, in: title)).count > 1)
     }
 
     /// Load-balance takes no pick: a click does nothing, and the row's hover shows only
@@ -447,7 +520,7 @@ struct NodeFlyoutTests {
         model.toggleDetail(detail, anchor: 0)
         let flyout = FlyoutHarness(
             model: model, detail: detail, maxHeight: TestScreen.thirteenInch.cap, hovering: hongKong)
-        flyout.click(at: CGPoint(x: 120, y: Self.rowTop(0) + Self.firstLineCenter))
+        flyout.click(at: CGPoint(x: 120, y: Self.rowTop(0) + Self.rowCenter))
         #expect(model.group(named: balanced)?.selected == nil)
         #expect(!model.isTesting(hongKong))
         flyout.click(at: CGPoint(x: Self.delayColumnCenter, y: Self.rowTop(0) + Self.rowCenter))
@@ -475,22 +548,186 @@ struct NodeFlyoutTests {
         PanelMetrics.flyoutWidth - PanelMetrics.gutter + RowActionButton.outset - RowActionButton.size / 2
     }
 
-    /// The toolbar ends where the rows' status areas end, at the trailing gutter.
+    /// The navigation bar's buttons end where the rows' status areas end, at the trailing
+    /// gutter.
     private static var testAllButtonCenter: CGFloat {
         PanelMetrics.flyoutWidth - PanelMetrics.gutter + RowActionButton.outset - RowActionButton.size / 2
     }
 
     private static var sortButtonCenter: CGFloat { testAllButtonCenter - RowActionButton.size - 4 }
 
+    private static var navigationBarCenter: CGFloat { DetailList.firstRowTop + NodeListHeader.height / 2 }
+
+    /// Where the search field starts: under the navigation bar.
+    // MARK: Group rows
+
+    /// Each group row says its state: the pick verbatim with its delay, 跟随 a group or a
+    /// built-in without one, a fixed pick with Fixed, a relay's path with its total;
+    /// load-balance has none.
+    @Test func groupRowsSummariseEveryKind() throws {
+        let model = MenuBarModel(platform: .mock())
+        func summary(_ name: String) throws -> GroupSummary {
+            GroupSummary(model: model, group: try #require(model.group(named: name)))
+        }
+        let main = try summary(PrototypeData.mainGroupName)
+        #expect(main.kind == .select)
+        #expect(main.state == .pick(hongKong) && main.latency == .milliseconds(86) && !main.isFixed)
+        let following = try summary(streaming)
+        #expect(following.state == .follows(PrototypeData.mainGroupName) && following.latency == nil)
+        let direct = try summary("🎮 游戏平台")
+        #expect(direct.state == .pick("DIRECT") && direct.latency == nil)
+        let fixed = try summary(PrototypeData.pinnedGroupName)
+        #expect(fixed.kind == .urlTest && fixed.isFixed)
+        #expect(fixed.state == .pick(PrototypeData.pinnedNodeName) && fixed.latency == .milliseconds(71))
+        let automatic = try summary(auto)
+        #expect(!automatic.isFixed && automatic.state == .pick("🇭🇰【亚洲】香港03丨IEPL【1.5x】"))
+        let fallbackRow = try summary(fallback)
+        #expect(fallbackRow.kind == .fallback && fallbackRow.state == .pick(japan))
+        let balancedRow = try summary(balanced)
+        #expect(balancedRow.kind == .loadBalance && balancedRow.state == nil && balancedRow.latency == nil)
+        let relay = try summary(PrototypeData.relayGroupName)
+        #expect(relay.state == .path("🇭🇰【亚洲】香港03丨IEPL【1.5x】 → \(usNative)"))
+        #expect(relay.latency == .milliseconds(48 + 212))
+        // Fixed shows on the fixed group's row only.
+        let fixedRows = try model.groups.filter { try summary($0.name).isFixed }.map(\.name)
+        #expect(fixedRows == [PrototypeData.pinnedGroupName])
+        // Every kind is in the prototype, and one group lists fewer than the search's default.
+        #expect(Set(model.groups.map(\.kind)) == [.select, .urlTest, .fallback, .loadBalance, .relay])
+        #expect(model.groups.contains { model.memberCounts(of: .group($0.name)).members < 10 })
+    }
+
+    /// A relay with an untested hop has no total delay.
+    @Test func aRelayWithAnUntestedHopHasNoDelay() {
+        let model = MenuBarModel(platform: .mock())
+        let relay = ProxyGroup(
+            name: "Relay", kind: .relay, members: [hongKong, "🇯🇵【亚洲】日本03丨测试"], selected: nil)
+        #expect(GroupSummary(model: model, group: relay).latency == nil)
+    }
+
+    /// Every group row is one line: the groups' flyout is as tall as its rows, and a cap
+    /// keeps whole rows.
+    @Test func groupRowsAreOneLineAndCapsKeepWholeRows() {
+        let model = MenuBarModel(platform: .mock())
+        let row = PanelMetrics.rowHeight
+        let full = DetailList.height(of: .groups, in: model)
+        #expect(full == DetailList.topPadding + CGFloat(model.groups.count) * row + DetailList.bottomPadding)
+        for cap in stride(from: CGFloat(120), to: full, by: 7) {
+            let capped = DetailList.height(of: .groups, in: model, cappedAt: cap)
+            #expect(capped <= cap)
+            let rows = (capped - DetailList.topPadding) / row
+            #expect(rows == rows.rounded(), "cap \(cap) cuts a row: \(capped)")
+            #expect(capped + row > cap, "cap \(cap): another row fits")
+        }
+    }
+
+    // MARK: Search threshold
+
+    /// A list with fewer members than the setting shows no search field; at the setting it
+    /// shows one; 0 always shows it. 全局 follows the same rule.
+    @Test func searchHidesBelowTheThreshold() {
+        let model = MenuBarModel(platform: .mock())
+        #expect(model.searchHiddenBelow == 10)
+        #expect(model.memberCounts(of: .group(fallback)).members == 6)
+        #expect(!model.showsSearch(in: .group(fallback)))
+        #expect(model.showsSearch(in: .group(ai)))
+        #expect(model.showsSearch(in: .global))
+        model.searchHiddenBelow = 6
+        #expect(model.showsSearch(in: .group(fallback)))
+        model.searchHiddenBelow = 7
+        #expect(!model.showsSearch(in: .group(fallback)))
+        model.searchHiddenBelow = 0
+        #expect(model.showsSearch(in: .group(fallback)))
+        model.searchHiddenBelow = model.memberCounts(of: .global).members + 1
+        #expect(!model.showsSearch(in: .global))
+        model.searchHiddenBelow = 500
+        #expect(model.searchHiddenBelow == MenuBarModel.searchHiddenBelowRange.upperBound)
+        #expect(!model.showsSearch(in: .groups))
+    }
+
+    /// Without a search field the header is shorter by the field and its spacing and the
+    /// count moves into the navigation bar's dim part; with one, only the field says it.
+    @Test func theCountShowsOnceWithOrWithoutSearch() throws {
+        let model = MenuBarModel(platform: .mock())
+        let small = MenuBarModel.Detail.group(fallback)
+        let withoutSearch = DetailList.height(of: small, in: model)
+        model.searchHiddenBelow = 0
+        let withSearch = DetailList.height(of: small, in: model)
+        #expect(withSearch - withoutSearch == DetailList.headerSpacing + MemberSearchField.height)
+        #expect(NodeListHeader.kindLabel(.fallback, memberCount: nil) == "Fallback")
+        #expect(NodeListHeader.kindLabel(.fallback, memberCount: 6) == "Fallback · 6")
+        #expect(NodeListHeader.kindLabel(.urlTest, memberCount: 6) == "URLTest · 6")
+
+        model.searchHiddenBelow = 10
+        model.toggleDetail(small, anchor: 0)
+        let hidden = FlyoutHarness(model: model, detail: small, maxHeight: TestScreen.thirteenInch.cap)
+        #expect(hidden.searchFieldFrame == nil)
+        #expect(hidden.reports.last == withoutSearch)
+        #expect(DetailList.navigationBarCount(of: small, in: model) == 6)
+        model.searchHiddenBelow = 0
+        let shown = FlyoutHarness(model: model, detail: small, maxHeight: TestScreen.thirteenInch.cap)
+        #expect(shown.searchFieldFrame != nil)
+        #expect(DetailList.navigationBarCount(of: small, in: model) == nil)
+        #expect(DetailList.navigationBarCount(of: .group(ai), in: model) == nil)
+    }
+
+    /// 全局's header is one row, with or without the search field, and says no title:
+    /// the field shares the row with the sort and test buttons. A group's stays two rows.
+    @Test func globalHeaderIsOneRow() {
+        let model = MenuBarModel(platform: .mock())
+        let rows = CGFloat(model.listedMembers(of: .global).count) * NodeRows.rowHeight
+        let chrome =
+            DetailList.topPadding + NodeListHeader.height + DetailList.dividerSpacing + 1
+            + DetailList.dividerSpacing + DetailList.bottomPadding
+        #expect(model.showsSearch(in: .global))
+        #expect(DetailList.height(of: .global, in: model) == chrome + rows)
+        #expect(DetailList.navigationBarCount(of: .global, in: model) == nil)
+        model.searchHiddenBelow = model.memberCounts(of: .global).members + 1
+        #expect(!model.showsSearch(in: .global))
+        #expect(DetailList.height(of: .global, in: model) == chrome + rows)
+        #expect(DetailList.navigationBarCount(of: .global, in: model) == nil)
+        // A group's header with search is still two rows.
+        model.searchHiddenBelow = 0
+        let group = MenuBarModel.Detail.group(fallback)
+        #expect(
+            DetailList.height(of: group, in: model)
+                == chrome + DetailList.headerSpacing + MemberSearchField.height
+                + CGFloat(model.listedMembers(of: group).count) * NodeRows.rowHeight)
+    }
+
+    private static var searchTop: CGFloat {
+        DetailList.firstRowTop + NodeListHeader.height + DetailList.headerSpacing
+    }
+
+    /// A row's top in a list with no divider (only nodes, or only policies).
     private static func rowTop(_ index: Int) -> CGFloat {
-        DetailList.firstRowTop + MemberSearchField.height + MemberSearchField.bottomSpacing
-            + CGFloat(index) * PanelMetrics.twoLineRowHeight
+        searchTop + MemberSearchField.height + DetailList.dividerSpacing + 1 + DetailList.dividerSpacing
+            + CGFloat(index) * NodeRows.rowHeight
     }
 
-    private static var firstLineCenter: CGFloat {
-        PanelMetrics.twoLineVerticalPadding + PanelMetrics.firstLineHeight / 2
+    /// Where a node row's name and status area sit: halfway down its one line.
+    private static var rowCenter: CGFloat { NodeRows.rowHeight / 2 }
+
+    private func bitmap(_ view: some View, size: CGSize) throws -> NSBitmapImageRep {
+        let hosting = NSHostingView(rootView: view)
+        hosting.appearance = NSAppearance(named: .aqua)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+        let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        return bitmap
     }
 
-    /// Where a node row's status area sits: halfway down the row.
-    private static var rowCenter: CGFloat { PanelMetrics.twoLineRowHeight / 2 }
+    /// The RGBA bytes in `rect` (points, top-left origin), row by row.
+    private func pixels(_ bitmap: NSBitmapImageRep, in rect: CGRect) -> [UInt8] {
+        guard let data = bitmap.bitmapData else { return [] }
+        let scale = CGFloat(bitmap.pixelsWide) / bitmap.size.width
+        var bytes: [UInt8] = []
+        for y in Int(rect.minY * scale)..<Int(rect.maxY * scale) {
+            for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
+                let offset = y * bitmap.bytesPerRow + x * bitmap.samplesPerPixel
+                bytes.append(contentsOf: (0..<bitmap.samplesPerPixel).map { data[offset + $0] })
+            }
+        }
+        return bytes
+    }
 }

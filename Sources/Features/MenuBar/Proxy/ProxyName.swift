@@ -7,6 +7,8 @@ enum ProxyName {
     static let direct = "DIRECT"
     static let reject = "REJECT"
     static let builtIns: Set<String> = [direct, reject]
+    /// Every built-in policy mihomo lets a group list beside its nodes.
+    static let builtInPolicies: Set<String> = [direct, reject, "REJECT-DROP", "PASS", "COMPATIBLE"]
 
     /// Providers list account facts as fake nodes (`剩余流量：58.14 GB`, `官网：https://…`).
     /// They carry a full-width colon or a URL; no real node name does.
