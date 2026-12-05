@@ -149,7 +149,6 @@ public final class MenuBarModel {
     private(set) var samples: [TrafficSample] = []
     /// Per-exit rates from the connections, one snapshot a second.
     private(set) var exitTraffic = ExitTraffic()
-    var connectionCount: Int { exitTraffic.connectionCount }
     public private(set) var isStreaming = false
 
     @ObservationIgnored private let preferences: any PreferencesStore

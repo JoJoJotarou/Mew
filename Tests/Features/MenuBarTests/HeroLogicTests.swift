@@ -18,7 +18,6 @@ struct HeroLogicTests {
             elapsed: .seconds(1)
         )
         #expect(traffic.current == .zero)
-        #expect(traffic.connectionCount == 1)
         #expect(traffic.exits().isEmpty)
     }
 
@@ -45,7 +44,6 @@ struct HeroLogicTests {
             ],
             elapsed: .seconds(1)
         )
-        #expect(traffic.connectionCount == 4)
         #expect(traffic.current == TrafficSample(upload: 1_100, download: 8_900))
         let exits = traffic.exits()
         try #require(exits.count == 3)

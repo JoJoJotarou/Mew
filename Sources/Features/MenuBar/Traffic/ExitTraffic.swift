@@ -40,7 +40,6 @@ struct ExitTraffic {
 
     /// The latest interval's total, every exit together.
     private(set) var current: TrafficSample = .zero
-    private(set) var connectionCount = 0
     private(set) var quietSnapshots = 0
 
     private var previous: [String: (upload: Int64, download: Int64)]?
@@ -78,7 +77,6 @@ struct ExitTraffic {
         }
         let isBaseline = previous == nil
         previous = counters
-        connectionCount = connections.count
         guard !isBaseline else { return }
         intervals.append(rates)
         intervals.removeFirst(max(intervals.count - window, 0))

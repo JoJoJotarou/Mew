@@ -27,34 +27,6 @@
         }
       }
     },
-    "%lld connections" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld connection"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld connections"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 个连接"
-          }
-        }
-      }
-    },
     "%lld groups" : {
       "localizations" : {
         "zh-Hans" : {

@@ -12,8 +12,7 @@ struct HeroView: View {
     nonisolated fileprivate static let coordinateSpace = "hero"
 
     enum ObstacleSlot: Hashable {
-        case statusLeading
-        case statusTrailing
+        case status
         case title
         case subtitle
         case trailing
@@ -51,29 +50,20 @@ struct HeroView: View {
 
     private var statusLine: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(model.isCoreRunning ? PanelColor.good : PanelColor.critical)
-                    .frame(width: 7, height: 7)
-                Group {
-                    if model.isCoreRunning {
-                        Text("Running", bundle: .module)
-                    } else {
-                        Text("Core stopped", bundle: .module)
-                    }
+            Circle()
+                .fill(model.isCoreRunning ? PanelColor.good : PanelColor.critical)
+                .frame(width: 7, height: 7)
+            Group {
+                if model.isCoreRunning {
+                    Text("Running", bundle: .module)
+                } else {
+                    Text("Core stopped", bundle: .module)
                 }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(model.isCoreRunning ? PanelColor.heroSecondary : PanelColor.critical)
             }
-            .trackObstacle(.statusLeading, in: $measuredRects)
-            Spacer(minLength: 8)
-            if model.isCoreRunning {
-                Text("\(model.connectionCount) connections", bundle: .module)
-                    .font(PanelFont.detail.monospacedDigit())
-                    .foregroundStyle(PanelColor.heroSecondary)
-                    .trackObstacle(.statusTrailing, in: $measuredRects)
-            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(model.isCoreRunning ? PanelColor.heroSecondary : PanelColor.critical)
         }
+        .trackObstacle(.status, in: $measuredRects)
     }
 
     private func headlineRow(_ headline: HeroHeadline) -> some View {
@@ -169,9 +159,7 @@ struct HeroView: View {
     /// measurements so single-pass off-screen renders already dim and avoid text blocks.
     func currentTextRects(for headline: HeroHeadline) -> [CGRect] {
         let estimated = Self.estimatedRects(for: headline, model: model)
-        var slots: [ObstacleSlot] = [.statusLeading, .trailing]
-        if model.isCoreRunning { slots.append(.statusTrailing) }
-        slots.append(.title)
+        var slots: [ObstacleSlot] = [.status, .trailing, .title]
         if headline.hasSubtitle { slots.append(.subtitle) }
         return slots.compactMap { slot in
             if let live = measuredRects[slot], live.width > 0, live.height > 0 { return live }
@@ -189,13 +177,7 @@ struct HeroView: View {
             ? String(localized: "Running", bundle: .module)
             : String(localized: "Core stopped", bundle: .module)
         let statusLeftW = 13 + textWidth(statusText, size: 12, weight: .medium)
-        rects[.statusLeading] = CGRect(x: gutter, y: 12, width: statusLeftW, height: 15)
-
-        if model.isCoreRunning {
-            let connText = String(localized: "\(model.connectionCount) connections", bundle: .module)
-            let connW = textWidth(connText, size: 12, weight: .regular)
-            rects[.statusTrailing] = CGRect(x: width - gutter - connW, y: 12, width: connW, height: 15)
-        }
+        rects[.status] = CGRect(x: gutter, y: 12, width: statusLeftW, height: 15)
 
         let trailingRect: CGRect
         if headline.isStopped {
