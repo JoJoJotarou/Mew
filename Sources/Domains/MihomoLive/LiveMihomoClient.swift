@@ -2,7 +2,7 @@ import Foundation
 import Mihomo
 
 /// Talks to the core's controller on 127.0.0.1 over HTTP, with the secret Mew started it with.
-public struct LiveMihomoClient: MihomoClient {
+public final class LiveMihomoClient: MihomoClient, Sendable {
     private let port: UInt16
     private let secret: String
     private let timeout: Duration
@@ -18,6 +18,10 @@ public struct LiveMihomoClient: MihomoClient {
         configuration.connectionProxyDictionary = [:]
         session = URLSession(configuration: configuration)
     }
+
+    /// A session keeps its delegate and its connections alive until it is invalidated, so
+    /// every client needs this to go away.
+    deinit { session.invalidateAndCancel() }
 
     public func version() async throws(MihomoError) -> CoreVersion {
         try decode(CoreVersion.self, from: await send("GET", ["version"]), endpoint: "GET /version")
@@ -78,8 +82,12 @@ public struct LiveMihomoClient: MihomoClient {
         return try decode(GroupDelays.self, from: data, endpoint: "GET /group/{name}/delay")
     }
 
-    public func loadConfiguration(_ yaml: String) async throws(MihomoError) {
-        _ = try await send("PUT", ["configs"], query: ["force": "true"], body: ["payload": yaml])
+    public func loadConfiguration(_ yaml: String, timeout: Duration) async throws(MihomoError) {
+        // `send` adds `extraTime` to the client's timeout, so the difference makes this
+        // request's whole budget the `timeout` the caller asked for.
+        _ = try await send(
+            "PUT", ["configs"], query: ["force": "true"], body: ["payload": yaml],
+            extraTime: timeout - self.timeout)
     }
 
     public func closeAllConnections() async throws(MihomoError) {
@@ -87,8 +95,9 @@ public struct LiveMihomoClient: MihomoClient {
     }
 
     /// Sends one request and returns the body of a 2xx answer. `path` holds the segments, each
-    /// percent-encoded on its own, so a `/` in a proxy name stays part of the name. A delay test
-    /// raises its own timeout by `extraTime`, so the request outlives the test.
+    /// percent-encoded on its own, so a `/` in a proxy name stays part of the name. `extraTime`
+    /// is added to the client's timeout: a delay test raises it to outlive the test, and a
+    /// caller with a whole budget of its own passes the difference, which may be negative.
     private func send(
         _ method: String, _ path: [String], query: [String: String] = [:], body: [String: String]? = nil,
         extraTime: Duration = .zero
@@ -113,6 +122,11 @@ public struct LiveMihomoClient: MihomoClient {
         } catch let error as URLError where error.code == .timedOut {
             throw .timedOut
         } catch {
+            // A request dropped by cancellation arrives as `URLError.cancelled`, sometimes
+            // wrapped; that is the caller's doing, not the core's.
+            if (error as? URLError)?.code == .cancelled || error is CancellationError || Task.isCancelled {
+                throw .cancelled
+            }
             throw .unreachable(error.localizedDescription)
         }
         guard let status = (response as? HTTPURLResponse)?.statusCode else {
@@ -135,8 +149,23 @@ public struct LiveMihomoClient: MihomoClient {
     ) throws(MihomoError) -> Value {
         do {
             return try JSONDecoder().decode(type, from: data)
+        } catch let error as DecodingError {
+            throw .malformed(endpoint: endpoint, problem: Self.problem(error))
         } catch {
             throw .malformed(endpoint: endpoint, problem: String(describing: error))
+        }
+    }
+
+    /// The description alone, never `String(describing: error)`: a decoding error's coding
+    /// path holds proxy and provider names from the user's subscription, and this message
+    /// reaches the log.
+    private static func problem(_ error: DecodingError) -> String {
+        switch error {
+        case .dataCorrupted(let context): return context.debugDescription
+        case .keyNotFound(_, let context): return context.debugDescription
+        case .typeMismatch(_, let context): return context.debugDescription
+        case .valueNotFound(_, let context): return context.debugDescription
+        @unknown default: return String(describing: error)
         }
     }
 
@@ -148,6 +177,10 @@ public struct LiveMihomoClient: MihomoClient {
         components.percentEncodedPath = path.map { "/" + Self.encode($0) }.joined()
         if !query.isEmpty {
             components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // URLComponents leaves a `+` as it is, and the core reads a raw `+` in a query as
+            // a space; a test URL with a `+` would reach it as a different URL.
+            components.percentEncodedQuery = components.percentEncodedQuery?
+                .replacingOccurrences(of: "+", with: "%2B")
         }
         guard let url = components.url else {
             preconditionFailure("an encoded path on 127.0.0.1 always forms a URL: \(components)")
@@ -161,13 +194,30 @@ public struct LiveMihomoClient: MihomoClient {
         return Double(seconds) + Double(attoseconds) / 1e18
     }
 
-    /// A `Duration` as the milliseconds a delay query's `timeout` takes.
+    /// A `Duration` as the milliseconds a delay query's `timeout` takes, in integers only, and
+    /// clamped to what the core reads: it takes the value as an int16, so 32768 would be an
+    /// invalid body. A huge `Duration` therefore cannot overflow.
     private static func milliseconds(_ duration: Duration) -> Int {
-        Int(seconds(duration) * 1000)
+        // Checked on the whole value: a negative fraction of a second has 0 seconds and
+        // negative attoseconds.
+        guard duration > .zero else { return 0 }
+        let (seconds, attoseconds) = duration.components
+        // 32 s is the largest whole second that fits the limit; this also keeps the
+        // multiplication below from overflowing.
+        guard seconds <= limitMilliseconds / 1000 else { return limitMilliseconds }
+        let milliseconds = seconds * 1000 + attoseconds / 1_000_000_000_000_000
+        return min(Int(milliseconds), limitMilliseconds)
     }
+
+    /// The largest `timeout` the core takes: an int16, as milliseconds.
+    private static let limitMilliseconds = 32_767
 
     private static let segmentCharacters = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
 
+    /// Each segment is percent-encoded once. Known limit: a name that itself holds a valid
+    /// `%XX` sequence (`a%2Fb`) is not found (404 in practice), because Go drops the raw path
+    /// when its raw and default encodings are equal and the core then decodes once more. Real
+    /// subscriptions hardly ever name a node that way.
     private static func encode(_ segment: String) -> String {
         guard let encoded = segment.addingPercentEncoding(withAllowedCharacters: segmentCharacters) else {
             preconditionFailure("a Swift string is valid Unicode, so it always percent-encodes")

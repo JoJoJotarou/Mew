@@ -28,14 +28,19 @@ public protocol MihomoClient: Sendable {
     /// `GET /providers/rules`.
     func ruleProviders() async throws(MihomoError) -> RuleProviderList
 
-    /// `GET /proxies/{name}/delay?url=…&timeout=<milliseconds>`.
+    /// `GET /proxies/{name}/delay?url=…&timeout=<milliseconds>`. `timeout` is the core's own
+    /// budget for the test and is capped at 32767 ms, which is all the core accepts.
     func delay(of proxy: String, url: String, timeout: Duration) async throws(MihomoError) -> ProxyDelay
 
-    /// `GET /group/{name}/delay?url=…&timeout=<milliseconds>`.
+    /// `GET /group/{name}/delay?url=…&timeout=<milliseconds>`. `timeout` is the core's own
+    /// budget for the test and is capped at 32767 ms, which is all the core accepts.
     func groupDelay(of group: String, url: String, timeout: Duration) async throws(MihomoError) -> GroupDelays
 
     /// `PUT /configs?force=true`: loads a whole configuration, replacing the core's current one.
-    func loadConfiguration(_ yaml: String) async throws(MihomoError)
+    /// Loading also downloads the providers the configuration names, which can be slow, so
+    /// `timeout` is the whole request's budget. A timeout does not mean nothing happened: the
+    /// core may already have switched to the new configuration.
+    func loadConfiguration(_ yaml: String, timeout: Duration) async throws(MihomoError)
 
     /// `DELETE /connections`.
     func closeAllConnections() async throws(MihomoError)
@@ -47,10 +52,14 @@ public enum MihomoError: Error, Equatable {
     case unreachable(String)
     /// No answer within the client's timeout.
     case timedOut
+    /// The caller's task was cancelled: the request was dropped, which says nothing about
+    /// the core.
+    case cancelled
     /// 401: the core runs with another secret.
     case unauthorized
     /// Any other error status, with the core's `message` when it sent one: 404 for an unknown
-    /// proxy, 400 for a group that takes no pick, 503 for a failed delay test.
+    /// proxy, 400 for a group that takes no pick, 503 when a delay test cannot connect,
+    /// 504 when it times out.
     case rejected(status: Int, message: String?)
     /// A success whose body does not decode: the core sent something this Mew does not know.
     case malformed(endpoint: String, problem: String)

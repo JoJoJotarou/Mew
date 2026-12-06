@@ -97,6 +97,20 @@ struct LiveMihomoClientTests {
         }
     }
 
+    /// A `+` in a test URL's query must reach the core as a `+`: unencoded, the core reads it as
+    /// a space, and the server it then asks is a different URL.
+    @Test func keepsAPlusInATestQuery() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        let server = try await LocalHTTPServer()
+        let (core, client) = try await Self.start(environment)
+        defer { core.stop() }
+
+        _ = try await client.delay(
+            of: "DIRECT", url: "http://127.0.0.1:\(server.port)/generate_204?a+b", timeout: .seconds(1))
+        let line = await server.firstRequest(containing: "/generate_204")
+        #expect(line == "HEAD /generate_204?a+b HTTP/1.1")
+    }
+
     @Test func replacesTheWholeConfiguration() async throws {
         let environment = try #require(ContractEnvironment.current)
         let (core, client) = try await Self.start(environment)
@@ -104,7 +118,8 @@ struct LiveMihomoClientTests {
 
         #expect(try await client.configs().mode == "rule")
         try await client.loadConfiguration(
-            Self.configuration(controller: core.controller.port, mixed: core.mixedPort, mode: "global"))
+            Self.configuration(controller: core.controller.port, mixed: core.mixedPort, mode: "global"),
+            timeout: .seconds(10))
         #expect(try await client.configs().mode == "global")
     }
 
@@ -125,6 +140,20 @@ struct LiveMihomoClientTests {
         }
     }
 
+    /// The server answers `204 No Content` for every path, which is no `/version` body.
+    @Test func reportsAnAnswerItCannotDecode() async throws {
+        let server = try await LocalHTTPServer()
+        let notACore = LiveMihomoClient(port: server.port, secret: "")
+
+        let answer = await #expect(throws: MihomoError.self) { try await notACore.version() }
+        guard case .malformed(let endpoint, let problem) = answer else {
+            Issue.record("an empty body decoded to \(String(describing: answer))")
+            return
+        }
+        #expect(endpoint == "GET /version")
+        #expect(!problem.isEmpty)
+    }
+
     @Test func reportsACoreThatIsGoneOrSilent() async throws {
         let environment = try #require(ContractEnvironment.current)
         let (core, client) = try await Self.start(environment)
@@ -139,6 +168,48 @@ struct LiveMihomoClientTests {
         let silent = try BoundPort()
         let waiting = LiveMihomoClient(port: silent.port, secret: "", timeout: .milliseconds(300))
         await #expect(throws: MihomoError.timedOut) { try await waiting.version() }
+    }
+
+    /// The core gives up on a delay test after its own budget, which is longer than the
+    /// client's timeout here: only a request that waits for the test sees the 504, the
+    /// client's own timeout would answer 1 s in. The client's timeout is also the margin
+    /// between the core's answer and the request giving up, so it stays a whole second.
+    @Test func reportsADelayTestTheCoreGaveUpOn() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        let (core, _) = try await Self.start(environment)
+        defer { core.stop() }
+        // Nothing listens here, so the core's test hangs until its budget runs out.
+        let silent = try BoundPort()
+        let client = LiveMihomoClient(
+            port: core.controller.port, secret: core.controller.secret, timeout: .seconds(1))
+
+        let ended = await #expect(throws: MihomoError.self) {
+            try await client.delay(of: "DIRECT", url: "http://127.0.0.1:\(silent.port)/", timeout: .seconds(2))
+        }
+        guard case .rejected(504, .some) = ended else {
+            Issue.record("a hung delay test answered \(String(describing: ended))")
+            return
+        }
+    }
+
+    /// A cancelled task is the caller's doing: the client says so instead of blaming the core.
+    @Test func reportsACancelledRequest() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        // The server holds the delay test's request, so the core is waiting on it when the
+        // client's own request is cancelled.
+        let server = try await LocalHTTPServer(holding: true)
+        let (core, client) = try await Self.start(environment)
+        defer { core.stop() }
+
+        let hanging = Task {
+            try await client.delay(
+                of: "DIRECT", url: "http://127.0.0.1:\(server.port)/generate_204", timeout: .seconds(30))
+        }
+        #expect(await server.firstRequest(containing: "/generate_204") != nil)
+        hanging.cancel()
+
+        let ended = await #expect(throws: MihomoError.self) { try await hanging.value }
+        #expect(ended == .cancelled)
     }
 
     private static func start(_ environment: ContractEnvironment) async throws -> (CoreProcess, LiveMihomoClient) {
