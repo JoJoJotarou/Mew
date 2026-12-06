@@ -27,7 +27,7 @@ Never use Swift 6.3+ or Xcode 27 features; raise `swift-tools-version` only via 
 - Never push, merge, tag, release or change GitHub settings without the user's consent.
 - Never skip git hooks (`--no-verify`, `LEFTHOOK=0`) or silence warnings; fix root causes.
 - Never delete, loosen or skip tests to turn them green; fix the code.
-- Never add third-party packages (Sparkle is the one exception), DI containers, SwiftLint, Tuist or XcodeGen without consent.
+- Never add third-party packages (the exceptions: Sparkle, and Yams for the config composer, used only by `Profiles` and its tests `ProfilesTests`), DI containers, SwiftLint, Tuist or XcodeGen without consent.
 - Never commit certificates, `.p12`/`.p8` files or Sparkle private keys, or regenerate a shipped app's Sparkle key.
 - Commits follow Conventional Commits ([.github/CONTRIBUTING.md](.github/CONTRIBUTING.md)); one PR does one thing with `make ci` green.
 
