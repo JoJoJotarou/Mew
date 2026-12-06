@@ -1,7 +1,20 @@
 {
   "body" : {
     "providers" : {
-
+      "inline-rules" : {
+        "behavior" : "Domain",
+        "format" : "",
+        "name" : "inline-rules",
+        "payload" : [
+          "example.com",
+          "example.net",
+          "example.org"
+        ],
+        "ruleCount" : 3,
+        "type" : "Rule",
+        "updatedAt" : "2026-12-06T11:23:37.289039-08:00",
+        "vehicleType" : "Inline"
+      }
     }
   },
   "status" : 200

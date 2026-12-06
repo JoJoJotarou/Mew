@@ -5,19 +5,19 @@
         "chains" : [
           "DIRECT"
         ],
-        "download" : 0,
-        "id" : "21dc1a36-a69e-448c-895d-d0a1b333c4ff",
+        "download" : 27,
+        "id" : "844dd9f1-4d36-4985-96e4-98d8a01820fb",
         "metadata" : {
           "destinationGeoIP" : null,
           "destinationIP" : "127.0.0.1",
           "destinationIPASN" : "",
-          "destinationPort" : "55168",
+          "destinationPort" : "55180",
           "dnsMode" : "normal",
           "dscp" : 0,
           "host" : "",
           "inboundIP" : "127.0.0.1",
           "inboundName" : "DEFAULT-MIXED",
-          "inboundPort" : "49233",
+          "inboundPort" : "52524",
           "inboundUser" : "",
           "network" : "tcp",
           "process" : "",
@@ -28,7 +28,7 @@
           "sourceGeoIP" : null,
           "sourceIP" : "127.0.0.1",
           "sourceIPASN" : "",
-          "sourcePort" : "49264",
+          "sourcePort" : "52556",
           "specialProxy" : "",
           "specialRules" : "",
           "type" : "HTTPS",
@@ -39,26 +39,26 @@
         ],
         "rule" : "IPCIDR",
         "rulePayload" : "127.0.0.0/8",
-        "start" : "2026-12-06T10:54:18.142753-08:00",
-        "upload" : 0
+        "start" : "2026-12-06T11:23:39.302054-08:00",
+        "upload" : 45
       },
       {
         "chains" : [
           "DIRECT"
         ],
-        "download" : 27,
-        "id" : "6a8543d3-6573-44ba-b398-1c0d89748c8f",
+        "download" : 0,
+        "id" : "362a8e5c-1874-4e22-94d3-6a73cbb97bb1",
         "metadata" : {
           "destinationGeoIP" : null,
           "destinationIP" : "127.0.0.1",
           "destinationIPASN" : "",
-          "destinationPort" : "55168",
+          "destinationPort" : "55180",
           "dnsMode" : "normal",
           "dscp" : 0,
           "host" : "",
           "inboundIP" : "127.0.0.1",
           "inboundName" : "DEFAULT-MIXED",
-          "inboundPort" : "49233",
+          "inboundPort" : "52524",
           "inboundUser" : "",
           "network" : "tcp",
           "process" : "",
@@ -69,7 +69,7 @@
           "sourceGeoIP" : null,
           "sourceIP" : "127.0.0.1",
           "sourceIPASN" : "",
-          "sourcePort" : "49262",
+          "sourcePort" : "52558",
           "specialProxy" : "",
           "specialRules" : "",
           "type" : "HTTPS",
@@ -80,13 +80,13 @@
         ],
         "rule" : "IPCIDR",
         "rulePayload" : "127.0.0.0/8",
-        "start" : "2026-12-06T10:54:18.12366-08:00",
+        "start" : "2026-12-06T11:23:39.307811-08:00",
         "upload" : 45
       }
     ],
     "downloadTotal" : 27,
     "memory" : 0,
-    "uploadTotal" : 45
+    "uploadTotal" : 90
   },
   {
     "connections" : [
@@ -95,18 +95,18 @@
           "DIRECT"
         ],
         "download" : 27,
-        "id" : "6a8543d3-6573-44ba-b398-1c0d89748c8f",
+        "id" : "844dd9f1-4d36-4985-96e4-98d8a01820fb",
         "metadata" : {
           "destinationGeoIP" : null,
           "destinationIP" : "127.0.0.1",
           "destinationIPASN" : "",
-          "destinationPort" : "55168",
+          "destinationPort" : "55180",
           "dnsMode" : "normal",
           "dscp" : 0,
           "host" : "",
           "inboundIP" : "127.0.0.1",
           "inboundName" : "DEFAULT-MIXED",
-          "inboundPort" : "49233",
+          "inboundPort" : "52524",
           "inboundUser" : "",
           "network" : "tcp",
           "process" : "",
@@ -117,7 +117,7 @@
           "sourceGeoIP" : null,
           "sourceIP" : "127.0.0.1",
           "sourceIPASN" : "",
-          "sourcePort" : "49262",
+          "sourcePort" : "52556",
           "specialProxy" : "",
           "specialRules" : "",
           "type" : "HTTPS",
@@ -128,7 +128,7 @@
         ],
         "rule" : "IPCIDR",
         "rulePayload" : "127.0.0.0/8",
-        "start" : "2026-12-06T10:54:18.12366-08:00",
+        "start" : "2026-12-06T11:23:39.302054-08:00",
         "upload" : 45
       }
     ],
@@ -143,18 +143,18 @@
           "DIRECT"
         ],
         "download" : 27,
-        "id" : "6a8543d3-6573-44ba-b398-1c0d89748c8f",
+        "id" : "844dd9f1-4d36-4985-96e4-98d8a01820fb",
         "metadata" : {
           "destinationGeoIP" : null,
           "destinationIP" : "127.0.0.1",
           "destinationIPASN" : "",
-          "destinationPort" : "55168",
+          "destinationPort" : "55180",
           "dnsMode" : "normal",
           "dscp" : 0,
           "host" : "",
           "inboundIP" : "127.0.0.1",
           "inboundName" : "DEFAULT-MIXED",
-          "inboundPort" : "49233",
+          "inboundPort" : "52524",
           "inboundUser" : "",
           "network" : "tcp",
           "process" : "",
@@ -165,7 +165,7 @@
           "sourceGeoIP" : null,
           "sourceIP" : "127.0.0.1",
           "sourceIPASN" : "",
-          "sourcePort" : "49262",
+          "sourcePort" : "52556",
           "specialProxy" : "",
           "specialRules" : "",
           "type" : "HTTPS",
@@ -176,12 +176,12 @@
         ],
         "rule" : "IPCIDR",
         "rulePayload" : "127.0.0.0/8",
-        "start" : "2026-12-06T10:54:18.12366-08:00",
+        "start" : "2026-12-06T11:23:39.302054-08:00",
         "upload" : 45
       }
     ],
     "downloadTotal" : 135,
-    "memory" : 40026112,
+    "memory" : 40042496,
     "uploadTotal" : 225
   }
 ]

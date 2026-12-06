@@ -30,7 +30,7 @@
     ],
     "lan-disallowed-ips" : null,
     "log-level" : "info",
-    "mixed-port" : 49233,
+    "mixed-port" : 52524,
     "mode" : "rule",
     "port" : 0,
     "redir-port" : 0,
