@@ -11,7 +11,7 @@ public enum ProfileComposer {
     public static func compose(
         subscription: Data, profileID: String, settings: ComposerSettings
     ) throws(ProfileComposerError) -> RuntimeConfig {
-        guard isSafe(profileID) else { throw .invalidProfileID(profileID) }
+        guard isSafeProfileID(profileID) else { throw .invalidProfileID(profileID) }
         let document = try SubscriptionDocument.parse(subscription)
         var composition = Composition(root: try SubscriptionDocument.expandingMerges(document, at: []))
         try composition.rewriteProviders(folder: "profiles/\(profileID)")
@@ -26,7 +26,8 @@ public enum ProfileComposer {
         return try composition.output()
     }
 
-    private static func isSafe(_ profileID: String) -> Bool {
+    /// Whether `profileID` is a safe folder name: ASCII letters, digits, `-` and `_`.
+    public static func isSafeProfileID(_ profileID: String) -> Bool {
         !profileID.isEmpty
             && profileID.unicodeScalars.allSatisfy {
                 $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_")

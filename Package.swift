@@ -21,7 +21,9 @@ let package = Package(
     products: [
         // The one product the Xcode app target links: every module MainApp imports. A new
         // domain's targets join it here, so the Xcode project never changes.
-        .library(name: "AppModules", targets: ["AppRoot", "Mihomo", "Platform", "PlatformLive", "Profiles"]),
+        .library(
+            name: "AppModules",
+            targets: ["AppRoot", "Mihomo", "MihomoLive", "Platform", "PlatformLive", "Profiles", "ProfilesLive"]),
         // A domain on its own, for an extension or widget that must not link the app.
         .library(name: "PlatformDomain", targets: ["Platform", "PlatformLive"]),
     ],
@@ -58,6 +60,12 @@ let package = Package(
             swiftSettings: common
         ),
         .target(
+            name: "MihomoLive",
+            dependencies: ["Mihomo"],
+            path: "Sources/Domains/MihomoLive",
+            swiftSettings: common
+        ),
+        .target(
             name: "PlatformLive",
             dependencies: ["Platform", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/Domains/PlatformLive",
@@ -67,6 +75,12 @@ let package = Package(
             name: "Profiles",
             dependencies: [.product(name: "Yams", package: "Yams")],
             path: "Sources/Domains/Profiles",
+            swiftSettings: common
+        ),
+        .target(
+            name: "ProfilesLive",
+            dependencies: ["Profiles"],
+            path: "Sources/Domains/ProfilesLive",
             swiftSettings: common
         ),
         // The test targets' view renderer; nothing in the app depends on it.
@@ -90,7 +104,7 @@ let package = Package(
         // against the pinned one (Tests/AGENTS.md).
         .testTarget(
             name: "MihomoTests",
-            dependencies: ["Mihomo"],
+            dependencies: ["Mihomo", "MihomoLive"],
             path: "Tests/Domains/MihomoTests",
             // Tests read the fixtures through #filePath, where RECORD=1 writes them.
             exclude: ["Fixtures"],
@@ -98,7 +112,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ProfilesTests",
-            dependencies: ["Profiles", .product(name: "Yams", package: "Yams")],
+            dependencies: ["Profiles", "ProfilesLive", .product(name: "Yams", package: "Yams")],
             path: "Tests/Domains/ProfilesTests",
             swiftSettings: common
         ),

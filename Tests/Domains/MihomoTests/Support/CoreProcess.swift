@@ -74,8 +74,8 @@ final class BoundPort {
 /// The pinned core, run as this user the way the app runs it: a throwaway home (`-d`),
 /// the configuration on stdin (`-f -`), the secret in CLASH_OVERRIDE_SECRET and an
 /// environment holding nothing else. `stop()` (also run by deinit) ends it and deletes
-/// the home. The home holds the core's PID, so `reapOrphans()` can end a core whose test
-/// was killed.
+/// the home. The home's name holds the test process's PID and the home holds the core's,
+/// so `reapOrphans()` can end a core whose test was killed.
 final class CoreProcess {
     private static let homePrefix = "MihomoContract-"
     private static let pidFile = "core.pid"
@@ -94,7 +94,8 @@ final class CoreProcess {
         let secret = UUID().uuidString
         controller = ControllerClient(port: controllerPort.port, secret: secret)
         self.mixedPort = mixedPort.port
-        home = FileManager.default.temporaryDirectory.appending(path: Self.homePrefix + UUID().uuidString)
+        home = FileManager.default.temporaryDirectory.appending(
+            path: "\(Self.homePrefix)\(getpid())-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
 
         process.executableURL = executable
@@ -174,23 +175,42 @@ final class CoreProcess {
     }
 
     /// Ends the cores of test runs that were killed (their parent is gone, so launchd
-    /// adopted them) and deletes the homes of runs that are over. A core whose test still
-    /// runs, perhaps in another worktree, keeps its parent and is left alone, as is a home
-    /// without a PID yet.
-    static func reapOrphans() throws {
+    /// adopted them) and deletes the homes of test processes that have exited. A test
+    /// process that still runs, this one or another worktree's, deletes its own homes in
+    /// `stop()`: deleting a home whose core has just stopped would race that. Runs once per
+    /// test process, so parallel tests do not reap the same home together.
+    static func reapOrphans() throws { try reaped.get() }
+
+    private static let reaped = Result { try reap() }
+
+    private static func reap() throws {
         let temporary = FileManager.default.temporaryDirectory
         for name in try FileManager.default.contentsOfDirectory(atPath: temporary.path)
         where name.hasPrefix(homePrefix) {
             let home = temporary.appending(path: name)
-            guard let text = try? String(contentsOf: home.appending(path: pidFile), encoding: .utf8),
-                let pid = pid_t(text)
-            else { continue }
-            if let parent = parentOfMihomo(pid) {
+            let core = (try? String(contentsOf: home.appending(path: pidFile), encoding: .utf8)).flatMap { pid_t($0) }
+            if let core, let parent = parentOfMihomo(core) {
                 guard parent == 1 else { continue }
-                kill(pid, SIGKILL)
+                kill(core, SIGKILL)
+            } else if isRunning(owner(of: name)) {
+                continue
             }
-            try FileManager.default.removeItem(at: home)
+            do {
+                try FileManager.default.removeItem(at: home)
+            } catch CocoaError.fileNoSuchFile {
+                // A test process in another worktree reaped it first.
+            }
         }
+    }
+
+    /// The test process that made the home named `name`; nil for a name without one.
+    private static func owner(of name: String) -> pid_t? {
+        pid_t(name.dropFirst(homePrefix.count).prefix { $0 != "-" })
+    }
+
+    private static func isRunning(_ pid: pid_t?) -> Bool {
+        guard let pid else { return false }
+        return kill(pid, 0) == 0 || errno == EPERM
     }
 
     /// The parent of `pid` if it is a running process whose executable is named mihomo.
