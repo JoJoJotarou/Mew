@@ -4,9 +4,9 @@ Conventions for bash scripts behind the Makefile, CI and releases. Supplements [
 
 ## Layout
 
-- `common.sh`: shared core (`set -euo pipefail`, repo root, `Identity.xcconfig` exports, `die`, `log`, `say`, `version_lt`, `SWIFT_PATHS`, Xcode paths).
+- `common.sh`: shared core (`set -euo pipefail`, repo root, `Identity.xcconfig` and `Runtime.xcconfig` exports, `die`, `log`, `say`, `version_lt`, `SWIFT_PATHS`, Xcode paths).
 - `setup/`: one-time setup (`doctor.sh`, `status.sh`, `github-settings.sh`, `sparkle-key.sh`).
-- `dev/`: daily loop (`lint.sh`, `lint-assets.sh`, `build-debug-app.sh`, `run.sh`, `smoke-test-app.sh`, `add-feature.sh`) + `templates/`.
+- `dev/`: daily loop (`lint.sh`, `lint-assets.sh`, `build-debug-app.sh`, `run.sh`, `smoke-test-app.sh`, `add-feature.sh`) + `templates/`; the bundled runtime: `fetch-runtime.sh [arch…]` downloads and checks the pinned mihomo core and GEO data into `.build/runtime/` (run before every `xcodebuild` of the app), `embed-runtime.sh` is the App target's Embed Runtime phase that copies and signs them (Xcode runs it sandboxed, so it does not source `common.sh`).
 - `lint/`: `_helpers.sh` + one self-contained check file per rule domain in `lint/checks/NN-check-*.sh`.
 - `release/`: `_common.sh` (paths, signing and notarization helpers), `prepare.sh`, `build.sh <arch>`, `appcast.sh <arch>`, `publish.sh <tag>`, `ci-keychain.sh`, `verify-appcast.swift`.
 

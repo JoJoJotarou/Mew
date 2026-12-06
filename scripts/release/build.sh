@@ -23,6 +23,8 @@ public_key=$(sparkle_public_key)
 mkdir -p "$(dirname "$APP")" "$(dirname "$DMG")"
 rm -rf "$(dirname "$APP")" "$DMG" "$APPCAST" "$DSYM_ZIP"
 
+# The Embed Runtime phase copies this arch's pinned core and the GEO data from .build/runtime/.
+scripts/dev/fetch-runtime.sh "$ARCH" >/dev/null
 log "xcodebuild archive Release $ARCH ($VERSION build $BUILD_NUMBER)"
 rm -rf "$ARCHIVE"
 xcodebuild archive -quiet -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME_NAME" \
@@ -107,11 +109,15 @@ for nested in "$APP"/Contents/Frameworks/*.dylib; do
         codesign "${sign_args[@]}" "$nested"
     fi
 done
-for nested in "$APP"/Contents/PlugIns/*.appex \
-    "$APP"/Contents/Library/LoginItems/*.app "$APP"/Contents/Helpers/*; do
+for nested in "$APP"/Contents/PlugIns/*.appex "$APP"/Contents/Library/LoginItems/*.app; do
     if [[ -e $nested ]]; then
         codesign "${sign_args[@]}" --preserve-metadata=entitlements "$nested"
     fi
+done
+# Helpers (the mihomo core) run hardened even ad-hoc: they load no framework that library
+# validation would refuse.
+for nested in "$APP"/Contents/Helpers/*; do
+    codesign "${sign_args[@]}" --options runtime --preserve-metadata=identifier,entitlements "$nested"
 done
 shopt -u nullglob
 # An app without entitlements gets an empty file, and codesign crashes on one.

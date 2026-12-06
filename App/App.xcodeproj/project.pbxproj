@@ -105,6 +105,7 @@
 				0A0000000000000000000021 /* Sources */,
 				0A0000000000000000000022 /* Frameworks */,
 				0A0000000000000000000023 /* Resources */,
+				0A0000000000000000000027 /* Embed Runtime */,
 			);
 			buildRules = (
 			);
@@ -200,6 +201,29 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		0A0000000000000000000027 /* Embed Runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"$(SRCROOT)/Configs/EmbedRuntime-Inputs.xcfilelist",
+			);
+			inputPaths = (
+			);
+			name = "Embed Runtime";
+			outputFileListPaths = (
+				"$(SRCROOT)/Configs/EmbedRuntime-Outputs.xcfilelist",
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec \"$SRCROOT/../scripts/dev/embed-runtime.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		0A0000000000000000000021 /* Sources */ = {

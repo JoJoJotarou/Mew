@@ -1,0 +1,22 @@
+// The runtime the app bundles, pinned: the mihomo core and its GEO data.
+// scripts/dev/fetch-runtime.sh downloads and checks these into .build/runtime/; the App
+// target's Embed Runtime phase (scripts/dev/embed-runtime.sh) copies them into the app.
+// scripts/common.sh reads these lines as plain KEY = value: no quotes, no $(...)
+// references, and no "//" inside a value (xcconfig starts a comment there).
+
+// github.com/MetaCubeX/mihomo release; the digests are the release assets' (the .gz files).
+MIHOMO_VERSION = v1.19.34
+MIHOMO_SHA256_ARM64 = 1a7a20eca63fbbaec90137717465bfde488d0db2a3a79b8fadebf9b2545b6e4c
+// x86_64 takes the amd64-v1 build: the plain amd64 one needs x86-64-v3 (GOAMD64=v3), which
+// Rosetta cannot run, so the smoke test of x86_64 builds on Apple silicon (and CI) would
+// fail. Its crypto picks CPU features at run time, so the speed difference is negligible.
+MIHOMO_SHA256_X86_64 = 84af3a9ffd4699e02f14b89859c58b4fc380f6a2135037c6e88e6822347ae657
+
+// One commit of github.com/MetaCubeX/meta-rules-dat's release branch, and its UTC commit
+// time. The core dates its GEO data by modification time, so the bundled copy carries
+// when it was published, not when it was fetched.
+GEO_COMMIT = f378ba89c314450fab523fbe913850b54902d8ab
+GEO_PUBLISHED = 2026-12-06T03:24:02Z
+GEO_SHA256_GEOIP_METADB = 5ab7b7fdbffb008bb8306d1e675b51e407986e6682a7a88f3ae50d6a50f9c9af
+GEO_SHA256_GEOSITE_DAT = 96d7213b0ac12facf99e85375b02b2c719b20b931260957147fbc9f96d535e8e
+GEO_SHA256_GEOIP_DAT = 00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0

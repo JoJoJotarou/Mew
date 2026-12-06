@@ -8,12 +8,16 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-# Identity.xcconfig is plain KEY = value lines; Xcode reads the same file.
-while IFS= read -r line; do
-    if [[ $line =~ ^([A-Z_][A-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*$ ]]; then
-        export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
-    fi
-done <App/Configs/Identity.xcconfig
+# Identity.xcconfig and Runtime.xcconfig (the pinned core and GEO data) are plain
+# KEY = value lines; Xcode reads the same files.
+for xcconfig in App/Configs/Identity.xcconfig App/Configs/Runtime.xcconfig; do
+    while IFS= read -r line; do
+        if [[ $line =~ ^([A-Z_][A-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*$ ]]; then
+            export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+        fi
+    done <"$xcconfig"
+done
+unset xcconfig
 
 DERIVED_DATA=.build/xcode
 # RELEASE_VERSION (CI, and `make release RELEASE_VERSION=x`), else the newest vX.Y.Z tag
