@@ -70,26 +70,45 @@ flowchart TD
     users -->|"several features,<br/>or no screen"| core["a plain type or model<br/>in a domain's Core"]
 ```
 
-## A hypothetical example: a menu bar monitor
+## Mew's modules
 
-Not in the template: an imagined app of the size the structure is for, a monitor that
-shows CPU, memory and network in the menu bar and alerts when CPU stays high. `MainApp`
-builds `MonitorLive` and `PlatformLive`; `AppRoot` holds `MonitorFeature` and
-`SettingsFeature`; `Alerts` depends on `Monitor` and `Platform`.
+Mew runs one bundled proxy core, mihomo, as a separate process: it keeps the user's
+subscriptions untouched, adds its own layer of settings on top, and takes over the Mac's
+traffic through a root helper. Each target below is created in the milestone that first
+needs it, never ahead as an empty shell.
 
-| Question | Answer in the monitor | Why |
+| Domain | Core holds | Live holds |
 | --- | --- | --- |
-| Menu bar label, panel and overview show the same readings | one `MonitorFeature`, a folder per screen | they change together; three targets would triple test targets and wiring |
-| Settings | its own `SettingsFeature` | it changes with what can be configured, not with the readings |
-| Clicking the memory label selects memory in the panel | the selection lives in `MonitorModel` | a feature's model owns what its screens share; `AppModel` only holds feature models and app-wide services |
-| Reading the CPU | `CPUReader` protocol and mock in `Monitor`, `LiveCPUReader` in `MonitorLive` | tests feed recorded ticks; `CPUUsage.compute` is a plain function, no protocol |
-| "CPU above 90% for two minutes" notifies | `AlertRules` in `Alerts`, which depends on `Monitor` and `Platform` | not in the reader (every sensor would repeat it), a screen (runs only while shown) or `MainApp` (no test reaches it) |
-| Reading fans through SMC | `SMCKit`, used by `MonitorLive` | a kit knows nothing of the app |
-| A widget | another thin target in `App/` linking `Monitor` and the Live it needs | it cannot use features or `AppRoot` |
+| `Mihomo` | value types of the core's API; `MihomoClient` and stream protocols; `CoreSession`, the live state the panel and the main window share; pure logic: node order, latency tone, traffic scale, exit location | the HTTP and WebSocket client for the core's controller; the exit probe |
+| `Profiles` | subscription records; Mew's layer: ports, custom routes, per-app rules, TUN defaults; the composer that builds the runtime config with Yams | subscription download (HTTPS only, size cap); the profile store |
+| `Runtime` | `CoreController`: start, load, read back, reload; takeover logic: system-proxy journal, TUN plan; the list of current problems | the core process for the user; the helper's client, its registration and the system-proxy readback |
+| `Helper` | the XPC protocol shared with the root helper; argument checks; code identity; file layout | none: the root side is the `NetworkHelper` executable target |
 
-Adding memory touches `Domains/Monitor/Memory/`, `Domains/MonitorLive/Memory/` and a panel, plus
-`Sampler` and `MonitorModel`. `Package.swift`, the Xcode project and `AppModel` stay
-unchanged.
+```mermaid
+flowchart LR
+    MainApp --> AppRoot
+    MainApp --> MihomoLive & ProfilesLive & RuntimeLive & PlatformLive
+    AppRoot --> MenuBarFeature & MainWindowFeature & SettingsFeature
+    MenuBarFeature & MainWindowFeature & SettingsFeature --> Runtime & Profiles & DesignSystem
+    MenuBarFeature & MainWindowFeature --> Mihomo
+    MenuBarFeature & SettingsFeature --> Platform
+    Runtime --> Mihomo & Profiles
+    Profiles --> Yams
+    MihomoLive --> Mihomo
+    ProfilesLive --> Profiles
+    RuntimeLive --> Runtime & Helper
+    PlatformLive --> Platform & Sparkle
+    NetworkHelper --> Helper
+```
+
+| Why | Because |
+| --- | --- |
+| Four domains, split by what changes together | talking to the core, subscriptions and config, running and taking over, the root side; a target per screen or endpoint multiplies wiring (see Not yet) |
+| `CoreSession` in `Mihomo`, not in a feature | the panel and the main window show the same live state; `AppModel` holds the one instance, which applies each update and diffs connections once |
+| Yams only in `Profiles`, the one Core with a package | only the composer reads YAML, and it is pure logic tested without the app; the root helper never parses YAML, so the code that runs as root stays small |
+| `Helper` has no Live | its other side is the root helper, an executable target that depends on `Helper` alone |
+| The core's controller on local HTTP with a random secret | the core skips the secret on its unix-socket controller, and `URLSession` cannot talk to a unix socket |
+| Subscriptions in the main window, not Settings | they are the user's content with changing state (usage, expiry, failed updates); Settings holds set-once preferences |
 
 ## The app's look
 
@@ -105,7 +124,7 @@ unchanged.
 
 | Idea | Why wait |
 | --- | --- |
-| A target per sensor or screen | seven sensors become fourteen targets, and one new interval touches half of them |
+| A target per screen or endpoint | each brings a Core, a Live and their wiring in `MainApp`, and one change to the core's API touches several of them |
 | A dependency injection container | the composition is one function in `MainApp` |
 | Several Swift packages | versions and resources must line up; worth it only when one package builds too slowly |
 | A widget target before a widget | an empty target to build and sign |

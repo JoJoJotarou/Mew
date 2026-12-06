@@ -69,25 +69,44 @@ flowchart TD
     users -->|"多个 feature，<br/>或者没有画面"| core["某个领域 Core 里的<br/>普通类型或 model"]
 ```
 
-## 一个假设的例子：菜单栏监控
+## Mew 的模块
 
-模板里没有这东西：一个想象出来的应用，规模正是这套结构面向的规模，一个把 CPU、内存和网络
-显示在菜单栏、并在 CPU 持续偏高时发出告警的监控。`MainApp` 构建 `MonitorLive` 和
-`PlatformLive`；`AppRoot` 持有 `MonitorFeature` 和 `SettingsFeature`；`Alerts` 依赖
-`Monitor` 和 `Platform`。
+Mew 把捆绑的代理内核 mihomo 当作独立进程来跑：它不动用户的订阅，在订阅之上再加自己的一层
+设置，并通过一个 root helper 接管这台 Mac 的流量。下面每个 target 都在第一个需要它的里程碑
+里才建出来，绝不提前建个空壳。
 
-| 问题 | 监控里的答案 | 为什么 |
+| 领域 | Core 装什么 | Live 装什么 |
 | --- | --- | --- |
-| 菜单栏标签、面板和总览显示同一份读数 | 一个 `MonitorFeature`，每个画面一个文件夹 | 它们一起变；分成三个 target，要声明、要接线的 target 就成了三倍 |
-| 设置 | 自己的 `SettingsFeature` | 它随「能配置什么」变化，不随读数变化 |
-| 点内存标签，面板里就选中内存 | 选中项放在 `MonitorModel` 里 | feature 的 model 持有各画面共享的东西；`AppModel` 只持有 feature 的 model 和全应用的服务 |
-| 读 CPU | `Monitor` 里的 `CPUReader` 协议和 mock，`MonitorLive` 里的 `LiveCPUReader` | 测试喂录下来的 ticks；`CPUUsage.compute` 是普通函数，不用协议 |
-| 「CPU 超过 90% 持续两分钟」就发通知 | `Alerts` 里的 `AlertRules`，它依赖 `Monitor` 和 `Platform` | 不放在 reader 里（每个传感器都要重复一遍），不放在画面里（只有显示时才跑），也不放在 `MainApp` 里（没有测试够得着） |
-| 通过 SMC 读风扇 | `SMCKit`，由 `MonitorLive` 使用 | kit 不认识这个应用 |
-| 一个小组件 | `App/` 里另一个薄 target，链接 `Monitor` 和它需要的 Live | 它用不了 feature，也用不了 `AppRoot` |
+| `Mihomo` | 内核 API 的值类型；`MihomoClient` 和各个 stream 协议；`CoreSession`，面板和主窗口共享的实时状态；纯逻辑：节点排序、延迟色调、流量刻度、出口位置 | 内核控制器的 HTTP 和 WebSocket 客户端；出口探测 |
+| `Profiles` | 订阅记录；Mew 自己的一层：端口、自定义路由、分应用规则、TUN 默认值；用 Yams 拼出运行时配置的 composer | 订阅下载（只走 HTTPS，有大小上限）；订阅的 store |
+| `Runtime` | `CoreController`：启动、加载、读回、重载；接管逻辑：系统代理 journal、TUN 方案；当前问题列表 | 为用户跑的内核进程；helper 的客户端、它的注册和系统代理的回读 |
+| `Helper` | 与 root helper 共享的 XPC 协议；参数检查；代码身份；文件布局 | 没有：root 那一侧是 `NetworkHelper` 可执行 target |
 
-加内存要动 `Domains/Monitor/Memory/`、`Domains/MonitorLive/Memory/` 和一个面板，还有
-`Sampler` 和 `MonitorModel`。`Package.swift`、Xcode 工程和 `AppModel` 都不动。
+```mermaid
+flowchart LR
+    MainApp --> AppRoot
+    MainApp --> MihomoLive & ProfilesLive & RuntimeLive & PlatformLive
+    AppRoot --> MenuBarFeature & MainWindowFeature & SettingsFeature
+    MenuBarFeature & MainWindowFeature & SettingsFeature --> Runtime & Profiles & DesignSystem
+    MenuBarFeature & MainWindowFeature --> Mihomo
+    MenuBarFeature & SettingsFeature --> Platform
+    Runtime --> Mihomo & Profiles
+    Profiles --> Yams
+    MihomoLive --> Mihomo
+    ProfilesLive --> Profiles
+    RuntimeLive --> Runtime & Helper
+    PlatformLive --> Platform & Sparkle
+    NetworkHelper --> Helper
+```
+
+| 为什么 | 因为 |
+| --- | --- |
+| 四个领域，按「什么一起变」来分 | 跟内核说话、订阅和配置、跑起来并接管、root 那一侧；一个画面或一个接口一个 target 会把接线乘上好几倍（见「暂不做」） |
+| `CoreSession` 放在 `Mihomo`，不放在某个 feature 里 | 面板和主窗口显示的是同一份实时状态；`AppModel` 持有唯一的那个实例，由它负责落每一次更新，连接也只 diff 一次 |
+| Yams 只出现在 `Profiles`，唯一带第三方包的 Core | 只有 composer 读 YAML，而它是纯逻辑，不构建应用就能测；root helper 从不解析 YAML，所以以 root 跑的那部分代码保持很小 |
+| `Helper` 没有 Live | 它的另一侧是 root helper，一个只依赖 `Helper` 的可执行 target |
+| 内核控制器走本地 HTTP 加一个随机密钥 | 内核在 unix socket 控制器上会跳过密钥，而 `URLSession` 连不了 unix socket |
+| 订阅放在主窗口，不放在设置里 | 它们是用户的内容，状态一直在变（用量、到期、更新失败）；设置放的是配一次就不再动的偏好 |
 
 ## 应用的外观
 
@@ -103,7 +122,7 @@ flowchart TD
 
 | 想法 | 为什么等 |
 | --- | --- |
-| 每个传感器或画面一个 target | 七个传感器变十四个 target，改一个新间隔要动其中一半 |
+| 每个画面或接口一个 target | 每个都要多一个 Core、一个 Live 和它们在 `MainApp` 里的接线，内核 API 一改就要动其中好几个 |
 | 依赖注入容器 | 组装就是 `MainApp` 里的一个函数 |
 | 拆成多个 Swift 包 | 版本和资源要在它们之间对齐；等到某个包构建太慢时才值得 |
 | 还没有小组件就先建小组件 target | 一个空的 target 要构建、要签名 |
