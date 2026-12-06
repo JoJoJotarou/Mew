@@ -9,7 +9,7 @@ rationale in [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 | --- | --- | --- | --- |
 | `AppRoot/` | `AppRoot` | `AppServices`, `AppModel`, `AppScenes` | `*Feature`, `<Domain>` |
 | `Features/<Name>/` | `<Name>Feature` | one user area: screens, `<Name>Model`, `Resources/Localizable.xcstrings` | `<Domain>`, `DesignSystem`, `Kits` |
-| `Domains/<Name>/` | `<Name>` | protocols, value types, pure logic, `Mocks/` (`#if DEBUG`) | other `<Domain>` (acyclic), `Kits` |
+| `Domains/<Name>/` | `<Name>` | protocols, value types, pure logic, `Mocks/` (`#if DEBUG`) | other `<Domain>` (acyclic), `Kits`; `Profiles` also Yams |
 | `Domains/<Name>Live/` | `<Name>Live` | real system/network/file implementations | its Core, other Cores, `Kits` (never another Live) |
 | `Domains/Platform/` | `Platform` | cross-app macOS services (`PlatformServices`, `PreferencesStore`, `Appearance`, `Updater`), `Mocks/` (`#if DEBUG`) | `Kits` only (no app domain) |
 | `Domains/PlatformLive/` | `PlatformLive` | `Live*` system implementations and Sparkle | `Platform`, `Kits`, Sparkle |
@@ -17,7 +17,7 @@ rationale in [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 - Create `DesignSystem/` (shared UI tokens/components, no domain) or `Kits/<Name>/` (app-agnostic wrappers) only when first needed.
 - Always scaffold features with `make feature NAME=<Name> CORES="..."` — never by hand. Do not name modules after SwiftUI types (`Settings`, `App`).
 - Add each new domain's Core + Live targets to `AppModules` (for `MainApp`) and optionally export a `<Domain>Domain` product in `Package.swift` for future widgets/extensions.
-- Mew's domains are `Mihomo`, `Profiles`, `Runtime` and `Helper` ([map](../docs/ARCHITECTURE.md#mews-modules)); place new code in one of them before proposing another. Each third-party package has one door: Sparkle in `PlatformLive`, Yams in `Profiles`. The root helper, `NetworkHelper`, is an executable target that depends on `Helper` alone.
+- Mew's domains are `Mihomo`, `Profiles`, `Runtime` and `Helper` ([map](../docs/ARCHITECTURE.md#mews-modules)); place new code in one of them before proposing another. Each third-party package has one door, the only target that depends on it: Sparkle in `PlatformLive`, and Yams (approved for the config composer, added with it) in `Profiles`. The root helper, `NetworkHelper`, is an executable target that depends on `Helper` alone.
 - Only `App/Application/MainApp.swift` instantiates Live services. Cross-feature actions pass closures from `AppRoot` or open windows by id (`openWindow`).
 
 ## Concurrency, state & services

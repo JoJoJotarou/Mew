@@ -37,10 +37,12 @@ area on top: status, where traffic exits, speeds and a traffic chart.
 | --- | --- | --- |
 | Panel, from the status item | status, system proxy, TUN, outbound mode, subscription, proxy groups, actions | custom drawn, this file |
 | Flyout, beside the panel | one list opened from a panel row: subscriptions, groups and their nodes, Core actions | same chrome as the panel |
-| Main window | what happens now and changes often: connections, rules, logs, later statistics | fully native |
+| Main window | what changes often: subscriptions (add, edit, remove, order, update interval), connections, rules, logs, later statistics | fully native |
 | Settings window | set-once preferences: ports, launch at login, chart style, node-search threshold, TUN, updates | standard `Settings` scene with `Form` |
 
 - Put each item in one surface only, because two homes drift apart.
+- Subscriptions: the flyout only switches and updates; "Manage Subscriptions…" opens the
+  main window's Subscriptions page, the one place that adds, edits, removes and orders them.
 - Open the main window from a glyph button at the hero's top trailing corner (tooltip
   "Open Main Window"); open Settings from the bottom row "Settings… ⌘,". Opening either closes
   the panel.

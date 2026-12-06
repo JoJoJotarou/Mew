@@ -102,8 +102,8 @@ flowchart LR
 | 为什么 | 因为 |
 | --- | --- |
 | 四个领域，按「什么一起变」来分 | 跟内核说话、订阅和配置、跑起来并接管、root 那一侧；一个画面或一个接口一个 target 会把接线乘上好几倍（见「暂不做」） |
-| `CoreSession` 放在 `Mihomo`，不放在某个 feature 里 | 面板和主窗口显示的是同一份实时状态；一个持有者负责落每一次更新，连接也只 diff 一次 |
-| Yams 只出现在 `Profiles` | 只有 composer 读 YAML；root helper 从不解析它，所以以 root 跑的那部分代码保持很小 |
+| `CoreSession` 放在 `Mihomo`，不放在某个 feature 里 | 面板和主窗口显示的是同一份实时状态；`AppModel` 持有唯一的那个实例，由它负责落每一次更新，连接也只 diff 一次 |
+| Yams 只出现在 `Profiles`，唯一带第三方包的 Core | 只有 composer 读 YAML，而它是纯逻辑，不构建应用就能测；root helper 从不解析 YAML，所以以 root 跑的那部分代码保持很小 |
 | `Helper` 没有 Live | 它的另一侧是 root helper，一个只依赖 `Helper` 的可执行 target |
 | 内核控制器走本地 HTTP 加一个随机密钥 | 内核在 unix socket 控制器上会跳过密钥，而 `URLSession` 连不了 unix socket |
 | 订阅放在主窗口，不放在设置里 | 它们是用户的内容，状态一直在变（用量、到期、更新失败）；设置放的是配一次就不再动的偏好 |
@@ -122,7 +122,7 @@ flowchart LR
 
 | 想法 | 为什么等 |
 | --- | --- |
-| 每个传感器或画面一个 target | 七个传感器变十四个 target，改一个新间隔要动其中一半 |
+| 每个画面或接口一个 target | 每个都要多一个 Core、一个 Live 和它们在 `MainApp` 里的接线，内核 API 一改就要动其中好几个 |
 | 依赖注入容器 | 组装就是 `MainApp` 里的一个函数 |
 | 拆成多个 Swift 包 | 版本和资源要在它们之间对齐；等到某个包构建太慢时才值得 |
 | 还没有小组件就先建小组件 target | 一个空的 target 要构建、要签名 |

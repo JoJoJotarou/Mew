@@ -104,8 +104,8 @@ flowchart LR
 | Why | Because |
 | --- | --- |
 | Four domains, split by what changes together | talking to the core, subscriptions and config, running and taking over, the root side; a target per screen or endpoint multiplies wiring (see Not yet) |
-| `CoreSession` in `Mihomo`, not in a feature | the panel and the main window show the same live state; one owner applies each update and diffs connections once |
-| Yams only in `Profiles` | only the composer reads YAML; the root helper never parses it, so the code that runs as root stays small |
+| `CoreSession` in `Mihomo`, not in a feature | the panel and the main window show the same live state; `AppModel` holds the one instance, which applies each update and diffs connections once |
+| Yams only in `Profiles`, the one Core with a package | only the composer reads YAML, and it is pure logic tested without the app; the root helper never parses YAML, so the code that runs as root stays small |
 | `Helper` has no Live | its other side is the root helper, an executable target that depends on `Helper` alone |
 | The core's controller on local HTTP with a random secret | the core skips the secret on its unix-socket controller, and `URLSession` cannot talk to a unix socket |
 | Subscriptions in the main window, not Settings | they are the user's content with changing state (usage, expiry, failed updates); Settings holds set-once preferences |
@@ -124,7 +124,7 @@ flowchart LR
 
 | Idea | Why wait |
 | --- | --- |
-| A target per sensor or screen | seven sensors become fourteen targets, and one new interval touches half of them |
+| A target per screen or endpoint | each brings a Core, a Live and their wiring in `MainApp`, and one change to the core's API touches several of them |
 | A dependency injection container | the composition is one function in `MainApp` |
 | Several Swift packages | versions and resources must line up; worth it only when one package builds too slowly |
 | A widget target before a widget | an empty target to build and sign |
