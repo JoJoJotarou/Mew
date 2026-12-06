@@ -23,9 +23,16 @@ public final class Bookmark {
 }
 
 extension ModelContainer {
-    /// The library on disk, in the app's container.
+    /// The library on disk, in `Application Support/<bundle id>/`. The app is not
+    /// sandboxed, so SwiftData's default location is a folder all apps share.
     public static func library() throws -> ModelContainer {
-        try ModelContainer(for: Bookmark.self)
+        let folder = URL.applicationSupportDirectory
+            .appending(path: Bundle.main.bundleIdentifier ?? "unbundled", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return try ModelContainer(
+            for: Bookmark.self,
+            configurations: ModelConfiguration(url: folder.appending(path: "Library.store"))
+        )
     }
 
     /// An empty library in memory, for UI tests, previews and tests. Only a schema that

@@ -10,7 +10,7 @@ gives the reasons.
 flowchart LR
     pkg["Package.swift, Sources/<br/>all code, string catalogs"] --> xb
     shell["App/: Xcode project,<br/>@main, assets, AppIcon.icon"] --> xb
-    cfg["App/Configs/<br/>xcconfig, Info.plist, entitlements"] --> xb
+    cfg["App/Configs/<br/>xcconfig, Info.plist"] --> xb
     xb["xcodebuild<br/>compile, embed Sparkle, sign"] --> app[".app"] --> smoke["scripts/dev/smoke-test-app.sh"]
     pkg --> st["swift test<br/>unit and render tests, seconds"]
 ```

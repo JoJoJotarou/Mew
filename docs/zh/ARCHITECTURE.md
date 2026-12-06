@@ -10,7 +10,7 @@
 flowchart LR
     pkg["Package.swift、Sources/<br/>所有代码、string catalog"] --> xb
     shell["App/：Xcode 工程、<br/>@main、资源、AppIcon.icon"] --> xb
-    cfg["App/Configs/<br/>xcconfig、Info.plist、entitlements"] --> xb
+    cfg["App/Configs/<br/>xcconfig、Info.plist"] --> xb
     xb["xcodebuild<br/>编译、内嵌 Sparkle、签名"] --> app[".app"] --> smoke["scripts/dev/smoke-test-app.sh"]
     pkg --> st["swift test<br/>单元测试和渲染测试，几秒"]
 ```
