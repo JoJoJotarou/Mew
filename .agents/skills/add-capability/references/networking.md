@@ -1,7 +1,7 @@
 # Networking
 
-`URLSession` with async/await and `Codable`; no networking library. The sandbox already
-grants `com.apple.security.network.client` (Sparkle needs it). The protocol, the types
+`URLSession` with async/await and `Codable`; no networking library. The app is not
+sandboxed, so outgoing connections need no entitlement. The protocol, the types
 it returns, its error and its mock go in the Core of the domain that uses them; release
 notes are about the app itself, so `Domains/Platform/ReleaseNotes/`:
 

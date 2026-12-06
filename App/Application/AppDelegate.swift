@@ -8,10 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "unknown"
         let build = info["CFBundleVersion"] as? String ?? "unknown"
-        let sandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
-        Log.app.notice(
-            "launched version=\(version, privacy: .public) build=\(build, privacy: .public) sandboxed=\(sandboxed, privacy: .public)"
-        )
+        Log.app.notice("launched version=\(version, privacy: .public) build=\(build, privacy: .public)")
         onLaunch?()
     }
 
