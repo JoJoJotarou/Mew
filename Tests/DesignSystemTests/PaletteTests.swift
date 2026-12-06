@@ -44,9 +44,30 @@ struct PaletteTests {
         }
     }
 
-    @Test func aColorFollowsLightAndDark() throws {
-        #expect(try resolve(Palette.download, in: .aqua) == Palette.rgb(0x2F6FEB))
-        #expect(try resolve(Palette.download, in: .darkAqua) == Palette.rgb(0x4C8DFF))
+    /// Each public mark beside the variants it should carry, so a miswired one fails.
+    static let published: [Palette.Mark: NSColor] = [
+        .download: Palette.download, .upload: Palette.upload, .good: Palette.good, .fair: Palette.fair,
+        .warning: Palette.warning, .critical: Palette.critical,
+    ]
+
+    @Test(arguments: Palette.Mark.allCases)
+    func eachMarkFollowsLightAndDark(_ mark: Palette.Mark) throws {
+        let color = try #require(Self.published[mark], "\(mark) has no public color in this list")
+        #expect(try resolve(color, in: .aqua) == Palette.rgb(mark.variants.light))
+        #expect(try resolve(color, in: .darkAqua) == Palette.rgb(mark.variants.dark))
+    }
+
+    @Test func heroSecondaryDimsTheLabel() throws {
+        #expect(try resolve(Palette.heroSecondary, in: .aqua) == Palette.rgb(0x000000, alpha: 0.62))
+        #expect(try resolve(Palette.heroSecondary, in: .darkAqua) == Palette.rgb(0xFFFFFF, alpha: 0.68))
+    }
+
+    @Test func onAccentFollowsThePersonsAccent() throws {
+        let appearance = try #require(NSAppearance(named: .aqua))
+        var accent: NSColor?
+        appearance.performAsCurrentDrawingAppearance { accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) }
+        let expected = Palette.ink(on: try #require(accent)).usingColorSpace(.sRGB)
+        #expect(try resolve(Palette.onAccent, in: .aqua) == expected)
     }
 
     @Test func inkOnAnAccentStaysReadable() {
