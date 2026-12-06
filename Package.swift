@@ -21,7 +21,8 @@ let package = Package(
     products: [
         // The one product the Xcode app target links: every module MainApp imports. A new
         // domain's targets join it here, so the Xcode project never changes.
-        .library(name: "AppModules", targets: ["AppRoot", "Mihomo", "Platform", "PlatformLive", "Profiles"]),
+        .library(
+            name: "AppModules", targets: ["AppRoot", "Mihomo", "Platform", "PlatformLive", "Profiles", "ProfilesLive"]),
         // A domain on its own, for an extension or widget that must not link the app.
         .library(name: "PlatformDomain", targets: ["Platform", "PlatformLive"]),
     ],
@@ -69,6 +70,12 @@ let package = Package(
             path: "Sources/Domains/Profiles",
             swiftSettings: common
         ),
+        .target(
+            name: "ProfilesLive",
+            dependencies: ["Profiles"],
+            path: "Sources/Domains/ProfilesLive",
+            swiftSettings: common
+        ),
         // The test targets' view renderer; nothing in the app depends on it.
         .target(
             name: "RenderSupport",
@@ -98,7 +105,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ProfilesTests",
-            dependencies: ["Profiles", .product(name: "Yams", package: "Yams")],
+            dependencies: ["Profiles", "ProfilesLive", .product(name: "Yams", package: "Yams")],
             path: "Tests/Domains/ProfilesTests",
             swiftSettings: common
         ),
