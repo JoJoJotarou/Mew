@@ -5,17 +5,17 @@ import Mihomo
 public struct LiveMihomoClient: MihomoClient {
     private let port: UInt16
     private let secret: String
+    private let timeout: Duration
     private let session: URLSession
 
-    /// `timeout` bounds each request.
+    /// `timeout` bounds each request; `send` sets it on every request.
     public init(port: UInt16, secret: String, timeout: Duration = .seconds(5)) {
         self.port = port
         self.secret = secret
+        self.timeout = timeout
         let configuration = URLSessionConfiguration.ephemeral
         // The core is on this Mac; a system proxy (perhaps Mew's own) must not sit in between.
         configuration.connectionProxyDictionary = [:]
-        let (seconds, attoseconds) = timeout.components
-        configuration.timeoutIntervalForRequest = Double(seconds) + Double(attoseconds) / 1e18
         session = URLSession(configuration: configuration)
     }
 
@@ -27,13 +27,75 @@ public struct LiveMihomoClient: MihomoClient {
         _ = try await send("PUT", ["proxies", group], body: ["name": proxy])
     }
 
+    public func configs() async throws(MihomoError) -> CoreConfigs {
+        try decode(CoreConfigs.self, from: await send("GET", ["configs"]), endpoint: "GET /configs")
+    }
+
+    public func proxies() async throws(MihomoError) -> ProxySnapshot {
+        try decode(ProxySnapshot.self, from: await send("GET", ["proxies"]), endpoint: "GET /proxies")
+    }
+
+    public func proxy(named name: String) async throws(MihomoError) -> ProxyNode {
+        try decode(ProxyNode.self, from: await send("GET", ["proxies", name]), endpoint: "GET /proxies/{name}")
+    }
+
+    public func rules() async throws(MihomoError) -> RuleList {
+        try decode(RuleList.self, from: await send("GET", ["rules"]), endpoint: "GET /rules")
+    }
+
+    public func connections() async throws(MihomoError) -> ConnectionSnapshot {
+        try decode(
+            ConnectionSnapshot.self, from: await send("GET", ["connections"]), endpoint: "GET /connections")
+    }
+
+    public func proxyProviders() async throws(MihomoError) -> ProxyProviderList {
+        try decode(
+            ProxyProviderList.self, from: await send("GET", ["providers", "proxies"]),
+            endpoint: "GET /providers/proxies")
+    }
+
+    public func ruleProviders() async throws(MihomoError) -> RuleProviderList {
+        try decode(
+            RuleProviderList.self, from: await send("GET", ["providers", "rules"]),
+            endpoint: "GET /providers/rules")
+    }
+
+    /// A delay test can outlast the client's own timeout, so the request waits for it too.
+    public func delay(of proxy: String, url: String, timeout: Duration) async throws(MihomoError) -> ProxyDelay {
+        let data = try await send(
+            "GET", ["proxies", proxy, "delay"],
+            query: ["url": url, "timeout": String(Self.milliseconds(timeout))], extraTime: timeout)
+        return try decode(ProxyDelay.self, from: data, endpoint: "GET /proxies/{name}/delay")
+    }
+
+    /// A delay test can outlast the client's own timeout, so the request waits for it too.
+    public func groupDelay(of group: String, url: String, timeout: Duration) async throws(MihomoError)
+        -> GroupDelays
+    {
+        let data = try await send(
+            "GET", ["group", group, "delay"],
+            query: ["url": url, "timeout": String(Self.milliseconds(timeout))], extraTime: timeout)
+        return try decode(GroupDelays.self, from: data, endpoint: "GET /group/{name}/delay")
+    }
+
+    public func loadConfiguration(_ yaml: String) async throws(MihomoError) {
+        _ = try await send("PUT", ["configs"], query: ["force": "true"], body: ["payload": yaml])
+    }
+
+    public func closeAllConnections() async throws(MihomoError) {
+        _ = try await send("DELETE", ["connections"])
+    }
+
     /// Sends one request and returns the body of a 2xx answer. `path` holds the segments, each
-    /// percent-encoded on its own, so a `/` in a proxy name stays part of the name.
+    /// percent-encoded on its own, so a `/` in a proxy name stays part of the name. A delay test
+    /// raises its own timeout by `extraTime`, so the request outlives the test.
     private func send(
-        _ method: String, _ path: [String], query: [String: String] = [:], body: [String: String]? = nil
+        _ method: String, _ path: [String], query: [String: String] = [:], body: [String: String]? = nil,
+        extraTime: Duration = .zero
     ) async throws(MihomoError) -> Data {
         var request = URLRequest(url: url(path, query: query))
         request.httpMethod = method
+        request.timeoutInterval = Self.seconds(timeout + extraTime)
         request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
         if let body {
             do {
@@ -91,6 +153,17 @@ public struct LiveMihomoClient: MihomoClient {
             preconditionFailure("an encoded path on 127.0.0.1 always forms a URL: \(components)")
         }
         return url
+    }
+
+    /// A `Duration` as the seconds `URLRequest` and `URLSessionConfiguration` take.
+    private static func seconds(_ duration: Duration) -> Double {
+        let (seconds, attoseconds) = duration.components
+        return Double(seconds) + Double(attoseconds) / 1e18
+    }
+
+    /// A `Duration` as the milliseconds a delay query's `timeout` takes.
+    private static func milliseconds(_ duration: Duration) -> Int {
+        Int(seconds(duration) * 1000)
     }
 
     private static let segmentCharacters = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))

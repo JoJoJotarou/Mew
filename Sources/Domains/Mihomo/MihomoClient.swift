@@ -6,6 +6,39 @@ public protocol MihomoClient: Sendable {
 
     /// `PUT /proxies/{group}`: makes `proxy` the group's current pick.
     func select(_ proxy: String, in group: String) async throws(MihomoError)
+
+    /// `GET /configs`.
+    func configs() async throws(MihomoError) -> CoreConfigs
+
+    /// `GET /proxies`.
+    func proxies() async throws(MihomoError) -> ProxySnapshot
+
+    /// `GET /proxies/{name}`.
+    func proxy(named name: String) async throws(MihomoError) -> ProxyNode
+
+    /// `GET /rules`.
+    func rules() async throws(MihomoError) -> RuleList
+
+    /// `GET /connections`.
+    func connections() async throws(MihomoError) -> ConnectionSnapshot
+
+    /// `GET /providers/proxies`.
+    func proxyProviders() async throws(MihomoError) -> ProxyProviderList
+
+    /// `GET /providers/rules`.
+    func ruleProviders() async throws(MihomoError) -> RuleProviderList
+
+    /// `GET /proxies/{name}/delay?url=…&timeout=<milliseconds>`.
+    func delay(of proxy: String, url: String, timeout: Duration) async throws(MihomoError) -> ProxyDelay
+
+    /// `GET /group/{name}/delay?url=…&timeout=<milliseconds>`.
+    func groupDelay(of group: String, url: String, timeout: Duration) async throws(MihomoError) -> GroupDelays
+
+    /// `PUT /configs?force=true`: loads a whole configuration, replacing the core's current one.
+    func loadConfiguration(_ yaml: String) async throws(MihomoError)
+
+    /// `DELETE /connections`.
+    func closeAllConnections() async throws(MihomoError)
 }
 
 public enum MihomoError: Error, Equatable {

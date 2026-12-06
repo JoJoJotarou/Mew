@@ -29,6 +29,85 @@ struct LiveMihomoClientTests {
         #expect(select.now == Self.awkwardName)
     }
 
+    @Test func readsEveryListedEndpoint() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        let (core, client) = try await Self.start(environment)
+        defer { core.stop() }
+
+        let configs = try await client.configs()
+        #expect(configs.mode == "rule")
+        #expect(configs.mixedPort == Int(core.mixedPort))
+
+        let proxies = try await client.proxies()
+        #expect(proxies.proxies[Self.awkwardName] != nil)
+        #expect(proxies.proxies["Select"]?.isGroup == true)
+
+        let node = try await client.proxy(named: Self.awkwardName)
+        #expect(node.name == Self.awkwardName)
+        #expect(node.type == "Socks5")
+
+        let rules = try await client.rules()
+        #expect(rules.rules.count == 2)
+        #expect(rules.rules.last?.type == "Match")
+
+        let snapshot = try await client.connections()
+        #expect(snapshot.connections.isEmpty)
+
+        let proxyProviders = try await client.proxyProviders()
+        #expect(proxyProviders.providers["inline-provider"]?.proxies.map(\.name) == ["provider-node"])
+
+        let ruleProviders = try await client.ruleProviders()
+        #expect(ruleProviders.providers["inline-rules"]?.ruleCount == 1)
+    }
+
+    @Test func closesEveryConnection() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        let server = try await LocalHTTPServer()
+        let (core, client) = try await Self.start(environment)
+        defer { core.stop() }
+
+        let held = try await ProxiedConnection(
+            session: core.controller.session, mixedPort: core.mixedPort, to: server.port)
+        defer { held.close() }
+        #expect(try await client.connections().connections.count == 1)
+
+        try await client.closeAllConnections()
+        #expect(try await client.connections().connections.isEmpty)
+    }
+
+    @Test func measuresDelays() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        let server = try await LocalHTTPServer()
+        let (core, client) = try await Self.start(environment)
+        defer { core.stop() }
+
+        let testURL = "http://127.0.0.1:\(server.port)/generate_204"
+        let direct = try await client.delay(of: "DIRECT", url: testURL, timeout: .seconds(1))
+        #expect(direct.delay > 0)
+
+        let group = try await client.groupDelay(of: "Select", url: testURL, timeout: .seconds(1))
+        #expect(group["DIRECT"] != nil)
+
+        let refused = await #expect(throws: MihomoError.self) {
+            try await client.delay(of: Self.awkwardName, url: testURL, timeout: .seconds(1))
+        }
+        guard case .rejected(503, .some) = refused else {
+            Issue.record("a node that cannot connect answered \(String(describing: refused))")
+            return
+        }
+    }
+
+    @Test func replacesTheWholeConfiguration() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        let (core, client) = try await Self.start(environment)
+        defer { core.stop() }
+
+        #expect(try await client.configs().mode == "rule")
+        try await client.loadConfiguration(
+            Self.configuration(controller: core.controller.port, mixed: core.mixedPort, mode: "global"))
+        #expect(try await client.configs().mode == "global")
+    }
+
     @Test func reportsWhatTheCoreRefused() async throws {
         let environment = try #require(ContractEnvironment.current)
         let (core, client) = try await Self.start(environment)
@@ -72,15 +151,15 @@ struct LiveMihomoClientTests {
         return (core, LiveMihomoClient(port: core.controller.port, secret: core.controller.secret))
     }
 
-    /// One node that never connects (nothing listens on port 9), a select group and a group
-    /// that takes no pick.
-    private static func configuration(controller: UInt16, mixed: UInt16) -> String {
+    /// One node that never connects (nothing listens on port 9), a select group with an inline
+    /// proxy provider, an inline rule provider and a group that takes no pick.
+    private static func configuration(controller: UInt16, mixed: UInt16, mode: String = "rule") -> String {
         """
         mixed-port: \(mixed)
         bind-address: 127.0.0.1
         allow-lan: false
         ipv6: false
-        mode: rule
+        mode: \(mode)
         log-level: info
         external-controller: 127.0.0.1:\(controller)
         geo-auto-update: false
@@ -89,10 +168,22 @@ struct LiveMihomoClientTests {
         dns: {enable: false}
         proxies:
           - {name: "\(awkwardName)", type: socks5, server: 127.0.0.1, port: 9}
+        proxy-providers:
+          inline-provider:
+            type: inline
+            payload:
+              - {name: provider-node, type: socks5, server: 127.0.0.1, port: 9}
         proxy-groups:
-          - {name: Select, type: select, proxies: [DIRECT, "\(awkwardName)"]}
+          - {name: Select, type: select, proxies: [DIRECT, "\(awkwardName)"], use: [inline-provider]}
           - {name: Balance, type: load-balance, proxies: [DIRECT, "\(awkwardName)"], url: "http://127.0.0.1:9/", interval: 86400}
+        rule-providers:
+          inline-rules:
+            type: inline
+            behavior: domain
+            payload:
+              - example.com
         rules:
+          - RULE-SET,inline-rules,DIRECT
           - MATCH,Select
 
         """
