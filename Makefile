@@ -46,12 +46,13 @@ test: ## Unit and render tests, in seconds; FILTER=<regex>
 
 # The controller API has no version, so contract tests start the pinned core as this user,
 # with every proxy server and test URL on 127.0.0.1, and compare its responses with
-# Tests/Domains/MihomoTests/Fixtures/; RECORD=1 (only 1) rewrites them. Not part of make ci; CI runs it after make ci.
+# Tests/Domains/MihomoTests/Fixtures/; RECORD=1 (only 1) rewrites them. The app's client is
+# tested against the same core. Not part of make ci; CI runs it after make ci.
 .PHONY: test-core
-test-core: ## Contract tests against the pinned mihomo core; RECORD=1 re-records
+test-core: ## Contract and client tests against the pinned mihomo core; RECORD=1 re-records
 	core=$$(scripts/dev/fetch-runtime.sh) && $(COMMON) && \
 		MEW_CORE="$$core" MEW_CORE_VERSION="$$MIHOMO_VERSION" MEW_RECORD="$(if $(filter 1,$(RECORD)),1)" \
-		swift test --explicit-target-dependency-import-check error --filter MihomoContract
+		swift test --explicit-target-dependency-import-check error --filter 'MihomoContractTests|LiveMihomoClientTests'
 
 .PHONY: fmt
 fmt: ## Format Swift sources
