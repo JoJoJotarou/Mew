@@ -1,0 +1,1568 @@
+{
+  "body" : {
+    "providers" : {
+      "Auto" : {
+        "expectedStatus" : "*",
+        "name" : "Auto",
+        "proxies" : [
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109779-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109786-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114588-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123438-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109779-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109786-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114588-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123438-08:00"
+              }
+            ],
+            "id" : "e464c502-cfb1-4a2e-b4dd-e86d0097c401",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "ss-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Shadowsocks",
+            "udp" : false,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109755-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109785-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114567-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123449-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109755-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109785-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114567-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123449-08:00"
+              }
+            ],
+            "id" : "007ff5aa-9ff8-43d6-b108-cf21024943ce",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "vmess-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Vmess",
+            "udp" : false,
+            "uot" : true,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : true,
+                "history" : [
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.109808-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.109814-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.112779-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.114589-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.113391-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123475-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.109808-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.109814-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.112779-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.113391-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.114589-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123475-08:00"
+              }
+            ],
+            "id" : "7af3c2fe-53d7-429d-9aad-2f5c479b598d",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "DIRECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Direct",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          }
+        ],
+        "testUrl" : "http://127.0.0.1:55168/generate_204",
+        "type" : "Proxy",
+        "updatedAt" : "0001-01-01T00:00:00Z",
+        "vehicleType" : "Compatible"
+      },
+      "Balance" : {
+        "expectedStatus" : "*",
+        "name" : "Balance",
+        "proxies" : [
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109779-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109786-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114588-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123438-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109779-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109786-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114588-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123438-08:00"
+              }
+            ],
+            "id" : "e464c502-cfb1-4a2e-b4dd-e86d0097c401",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "ss-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Shadowsocks",
+            "udp" : false,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109755-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109785-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114567-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123449-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109755-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109785-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114567-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123449-08:00"
+              }
+            ],
+            "id" : "007ff5aa-9ff8-43d6-b108-cf21024943ce",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "vmess-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Vmess",
+            "udp" : false,
+            "uot" : true,
+            "xudp" : false
+          }
+        ],
+        "testUrl" : "http://127.0.0.1:55168/generate_204",
+        "type" : "Proxy",
+        "updatedAt" : "0001-01-01T00:00:00Z",
+        "vehicleType" : "Compatible"
+      },
+      "default" : {
+        "expectedStatus" : "*",
+        "name" : "default",
+        "proxies" : [
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : true,
+                "history" : [
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.109808-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.109814-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.112779-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.114589-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.113391-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123475-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.109808-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.109814-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.112779-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.113391-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.114589-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123475-08:00"
+              }
+            ],
+            "id" : "7af3c2fe-53d7-429d-9aad-2f5c479b598d",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "DIRECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Direct",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : true,
+            "dialer-proxy" : "",
+            "extra" : {
+
+            },
+            "history" : [
+
+            ],
+            "id" : "0d88a8d7-91a6-43a7-b2af-18f6dc48e6d3",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "REJECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Reject",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109779-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109786-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114588-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123438-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109779-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109786-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114588-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123438-08:00"
+              }
+            ],
+            "id" : "e464c502-cfb1-4a2e-b4dd-e86d0097c401",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "ss-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Shadowsocks",
+            "udp" : false,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109755-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109785-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114567-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123449-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109755-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109785-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114567-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123449-08:00"
+              }
+            ],
+            "id" : "007ff5aa-9ff8-43d6-b108-cf21024943ce",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "vmess-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Vmess",
+            "udp" : false,
+            "uot" : true,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109765-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.11456-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123486-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109765-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.11456-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123486-08:00"
+              }
+            ],
+            "id" : "9ce1ed20-db85-4a8c-857b-1b240f2b5967",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "trojan-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Trojan",
+            "udp" : false,
+            "uot" : true,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.115736-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:18.119916-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.115736-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:18.119916-08:00"
+              }
+            ],
+            "id" : "b41dd4c1-2965-4691-8841-78d487748c03",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "hysteria2-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Hysteria2",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : true,
+            "all" : [
+              "ss-node",
+              "vmess-node",
+              "trojan-node",
+              "hysteria2-node",
+              "Auto",
+              "Fallback",
+              "Balance",
+              "DIRECT",
+              "socks-node"
+            ],
+            "dialer-proxy" : "",
+            "emptyFallback" : "COMPATIBLE",
+            "extra" : {
+
+            },
+            "hidden" : false,
+            "history" : [
+
+            ],
+            "icon" : "",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "Select",
+            "now" : "ss-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "testUrl" : "",
+            "tfo" : false,
+            "type" : "Selector",
+            "udp" : false,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "all" : [
+              "ss-node",
+              "vmess-node",
+              "DIRECT"
+            ],
+            "dialer-proxy" : "",
+            "emptyFallback" : "COMPATIBLE",
+            "expectedStatus" : "*",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : true,
+                "history" : [
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.114598-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123474-08:00"
+                  }
+                ]
+              }
+            },
+            "fixed" : "",
+            "hidden" : false,
+            "history" : [
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.114598-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123474-08:00"
+              }
+            ],
+            "icon" : "",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "Auto",
+            "now" : "DIRECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "testUrl" : "http://127.0.0.1:55168/generate_204",
+            "tfo" : false,
+            "type" : "URLTest",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "all" : [
+              "trojan-node",
+              "DIRECT"
+            ],
+            "dialer-proxy" : "",
+            "emptyFallback" : "COMPATIBLE",
+            "expectedStatus" : "*",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : true,
+                "history" : [
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.114581-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.12344-08:00"
+                  }
+                ]
+              }
+            },
+            "fixed" : "",
+            "hidden" : false,
+            "history" : [
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.114581-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.12344-08:00"
+              }
+            ],
+            "icon" : "",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "Fallback",
+            "now" : "DIRECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "testUrl" : "http://127.0.0.1:55168/generate_204",
+            "tfo" : false,
+            "type" : "Fallback",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "all" : [
+              "ss-node",
+              "vmess-node"
+            ],
+            "dialer-proxy" : "",
+            "emptyFallback" : "COMPATIBLE",
+            "expectedStatus" : "*",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114558-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123464-08:00"
+                  }
+                ]
+              }
+            },
+            "hidden" : false,
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114558-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123464-08:00"
+              }
+            ],
+            "icon" : "",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "Balance",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "testUrl" : "http://127.0.0.1:55168/generate_204",
+            "tfo" : false,
+            "type" : "LoadBalance",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          }
+        ],
+        "testUrl" : "",
+        "type" : "Proxy",
+        "updatedAt" : "0001-01-01T00:00:00Z",
+        "vehicleType" : "Compatible"
+      },
+      "Fallback" : {
+        "expectedStatus" : "*",
+        "name" : "Fallback",
+        "proxies" : [
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109765-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.11456-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123486-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109765-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.11456-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123486-08:00"
+              }
+            ],
+            "id" : "9ce1ed20-db85-4a8c-857b-1b240f2b5967",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "trojan-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Trojan",
+            "udp" : false,
+            "uot" : true,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : true,
+                "history" : [
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.109808-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.109814-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.112779-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.114589-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.113391-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123475-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.109808-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.109814-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.112779-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.113391-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.114589-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123475-08:00"
+              }
+            ],
+            "id" : "7af3c2fe-53d7-429d-9aad-2f5c479b598d",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "DIRECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Direct",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          }
+        ],
+        "testUrl" : "http://127.0.0.1:55168/generate_204",
+        "type" : "Proxy",
+        "updatedAt" : "0001-01-01T00:00:00Z",
+        "vehicleType" : "Compatible"
+      },
+      "inline-provider" : {
+        "expectedStatus" : "*",
+        "name" : "inline-provider",
+        "proxies" : [
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114547-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123443-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114547-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123443-08:00"
+              }
+            ],
+            "id" : "4dead339-890f-4367-a21c-3cdd86657ea0",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "socks-node",
+            "provider-name" : "inline-provider",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Socks5",
+            "udp" : false,
+            "uot" : false,
+            "xudp" : false
+          }
+        ],
+        "testUrl" : "",
+        "type" : "Proxy",
+        "updatedAt" : "2026-12-06T10:54:16.106774-08:00",
+        "vehicleType" : "Inline"
+      },
+      "Select" : {
+        "expectedStatus" : "*",
+        "name" : "Select",
+        "proxies" : [
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109779-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109786-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114588-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123438-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109779-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109786-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114588-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123438-08:00"
+              }
+            ],
+            "id" : "e464c502-cfb1-4a2e-b4dd-e86d0097c401",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "ss-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Shadowsocks",
+            "udp" : false,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109755-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109785-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114567-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123449-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109755-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109785-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114567-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123449-08:00"
+              }
+            ],
+            "id" : "007ff5aa-9ff8-43d6-b108-cf21024943ce",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "vmess-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Vmess",
+            "udp" : false,
+            "uot" : true,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.109765-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.11456-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123486-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.109765-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.11456-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123486-08:00"
+              }
+            ],
+            "id" : "9ce1ed20-db85-4a8c-857b-1b240f2b5967",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "trojan-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Trojan",
+            "udp" : false,
+            "uot" : true,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.115736-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:18.119916-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.115736-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:18.119916-08:00"
+              }
+            ],
+            "id" : "b41dd4c1-2965-4691-8841-78d487748c03",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "hysteria2-node",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Hysteria2",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "all" : [
+              "ss-node",
+              "vmess-node",
+              "DIRECT"
+            ],
+            "dialer-proxy" : "",
+            "emptyFallback" : "COMPATIBLE",
+            "expectedStatus" : "*",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : true,
+                "history" : [
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.114598-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123474-08:00"
+                  }
+                ]
+              }
+            },
+            "fixed" : "",
+            "hidden" : false,
+            "history" : [
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.114598-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123474-08:00"
+              }
+            ],
+            "icon" : "",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "Auto",
+            "now" : "DIRECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "testUrl" : "http://127.0.0.1:55168/generate_204",
+            "tfo" : false,
+            "type" : "URLTest",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "all" : [
+              "trojan-node",
+              "DIRECT"
+            ],
+            "dialer-proxy" : "",
+            "emptyFallback" : "COMPATIBLE",
+            "expectedStatus" : "*",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : true,
+                "history" : [
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.114581-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.12344-08:00"
+                  }
+                ]
+              }
+            },
+            "fixed" : "",
+            "hidden" : false,
+            "history" : [
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.114581-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.12344-08:00"
+              }
+            ],
+            "icon" : "",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "Fallback",
+            "now" : "DIRECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "testUrl" : "http://127.0.0.1:55168/generate_204",
+            "tfo" : false,
+            "type" : "Fallback",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "all" : [
+              "ss-node",
+              "vmess-node"
+            ],
+            "dialer-proxy" : "",
+            "emptyFallback" : "COMPATIBLE",
+            "expectedStatus" : "*",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.114558-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123464-08:00"
+                  }
+                ]
+              }
+            },
+            "hidden" : false,
+            "history" : [
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.114558-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123464-08:00"
+              }
+            ],
+            "icon" : "",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "Balance",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "testUrl" : "http://127.0.0.1:55168/generate_204",
+            "tfo" : false,
+            "type" : "LoadBalance",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          },
+          {
+            "alive" : false,
+            "dialer-proxy" : "",
+            "extra" : {
+              "http://127.0.0.1:55168/generate_204" : {
+                "alive" : true,
+                "history" : [
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.109808-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.109814-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.112779-08:00"
+                  },
+                  {
+                    "delay" : 1,
+                    "time" : "2026-12-06T10:54:16.114589-08:00"
+                  }
+                ]
+              },
+              "http://127.0.0.1:55169/unreachable" : {
+                "alive" : false,
+                "history" : [
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:16.113391-08:00"
+                  },
+                  {
+                    "delay" : 0,
+                    "time" : "2026-12-06T10:54:17.123475-08:00"
+                  }
+                ]
+              }
+            },
+            "history" : [
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.109808-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.109814-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.112779-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:16.113391-08:00"
+              },
+              {
+                "delay" : 1,
+                "time" : "2026-12-06T10:54:16.114589-08:00"
+              },
+              {
+                "delay" : 0,
+                "time" : "2026-12-06T10:54:17.123475-08:00"
+              }
+            ],
+            "id" : "7af3c2fe-53d7-429d-9aad-2f5c479b598d",
+            "interface" : "",
+            "mptcp" : false,
+            "name" : "DIRECT",
+            "provider-name" : "",
+            "routing-mark" : 0,
+            "smux" : false,
+            "tfo" : false,
+            "type" : "Direct",
+            "udp" : true,
+            "uot" : false,
+            "xudp" : false
+          }
+        ],
+        "testUrl" : "https://www.gstatic.com/generate_204",
+        "type" : "Proxy",
+        "updatedAt" : "0001-01-01T00:00:00Z",
+        "vehicleType" : "Compatible"
+      }
+    }
+  },
+  "status" : 200
+}

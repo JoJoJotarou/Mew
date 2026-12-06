@@ -9,6 +9,7 @@ A macOS SwiftUI app. All code lives in the root Swift package (`Package.swift`, 
 | Command | Purpose |
 | --- | --- |
 | `make test` | unit and render tests (seconds); supports `FILTER=<regex>` |
+| `make test-core` | contract tests against the pinned mihomo core (not in `make ci`); `RECORD=1` re-records the fixtures |
 | `make lint` | all checks in [scripts/lint/checks/](scripts/lint/checks/) (format, APIs, layers, localization, docs/skills, shellcheck/actionlint) |
 | `make ci` | definition of done before finishing a task (`lint`, `test`, `lint-assets`, `build`, `smoke`) |
 | `make run` | build and launch debug app with logs in terminal |

@@ -1,0 +1,14 @@
+[
+  {
+    "payload" : "[TCP] 127.0.0.1:49270 --> 127.0.0.1:55168 match IPCIDR(127.0.0.0/8) using DIRECT",
+    "type" : "info"
+  },
+  {
+    "payload" : "[TCP] 127.0.0.1:49272 --> 127.0.0.1:55168 match IPCIDR(127.0.0.0/8) using DIRECT",
+    "type" : "info"
+  },
+  {
+    "payload" : "[TCP] 127.0.0.1:49274 --> 127.0.0.1:55168 match IPCIDR(127.0.0.0/8) using DIRECT",
+    "type" : "info"
+  }
+]
