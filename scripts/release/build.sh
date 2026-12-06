@@ -51,7 +51,7 @@ detach_dmg() {
         hdiutil detach -quiet "$mount" 2>/dev/null && mount="" && return 0
         sleep 2
     done
-    hdiutil detach -quiet -force "$mount" && mount=""
+    hdiutil detach -force "$mount" >/dev/null && mount=""
 }
 cleanup() {
     # rm -rf into a still-mounted read-only image only buries the real error.
@@ -147,9 +147,14 @@ notarize "$DMG"
 # Packaging can break the app inside while $APP stays valid: a Finder flag on the bundle,
 # for one, fails codesign --strict inside the DMG. So check the DMG as a user gets it:
 # mounted read-only, with its Applications link, and the app inside smoke-tested.
-mount=$tmp/mnt
-mkdir -p "$mount"
-hdiutil attach -quiet -nobrowse -readonly -noverify -mountpoint "$mount" "$DMG"
+mount_dir=$tmp/mnt
+mkdir -p "$mount_dir"
+# Not -quiet: it closes stderr as well, so a failed attach would say nothing. The device
+# table goes to /dev/null instead, keeping stdout for the paths printed at the end.
+hdiutil attach -nobrowse -readonly -noverify -mountpoint "$mount_dir" "$DMG" >/dev/null ||
+    die "cannot attach $DMG; see hdiutil's error above, then run: hdiutil info"
+# Set only once mounted, so cleanup never tries to detach an image that never attached.
+mount=$mount_dir
 [[ $(readlink "$mount/Applications") == /Applications ]] || die "$DMG has no Applications link"
 mounted_app="$mount/$APP_NAME.app"
 scripts/dev/smoke-test-app.sh "$mounted_app"
