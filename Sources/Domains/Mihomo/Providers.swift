@@ -12,15 +12,15 @@ public struct ProxyProvider: Equatable, Sendable, Decodable {
     public let name: String
     /// `Proxy` for a proxy provider.
     public let type: String
-    /// `Compatible`, `Inline` or `HTTP`, naming how the provider was configured.
+    /// `File`, `HTTP`, `Compatible` or `Inline`, naming how the provider was configured.
     public let vehicleType: String
     public let proxies: [ProxyNode]
     /// When the provider last loaded its nodes, as the string mihomo sent; the zero time
     /// (`0001-01-01T00:00:00Z`) for a provider that never fetched anything.
-    public let updatedAt: String?
+    public let updatedAt: String
 
     public init(
-        name: String, type: String, vehicleType: String, proxies: [ProxyNode], updatedAt: String?
+        name: String, type: String, vehicleType: String, proxies: [ProxyNode], updatedAt: String
     ) {
         self.name = name
         self.type = type
@@ -44,18 +44,18 @@ public struct RuleProvider: Equatable, Sendable, Decodable {
     public let name: String
     /// `Rule` for a rule provider.
     public let type: String
-    /// `Compatible`, `Inline` or `HTTP`, naming how the provider was configured.
+    /// `File`, `HTTP`, `Compatible` or `Inline`, naming how the provider was configured.
     public let vehicleType: String
-    /// `domain`, `ipcidr` or `classical`.
+    /// `Domain`, `IPCIDR` or `Classical`.
     public let behavior: String
     public let ruleCount: Int
     /// When the provider last loaded its rules, as the string mihomo sent; the zero time
     /// (`0001-01-01T00:00:00Z`) for a provider that never fetched anything.
-    public let updatedAt: String?
+    public let updatedAt: String
 
     public init(
         name: String, type: String, vehicleType: String, behavior: String, ruleCount: Int,
-        updatedAt: String?
+        updatedAt: String
     ) {
         self.name = name
         self.type = type

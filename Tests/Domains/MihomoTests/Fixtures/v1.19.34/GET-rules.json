@@ -4,7 +4,7 @@
       {
         "extra" : {
           "disabled" : false,
-          "hitAt" : "2026-12-06T10:54:18.123229-08:00",
+          "hitAt" : "2026-12-06T11:23:39.301934-08:00",
           "hitCount" : 1,
           "missAt" : "1969-12-31T16:00:00-08:00",
           "missCount" : 0
@@ -24,6 +24,20 @@
           "missCount" : 0
         },
         "index" : 1,
+        "payload" : "inline-rules",
+        "proxy" : "DIRECT",
+        "size" : -1,
+        "type" : "RuleSet"
+      },
+      {
+        "extra" : {
+          "disabled" : false,
+          "hitAt" : "1969-12-31T16:00:00-08:00",
+          "hitCount" : 0,
+          "missAt" : "1969-12-31T16:00:00-08:00",
+          "missCount" : 0
+        },
+        "index" : 2,
         "payload" : "",
         "proxy" : "Select",
         "size" : -1,

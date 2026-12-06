@@ -3,12 +3,12 @@ public struct ConnectionSnapshot: Equatable, Sendable, Decodable {
     /// Bytes downloaded and uploaded by every connection the core has seen.
     public let downloadTotal: Int
     public let uploadTotal: Int
-    /// Resident memory of the core in bytes, when it reports one.
-    public let memory: Int?
+    /// Resident memory of the core in bytes.
+    public let memory: Int
     /// The connections open right now.
     public let connections: [Connection]
 
-    public init(downloadTotal: Int, uploadTotal: Int, memory: Int?, connections: [Connection]) {
+    public init(downloadTotal: Int, uploadTotal: Int, memory: Int, connections: [Connection]) {
         self.downloadTotal = downloadTotal
         self.uploadTotal = uploadTotal
         self.memory = memory
@@ -19,7 +19,7 @@ public struct ConnectionSnapshot: Equatable, Sendable, Decodable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         downloadTotal = try container.decode(Int.self, forKey: .downloadTotal)
         uploadTotal = try container.decode(Int.self, forKey: .uploadTotal)
-        memory = try container.decodeIfPresent(Int.self, forKey: .memory)
+        memory = try container.decode(Int.self, forKey: .memory)
         // mihomo sends `"connections": null` rather than `[]` when nothing is open, so null
         // decodes as no connections. A missing key is still a malformed payload.
         guard container.contains(.connections) else {

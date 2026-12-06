@@ -15,11 +15,11 @@ public struct Rule: Equatable, Sendable, Decodable {
     /// The proxy or group the rule sends matches to.
     public let proxy: String
     /// The rule's position in the configuration; the core only sends it in `GET /rules`.
-    public let index: Int?
+    public let index: Int
     /// Hit statistics for this rule.
     public let extra: Extra
 
-    public init(type: String, payload: String, proxy: String, index: Int?, extra: Extra) {
+    public init(type: String, payload: String, proxy: String, index: Int, extra: Extra) {
         self.type = type
         self.payload = payload
         self.proxy = proxy

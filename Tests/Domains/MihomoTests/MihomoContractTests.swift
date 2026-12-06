@@ -38,7 +38,8 @@ struct MihomoContractTests {
     }
 
     /// Nodes of several protocols, all at a local port that hangs up so none connects; every
-    /// group type, and an inline provider. Local traffic goes DIRECT, the rest to Select.
+    /// group type, an inline proxy provider and an inline rule provider. Local traffic goes
+    /// DIRECT, the rest to Select.
     private static func configuration(controller: UInt16, mixed: UInt16, server: UInt16, hangUp: UInt16) -> String {
         let testURL = "http://127.0.0.1:\(server)/generate_204"
         return """
@@ -68,8 +69,17 @@ struct MihomoContractTests {
               - {name: Auto, type: url-test, proxies: [ss-node, vmess-node, DIRECT], url: "\(testURL)", interval: 86400}
               - {name: Fallback, type: fallback, proxies: [trojan-node, DIRECT], url: "\(testURL)", interval: 86400}
               - {name: Balance, type: load-balance, proxies: [ss-node, vmess-node], url: "\(testURL)", interval: 86400, strategy: consistent-hashing}
+            rule-providers:
+              inline-rules:
+                type: inline
+                behavior: domain
+                payload:
+                  - example.com
+                  - example.net
+                  - example.org
             rules:
               - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+              - RULE-SET,inline-rules,DIRECT
               - MATCH,Select
 
             """

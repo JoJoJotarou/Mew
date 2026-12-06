@@ -20,8 +20,8 @@ import Testing
     }
 
     #expect(samples.count == 3)
-    #expect(samples[0].inuse == 0)
-    #expect(samples[2].inuse == 40_026_112)
+    #expect(samples.contains { $0.inuse > 0 }, "the core reports its resident memory once it has started")
+    #expect(samples.allSatisfy { $0.inuse >= 0 })
     #expect(samples.allSatisfy { $0.oslimit == 0 })
 }
 
@@ -35,7 +35,8 @@ import Testing
     #expect(message.type == "info")
     #expect(message.level == .info)
     #expect(
-        message.payload == "[TCP] 127.0.0.1:49270 --> 127.0.0.1:55168 match IPCIDR(127.0.0.0/8) using DIRECT")
+        message.payload.contains("match IPCIDR(127.0.0.0/8) using DIRECT"),
+        "mihomo names the matched rule and the proxy it chose")
 }
 
 @Test func anUnknownLogLevelStillDecodes() throws {

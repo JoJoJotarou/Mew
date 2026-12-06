@@ -1,6 +1,6 @@
 /// mihomo's answer to `GET /proxies/{name}/delay`: the last test's latency in milliseconds.
 public struct ProxyDelay: Equatable, Sendable, Decodable {
-    /// Milliseconds; 0 when the test failed.
+    /// Milliseconds.
     public let delay: Int
 
     public init(delay: Int) {
@@ -8,6 +8,7 @@ public struct ProxyDelay: Equatable, Sendable, Decodable {
     }
 }
 
-/// mihomo's answer to `GET /group/{name}/delay`: each member's latency in milliseconds, by name.
+/// mihomo's answer to `GET /group/{name}/delay`: the latency in milliseconds of every member whose
+/// test succeeded, by name. A member whose test failed is not in the map.
 /// The body is that map itself, so it needs no type of its own.
 public typealias GroupDelays = [String: Int]

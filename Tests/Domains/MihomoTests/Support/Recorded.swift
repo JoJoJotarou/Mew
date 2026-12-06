@@ -29,8 +29,10 @@ enum Recorded {
         let tests = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let xcconfig = tests.appending(path: "../../../App/Configs/Runtime.xcconfig").standardized
         let text = try String(contentsOf: xcconfig, encoding: .utf8)
-        for line in text.split(separator: "\n") {
-            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: "=", maxSplits: 1).map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             if parts.count == 2, parts[0] == "MIHOMO_VERSION" {
                 return tests.appending(path: "Fixtures/\(parts[1])")
             }

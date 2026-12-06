@@ -32,6 +32,16 @@ import Testing
     #expect(node.history.allSatisfy { $0.delay == 0 }, "every test of an unreachable node fails")
 }
 
+@Test func decodesOneGroupAndOneNodeFromTheProxyEndpoints() throws {
+    let group = try JSONDecoder().decode(ProxyNode.self, from: Recorded.body("GET-proxies-Select"))
+    #expect(group.name == "Select")
+    #expect(group.type == "Selector")
+
+    let node = try JSONDecoder().decode(ProxyNode.self, from: Recorded.body("GET-proxies-ss-node"))
+    #expect(node.name == "ss-node")
+    #expect(node.type == "Shadowsocks")
+}
+
 @Test func missingProxiesKeyFailsInsteadOfReturningEmpty() {
     #expect(throws: DecodingError.self) {
         try JSONDecoder().decode(ProxySnapshot.self, from: Data("{}".utf8))

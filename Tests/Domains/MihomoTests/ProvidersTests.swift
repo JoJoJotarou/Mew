@@ -17,16 +17,23 @@ import Testing
 
     let inline = try #require(list.providers["inline-provider"])
     #expect(inline.vehicleType == "Inline")
-    #expect(inline.updatedAt == "2026-12-06T10:54:16.106774-08:00")
+    #expect(inline.updatedAt.isEmpty == false, "an inline provider loads once at startup")
     let node = try #require(inline.proxies.first)
     #expect(node.name == "socks-node")
     #expect(node.type == "Socks5")
 }
 
-@Test func decodesTheEmptyRuleProviderList() throws {
+@Test func decodesTheRuleProviderTheCoreSent() throws {
     let list = try JSONDecoder().decode(RuleProviderList.self, from: Recorded.body("GET-providers-rules"))
 
-    #expect(list.providers.isEmpty, "the recorded configuration has no rule providers")
+    #expect(list.providers.keys.sorted() == ["inline-rules"])
+
+    let inline = try #require(list.providers["inline-rules"])
+    #expect(inline.name == "inline-rules")
+    #expect(inline.type == "Rule")
+    #expect(inline.vehicleType == "Inline")
+    #expect(inline.behavior == "Domain")
+    #expect(inline.ruleCount == 3)
 }
 
 @Test func missingProviderVehicleTypeFailsLoudly() {

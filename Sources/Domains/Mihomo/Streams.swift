@@ -3,11 +3,11 @@ public struct TrafficSample: Equatable, Sendable, Decodable {
     /// Bytes per second since the previous message.
     public let up: Int
     public let down: Int
-    /// Bytes since the core started, when mihomo sends the running totals.
-    public let upTotal: Int?
-    public let downTotal: Int?
+    /// Bytes since the core started.
+    public let upTotal: Int
+    public let downTotal: Int
 
-    public init(up: Int, down: Int, upTotal: Int?, downTotal: Int?) {
+    public init(up: Int, down: Int, upTotal: Int, downTotal: Int) {
         self.up = up
         self.down = down
         self.upTotal = upTotal
@@ -19,7 +19,7 @@ public struct TrafficSample: Equatable, Sendable, Decodable {
 public struct MemorySample: Equatable, Sendable, Decodable {
     /// Resident memory in bytes.
     public let inuse: Int
-    /// mihomo's `oslimit`; 0 in every message recorded on macOS.
+    /// mihomo's `oslimit`; 0 on every platform.
     public let oslimit: Int
 
     public init(inuse: Int, oslimit: Int) {

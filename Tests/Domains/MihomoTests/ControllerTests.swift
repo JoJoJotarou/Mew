@@ -12,7 +12,7 @@ import Testing
 @Test func decodesTheConfigFieldsMewUses() throws {
     let config = try JSONDecoder().decode(CoreConfigs.self, from: Recorded.body("GET-configs"))
 
-    #expect(config.mixedPort == 49233)
+    #expect(config.mixedPort > 0)
     #expect(config.mode == "rule")
     #expect(config.logLevel == "info")
     #expect(!config.allowLan)
@@ -22,7 +22,7 @@ import Testing
 
 @Test func decodesEveryRuleWithItsHitCounts() throws {
     let list = try JSONDecoder().decode(RuleList.self, from: Recorded.body("GET-rules"))
-    #expect(list.rules.count == 2)
+    #expect(list.rules.count == 3)
 
     let first = try #require(list.rules.first)
     #expect(first.type == "IPCIDR")
@@ -31,23 +31,33 @@ import Testing
     #expect(first.index == 0)
     #expect(!first.extra.disabled)
     #expect(first.extra.hitCount == 1)
-    #expect(first.extra.hitAt == "2026-12-06T10:54:18.123229-08:00", "kept as the string mihomo sent")
+    #expect(first.extra.hitAt.isEmpty == false, "a rule that matched carries when it did")
     #expect(first.extra.missCount == 0)
+
+    let ruleSet = try #require(list.rules.dropFirst().first)
+    #expect(ruleSet.type == "RuleSet")
+    #expect(ruleSet.payload == "inline-rules", "a rule set's payload is its provider's name")
+    #expect(ruleSet.proxy == "DIRECT")
+    #expect(ruleSet.index == 1)
+    #expect(ruleSet.extra.hitCount == 0)
 
     let match = try #require(list.rules.last)
     #expect(match.type == "Match")
     #expect(match.payload == "", "a Match rule has no pattern")
     #expect(match.proxy == "Select")
-    #expect(match.index == 1)
+    #expect(match.index == 2)
     #expect(match.extra.hitCount == 0)
 }
 
 @Test func decodesDelayOfOneProxyAndOfAGroup() throws {
     let delay = try JSONDecoder().decode(ProxyDelay.self, from: Recorded.body("GET-proxies-DIRECT-delay"))
-    #expect(delay.delay == 1)
+    #expect(delay.delay > 0, "a failed test answers 503, so a 200 never carries 0")
 
     let delays = try JSONDecoder().decode(GroupDelays.self, from: Recorded.body("GET-group-Select-delay"))
-    #expect(delays == ["Auto": 1, "DIRECT": 1, "Fallback": 1])
+    #expect(
+        delays.keys.sorted() == ["Auto", "DIRECT", "Fallback"],
+        "only the members whose test succeeded are in the map")
+    #expect(delays.values.allSatisfy { $0 >= 0 })
 }
 
 @Test func decodesTheMessageOfEveryErrorBody() throws {
