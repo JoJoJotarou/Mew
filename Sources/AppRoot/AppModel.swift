@@ -1,5 +1,3 @@
-import Notes
-import NotesFeature
 import Observation
 import Platform
 import SettingsFeature
@@ -8,7 +6,6 @@ import SettingsFeature
 /// demand, and runs one-shot startup side effects in `start()` after launch finishes.
 @Observable
 public final class AppModel {
-    public let notes: NotesModel
     public let settings: SettingsModel
     public var updater: any UpdaterService { services.platform.updater }
 
@@ -17,7 +14,6 @@ public final class AppModel {
 
     public init(services: AppServices) {
         self.services = services
-        notes = NotesModel(service: services.noteService)
         settings = SettingsModel(platform: services.platform)
     }
 
@@ -29,8 +25,4 @@ public final class AppModel {
         services.platform.updater.start()
     }
 
-    /// Factory for scenes that need independent per-window state instead of sharing `notes`.
-    public func makeNotesModel() -> NotesModel {
-        NotesModel(service: services.noteService)
-    }
 }

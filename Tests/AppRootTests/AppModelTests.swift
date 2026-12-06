@@ -1,6 +1,4 @@
 import AppRoot
-import Notes
-import NotesFeature
 import Platform
 import SettingsFeature
 import Testing
@@ -37,15 +35,4 @@ struct AppModelTests {
         #expect(updater.startCount == 1)
     }
 
-    @Test func makeNotesModelCreatesIndependentWindowState() async {
-        let model = AppModel(services: AppServices.mock(noteService: MockNoteService(text: "Saved note")))
-        await model.notes.load()
-
-        let windowModel = model.makeNotesModel()
-        await windowModel.load()
-        windowModel.text = "Edited in another window"
-
-        #expect(model.notes.text == "Saved note")
-        #expect(windowModel.text == "Edited in another window")
-    }
 }
