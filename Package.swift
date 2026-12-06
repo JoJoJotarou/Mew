@@ -22,7 +22,8 @@ let package = Package(
         // The one product the Xcode app target links: every module MainApp imports. A new
         // domain's targets join it here, so the Xcode project never changes.
         .library(
-            name: "AppModules", targets: ["AppRoot", "Mihomo", "Platform", "PlatformLive", "Profiles", "ProfilesLive"]),
+            name: "AppModules",
+            targets: ["AppRoot", "Mihomo", "MihomoLive", "Platform", "PlatformLive", "Profiles", "ProfilesLive"]),
         // A domain on its own, for an extension or widget that must not link the app.
         .library(name: "PlatformDomain", targets: ["Platform", "PlatformLive"]),
     ],
@@ -56,6 +57,12 @@ let package = Package(
         .target(
             name: "Mihomo",
             path: "Sources/Domains/Mihomo",
+            swiftSettings: common
+        ),
+        .target(
+            name: "MihomoLive",
+            dependencies: ["Mihomo"],
+            path: "Sources/Domains/MihomoLive",
             swiftSettings: common
         ),
         .target(
@@ -97,7 +104,7 @@ let package = Package(
         // against the pinned one (Tests/AGENTS.md).
         .testTarget(
             name: "MihomoTests",
-            dependencies: ["Mihomo"],
+            dependencies: ["Mihomo", "MihomoLive"],
             path: "Tests/Domains/MihomoTests",
             // Tests read the fixtures through #filePath, where RECORD=1 writes them.
             exclude: ["Fixtures"],
