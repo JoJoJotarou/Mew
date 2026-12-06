@@ -1,0 +1,77 @@
+{
+  "body" : {
+    "allow-lan" : false,
+    "authentication" : null,
+    "bind-address" : "127.0.0.1",
+    "disable-keep-alive" : false,
+    "etag-support" : true,
+    "find-process-mode" : "off",
+    "geo-auto-update" : false,
+    "geo-update-interval" : 24,
+    "geodata-loader" : "memconservative",
+    "geodata-mode" : false,
+    "geosite-matcher" : "succinct",
+    "geox-url" : {
+      "asn" : "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb",
+      "geo-ip" : "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
+      "geo-site" : "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
+      "mmdb" : "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb"
+    },
+    "global-ua" : "clash.meta/v1.19.34",
+    "inbound-mptcp" : false,
+    "inbound-tfo" : false,
+    "interface-name" : "",
+    "ipv6" : false,
+    "keep-alive-idle" : 0,
+    "keep-alive-interval" : 0,
+    "lan-allowed-ips" : [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "lan-disallowed-ips" : null,
+    "log-level" : "info",
+    "mixed-port" : 49233,
+    "mode" : "rule",
+    "port" : 0,
+    "redir-port" : 0,
+    "routing-mark" : 0,
+    "skip-auth-prefixes" : null,
+    "sniffing" : false,
+    "socks-port" : 0,
+    "ss-config" : "",
+    "tcp-concurrent" : false,
+    "tproxy-port" : 0,
+    "tuic-server" : {
+      "certificate" : "",
+      "ech-key" : "",
+      "enable" : false,
+      "listen" : "",
+      "mux-option" : {
+        "brutal" : {
+          "enabled" : false
+        }
+      },
+      "private-key" : ""
+    },
+    "tun" : {
+      "auto-detect-interface" : true,
+      "auto-route" : true,
+      "device" : "",
+      "dns-hijack" : [
+        "0.0.0.0:53"
+      ],
+      "dns-mode" : "",
+      "enable" : false,
+      "file-descriptor" : 0,
+      "inet4-address" : [
+        "198.18.0.1/30"
+      ],
+      "processors-per-channel" : 1,
+      "recvmsgx" : true,
+      "stack" : "Mips"
+    },
+    "unified-delay" : false,
+    "vmess-config" : ""
+  },
+  "status" : 200
+}

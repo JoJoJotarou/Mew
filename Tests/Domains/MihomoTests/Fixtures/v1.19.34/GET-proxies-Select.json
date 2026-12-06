@@ -1,0 +1,40 @@
+{
+  "body" : {
+    "alive" : true,
+    "all" : [
+      "ss-node",
+      "vmess-node",
+      "trojan-node",
+      "hysteria2-node",
+      "Auto",
+      "Fallback",
+      "Balance",
+      "DIRECT",
+      "socks-node"
+    ],
+    "dialer-proxy" : "",
+    "emptyFallback" : "COMPATIBLE",
+    "extra" : {
+
+    },
+    "hidden" : false,
+    "history" : [
+
+    ],
+    "icon" : "",
+    "interface" : "",
+    "mptcp" : false,
+    "name" : "Select",
+    "now" : "ss-node",
+    "provider-name" : "",
+    "routing-mark" : 0,
+    "smux" : false,
+    "testUrl" : "",
+    "tfo" : false,
+    "type" : "Selector",
+    "udp" : false,
+    "uot" : false,
+    "xudp" : false
+  },
+  "status" : 200
+}

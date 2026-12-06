@@ -1,0 +1,6 @@
+{
+  "body" : {
+    "message" : "get delay: all proxies timeout"
+  },
+  "status" : 504
+}

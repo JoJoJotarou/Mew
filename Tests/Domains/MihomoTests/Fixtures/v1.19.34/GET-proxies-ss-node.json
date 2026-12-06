@@ -1,0 +1,65 @@
+{
+  "body" : {
+    "alive" : false,
+    "dialer-proxy" : "",
+    "extra" : {
+      "http://127.0.0.1:55168/generate_204" : {
+        "alive" : false,
+        "history" : [
+          {
+            "delay" : 0,
+            "time" : "2026-12-06T10:54:16.109779-08:00"
+          },
+          {
+            "delay" : 0,
+            "time" : "2026-12-06T10:54:16.109786-08:00"
+          },
+          {
+            "delay" : 0,
+            "time" : "2026-12-06T10:54:16.114588-08:00"
+          }
+        ]
+      },
+      "http://127.0.0.1:55169/unreachable" : {
+        "alive" : false,
+        "history" : [
+          {
+            "delay" : 0,
+            "time" : "2026-12-06T10:54:17.123438-08:00"
+          }
+        ]
+      }
+    },
+    "history" : [
+      {
+        "delay" : 0,
+        "time" : "2026-12-06T10:54:16.109779-08:00"
+      },
+      {
+        "delay" : 0,
+        "time" : "2026-12-06T10:54:16.109786-08:00"
+      },
+      {
+        "delay" : 0,
+        "time" : "2026-12-06T10:54:16.114588-08:00"
+      },
+      {
+        "delay" : 0,
+        "time" : "2026-12-06T10:54:17.123438-08:00"
+      }
+    ],
+    "id" : "e464c502-cfb1-4a2e-b4dd-e86d0097c401",
+    "interface" : "",
+    "mptcp" : false,
+    "name" : "ss-node",
+    "provider-name" : "",
+    "routing-mark" : 0,
+    "smux" : false,
+    "tfo" : false,
+    "type" : "Shadowsocks",
+    "udp" : false,
+    "uot" : false,
+    "xudp" : false
+  },
+  "status" : 200
+}

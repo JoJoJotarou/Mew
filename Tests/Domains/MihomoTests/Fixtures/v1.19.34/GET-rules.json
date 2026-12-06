@@ -1,0 +1,35 @@
+{
+  "body" : {
+    "rules" : [
+      {
+        "extra" : {
+          "disabled" : false,
+          "hitAt" : "2026-12-06T10:54:18.123229-08:00",
+          "hitCount" : 1,
+          "missAt" : "1969-12-31T16:00:00-08:00",
+          "missCount" : 0
+        },
+        "index" : 0,
+        "payload" : "127.0.0.0/8",
+        "proxy" : "DIRECT",
+        "size" : -1,
+        "type" : "IPCIDR"
+      },
+      {
+        "extra" : {
+          "disabled" : false,
+          "hitAt" : "1969-12-31T16:00:00-08:00",
+          "hitCount" : 0,
+          "missAt" : "1969-12-31T16:00:00-08:00",
+          "missCount" : 0
+        },
+        "index" : 1,
+        "payload" : "",
+        "proxy" : "Select",
+        "size" : -1,
+        "type" : "Match"
+      }
+    ]
+  },
+  "status" : 200
+}

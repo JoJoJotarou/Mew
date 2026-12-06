@@ -1,0 +1,8 @@
+{
+  "body" : {
+    "Auto" : 1,
+    "DIRECT" : 1,
+    "Fallback" : 1
+  },
+  "status" : 200
+}

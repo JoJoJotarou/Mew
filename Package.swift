@@ -64,6 +64,15 @@ let package = Package(
             path: "Tests/Domains/PlatformTests",
             swiftSettings: common
         ),
+        // Starts no core under `make test`; `make test-core` runs its contract tests
+        // against the pinned one (Tests/AGENTS.md).
+        .testTarget(
+            name: "MihomoTests",
+            path: "Tests/Domains/MihomoTests",
+            // Tests read the fixtures through #filePath, where RECORD=1 writes them.
+            exclude: ["Fixtures"],
+            swiftSettings: common
+        ),
         .testTarget(
             name: "SettingsFeatureTests",
             dependencies: [
