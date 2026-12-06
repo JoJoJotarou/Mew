@@ -4,7 +4,7 @@ Rules for GitHub Actions workflows and repository templates. Supplements [AGENTS
 
 | File | Runs |
 | --- | --- |
-| `workflows/ci.yml` | PRs: `make ci`, `make test-ui`, per-arch ad-hoc release builds (`arm64`/`x86_64`) on `macos-26`; `shellcheck` + `actionlint` on Linux |
+| `workflows/ci.yml` | PRs: `make ci`, `make test-core`, `make test-ui`, per-arch ad-hoc release builds (`arm64`/`x86_64`) on `macos-26`; `shellcheck` + `actionlint` on Linux |
 | `workflows/pr-title.yml` | PRs: validates Conventional Commit title (used as squash commit) |
 | `workflows/release.yml` | manual `workflow_dispatch`: `prepare` computes version/notes, parallel per-arch signed/notarized `build` jobs, `publish` drafts the GitHub Release |
 | `dependabot.yml` | SwiftPM security updates and weekly pinned-action bumps |
