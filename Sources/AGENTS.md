@@ -17,6 +17,7 @@ rationale in [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 - Create `DesignSystem/` (shared UI tokens/components, no domain) or `Kits/<Name>/` (app-agnostic wrappers) only when first needed.
 - Always scaffold features with `make feature NAME=<Name> CORES="..."` — never by hand. Do not name modules after SwiftUI types (`Settings`, `App`).
 - Add each new domain's Core + Live targets to `AppModules` (for `MainApp`) and optionally export a `<Domain>Domain` product in `Package.swift` for future widgets/extensions.
+- Mew's domains are `Mihomo`, `Profiles`, `Runtime` and `Helper` ([map](../docs/ARCHITECTURE.md#mews-modules)); place new code in one of them before proposing another. Each third-party package has one door: Sparkle in `PlatformLive`, Yams in `Profiles`. The root helper, `NetworkHelper`, is an executable target that depends on `Helper` alone.
 - Only `App/Application/MainApp.swift` instantiates Live services. Cross-feature actions pass closures from `AppRoot` or open windows by id (`openWindow`).
 
 ## Concurrency, state & services
