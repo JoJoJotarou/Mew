@@ -89,6 +89,7 @@ struct SubscriptionUpdaterTests {
         #expect(updated.serverUpdateInterval == TimeInterval(12 * 3_600))
         #expect(updated.lastFailure == nil)
         #expect(sandbox.server.lastRequest("/sub")?.value(forHTTPHeaderField: "User-Agent") == "clash.meta/test")
+        #expect(sandbox.server.timeouts == [[20, 60]])
     }
 
     @Test func followsARedirectToHTTPS() async throws {
@@ -217,6 +218,19 @@ struct ProfileStoreTests {
         try store.saveSubscriptions([Subscription(id: "new", name: "New", url: URL(string: "https://n.example")!)])
         #expect(try reader.readToEnd() == old)
         #expect(try store.loadSubscriptions().map(\.id) == ["new"])
+    }
+
+    /// An id names a folder: it cannot leave `profiles/`, nor share a folder with another id on
+    /// a volume that ignores case.
+    @Test func refusesIDsThatEscapeOrShareAFolder() throws {
+        #expect(throws: ProfileStoreError.invalidID("../x")) { try sandbox.store.subscriptionText(id: "../x") }
+        let url = URL(string: "https://a.example/sub")!
+        #expect(throws: ProfileStoreError.duplicateID("ABC")) {
+            try sandbox.store.saveSubscriptions([
+                Subscription(id: "abc", name: "One", url: url), Subscription(id: "ABC", name: "Two", url: url),
+            ])
+        }
+        #expect(try sandbox.store.loadSubscriptions().isEmpty)
     }
 
     @Test func throwsOnACorruptFileButStartsEmptyWithoutOne() throws {

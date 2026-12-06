@@ -37,6 +37,11 @@ private let headerCases: [HeaderCase] = [
         usage: SubscriptionUsage(download: 7),
         updateInterval: nil),
     HeaderCase(
+        testDescription: "a hexadecimal float reads as missing",
+        headers: ["subscription-userinfo": "total=10; expire=0x1p3; upload=inf; download=nan"],
+        usage: SubscriptionUsage(total: 10),
+        updateInterval: nil),
+    HeaderCase(
         testDescription: "expire 0 is no expiry",
         headers: ["subscription-userinfo": "total=10; expire=0"],
         usage: SubscriptionUsage(total: 10),
@@ -91,16 +96,26 @@ struct SubscriptionTests {
     }
 
     /// Retries start at 5 minutes and triple, up to the update interval or 6 hours.
-    @Test(arguments: [
-        (24 * hour, [5, 15, 45, 135, 360, 360] as [TimeInterval]),
-        (1 * hour, [5, 15, 45, 60, 60, 60]),
-    ])
+    @Test(
+        arguments: [
+            (24 * hour, [5, 15, 45, 135, 360, 360]),
+            (1 * hour, [5, 15, 45, 60, 60, 60]),
+            // An hour at least, however short the interval set.
+            (0, [5, 15, 45, 60, 60, 60]),
+            (-hour, [5, 15, 45, 60, 60, 60]),
+        ] as [(TimeInterval, [TimeInterval])])
     func backsOffAfterFailures(interval: TimeInterval, minutes: [TimeInterval]) {
         let delays = (1...minutes.count).map { failures in
             subscription(updateInterval: interval, failures: failures).nextUpdate(now: epoch)
                 .timeIntervalSince(epoch)
         }
         #expect(delays == minutes.map { $0 * minute })
+    }
+
+    /// A hand-edited count cannot stall the computation.
+    @Test(.timeLimit(.minutes(1)))
+    func theLongestRunOfFailuresWaitsSixHours() {
+        #expect(subscription(failures: Int.max).retryDelay == 6 * hour)
     }
 
     @Test func updatesOnTheIntervalAfterASuccess() {
@@ -115,6 +130,10 @@ struct SubscriptionTests {
             subscription(serverUpdateInterval: 6 * hour, lastUpdated: updated).nextUpdate(now: epoch)
                 == updated.addingTimeInterval(6 * hour))
         #expect(subscription(lastUpdated: updated).nextUpdate(now: epoch) == updated.addingTimeInterval(24 * hour))
+        // At most one update an hour.
+        #expect(
+            subscription(updateInterval: 0, lastUpdated: updated).nextUpdate(now: epoch)
+                == updated.addingTimeInterval(hour))
         // A clock moved back counts from now rather than waiting out the gap.
         let earlier = epoch.addingTimeInterval(-48 * hour)
         #expect(subscription(lastUpdated: epoch).nextUpdate(now: earlier) == earlier.addingTimeInterval(24 * hour))

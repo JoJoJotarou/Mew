@@ -41,6 +41,7 @@ public struct SubscriptionUpdater: Sendable {
             updated.consecutiveFailures += 1
             return updated
         }
+        if Task.isCancelled { return subscription }
         try store.saveSubscriptionText(download.text, id: subscription.id)
         updated.lastUpdated = now()
         updated.usage = download.headers.usage

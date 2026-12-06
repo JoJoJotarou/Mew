@@ -108,7 +108,10 @@ public struct SubscriptionHeaders: Sendable, Equatable {
     private static func count(_ text: Substring) -> Int64? {
         let text = text.trimmingCharacters(in: .whitespaces)
         if let number = Int64(text) { return number >= 0 ? number : nil }
-        guard let number = Double(text), number.isFinite, number >= 0, number < 9.2e18 else { return nil }
+        // Double alone also reads hexadecimal (0x1p3), infinity and NaN.
+        guard text.allSatisfy({ $0.isASCII && ($0.isNumber || ".eE+-".contains($0)) }),
+            let number = Double(text), number.isFinite, number >= 0, number < 9.2e18
+        else { return nil }
         return Int64(number)
     }
 }
@@ -117,19 +120,26 @@ extension Subscription {
     public static let defaultUpdateInterval: TimeInterval = 24 * 3_600
     public static let firstRetryDelay: TimeInterval = 5 * 60
     public static let longestRetryDelay: TimeInterval = 6 * 3_600
+    public static let shortestUpdateInterval: TimeInterval = 3_600
 
+    /// The user's interval, else the server's, else a day; at most one update an hour,
+    /// whatever was set.
     public var effectiveUpdateInterval: TimeInterval {
-        updateInterval ?? serverUpdateInterval ?? Self.defaultUpdateInterval
+        max(updateInterval ?? serverUpdateInterval ?? Self.defaultUpdateInterval, Self.shortestUpdateInterval)
     }
 
     /// How long after the last failure the next attempt waits: 5 minutes, tripled for each
-    /// failure in a row, never past the update interval or 6 hours. Nil after a success.
+    /// failure in a row, never past the update interval or 6 hours, nor under 5 minutes.
+    /// Nil after a success.
     public var retryDelay: TimeInterval? {
         guard lastFailure != nil else { return nil }
-        let ceiling = min(effectiveUpdateInterval, Self.longestRetryDelay)
+        let ceiling = max(min(effectiveUpdateInterval, Self.longestRetryDelay), Self.firstRetryDelay)
         var delay = Self.firstRetryDelay
-        for _ in 1..<max(consecutiveFailures, 1) where delay < ceiling {
+        // Stops at the ceiling, however large the count.
+        var failures = 1
+        while failures < consecutiveFailures, delay < ceiling {
             delay *= 3
+            failures += 1
         }
         return min(delay, ceiling)
     }

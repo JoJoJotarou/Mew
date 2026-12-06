@@ -43,13 +43,23 @@ final class StubServer: Sendable {
         return stream
     }
 
+    /// Every configuration handed out, as the downloader went on to set it up. A session
+    /// copies its configuration, so the downloader's settings show here.
+    private let handedOut = OSAllocatedUnfairLock(uncheckedState: [URLSessionConfiguration]())
+
     /// A session configuration whose requests the stub answers.
     var configuration: @Sendable () -> URLSessionConfiguration {
-        {
+        { [handedOut] in
             let configuration = URLSessionConfiguration.ephemeral
             configuration.protocolClasses = [StubProtocol.self]
+            handedOut.withLockUnchecked { $0.append(configuration) }
             return configuration
         }
+    }
+
+    /// The request and resource timeouts of each configuration handed out.
+    var timeouts: [[TimeInterval]] {
+        handedOut.withLockUnchecked { $0.map { [$0.timeoutIntervalForRequest, $0.timeoutIntervalForResource] } }
     }
 
     deinit {

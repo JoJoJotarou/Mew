@@ -29,7 +29,13 @@ public struct ProfileStore: Sendable {
         }
     }
 
+    /// Ids name folders, and the default APFS volume ignores case, so two ids that differ
+    /// only in case would share one.
     public func saveSubscriptions(_ subscriptions: [Subscription]) throws(ProfileStoreError) {
+        var folders = Set<String>()
+        for subscription in subscriptions where !folders.insert(subscription.id.lowercased()).inserted {
+            throw .duplicateID(subscription.id)
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let data: Data
@@ -74,6 +80,8 @@ public struct ProfileStore: Sendable {
 public enum ProfileStoreError: Error, Equatable {
     /// A record whose id is not a safe folder name, as a hand-edited file may hold.
     case invalidID(String)
+    /// Two records whose ids differ at most in case.
+    case duplicateID(String)
     case unreadable(path: String, problem: String)
     /// The file reads but does not decode.
     case corrupt(path: String, problem: String)
