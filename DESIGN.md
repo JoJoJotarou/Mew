@@ -11,7 +11,8 @@ How Mew looks and behaves on screen, for whoever builds or changes its UI.
 
 The section order follows the [DESIGN.md format](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md);
 values sit in tables instead of YAML tokens, because macOS colors change with the appearance and
-the person's accent color, which CSS-style tokens cannot express.
+the person's accent color, which CSS-style tokens cannot express. The code holding them is
+`Sources/DesignSystem/`; change a value in both places in one change.
 
 ## Overview
 
@@ -81,7 +82,7 @@ area on top: status, where traffic exits, speeds and a traffic chart.
   default, ensure it at least provides a higher contrast color scheme when the system setting
   Increase Contrast is turned on." ([Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility))
 - Put white text on an accent fill, like macOS's own selected controls, and switch to `#1D1D1F`
-  when white falls below 3:1 on the person's accent (yellow, light green).
+  when white falls below 3:1 on the person's accent (yellow, orange, green).
 - Color the ↑ and ↓ glyphs and chart marks with upload and download, never the numbers; numbers
   stay in a label color.
 - Never let color alone carry a state: a delay shows its number, a warning has a glyph or words,
