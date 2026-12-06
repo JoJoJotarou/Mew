@@ -83,7 +83,7 @@ public enum OverrideReason: Sendable, Equatable {
     case providerCache
 }
 
-public enum ProfileComposerError: Error, Equatable {
+public enum ProfileComposerError: Error, Equatable, Codable {
     /// The subscription does not parse as YAML. Carries the parser's problem, never the text.
     case notYAML(problem: String, line: Int?)
     case rootNotMapping
