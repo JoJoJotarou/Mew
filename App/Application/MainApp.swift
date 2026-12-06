@@ -1,6 +1,4 @@
 import AppRoot
-import Notes
-import NotesLive
 import Platform
 import PlatformLive
 import SwiftUI
@@ -34,7 +32,6 @@ private func makeServices() -> AppServices {
             updater: LiveUpdaterService(),
             preferences: LivePreferencesStore(),
             appearance: LiveAppearanceService()
-        ),
-        noteService: LiveNoteService()
+        )
     )
 }

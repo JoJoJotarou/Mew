@@ -1,4 +1,3 @@
-import Notes
 import Platform
 
 /// All services injected from the app's composition root (`MainApp`). Group services by
@@ -6,19 +5,16 @@ import Platform
 @MainActor
 public struct AppServices {
     public let platform: PlatformServices
-    public let noteService: any NoteService
 
-    public init(platform: PlatformServices, noteService: any NoteService) {
+    public init(platform: PlatformServices) {
         self.platform = platform
-        self.noteService = noteService
     }
 
     #if DEBUG
         public static func mock(
-            platform: PlatformServices = .mock(),
-            noteService: any NoteService = MockNoteService()
+            platform: PlatformServices = .mock()
         ) -> Self {
-            Self(platform: platform, noteService: noteService)
+            Self(platform: platform)
         }
     #endif
 }

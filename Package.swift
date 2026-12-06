@@ -21,10 +21,9 @@ let package = Package(
     products: [
         // The one product the Xcode app target links: every module MainApp imports. A new
         // domain's targets join it here, so the Xcode project never changes.
-        .library(name: "AppModules", targets: ["AppRoot", "Notes", "NotesLive", "Platform", "PlatformLive"]),
+        .library(name: "AppModules", targets: ["AppRoot", "Platform", "PlatformLive"]),
         // A domain on its own, for an extension or widget that must not link the app.
         .library(name: "PlatformDomain", targets: ["Platform", "PlatformLive"]),
-        .library(name: "NotesDomain", targets: ["Notes", "NotesLive"]),
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0")
@@ -32,14 +31,7 @@ let package = Package(
     targets: [
         .target(
             name: "AppRoot",
-            dependencies: ["NotesFeature", "SettingsFeature", "Notes", "Platform"],
-            swiftSettings: ui
-        ),
-        .target(
-            name: "NotesFeature",
-            dependencies: ["Notes"],
-            path: "Sources/Features/Notes",
-            resources: [.process("Resources")],
+            dependencies: ["SettingsFeature", "Platform"],
             swiftSettings: ui
         ),
         .target(
@@ -48,17 +40,6 @@ let package = Package(
             path: "Sources/Features/Settings",
             resources: [.process("Resources")],
             swiftSettings: ui
-        ),
-        .target(
-            name: "Notes",
-            path: "Sources/Domains/Notes",
-            swiftSettings: common
-        ),
-        .target(
-            name: "NotesLive",
-            dependencies: ["Notes"],
-            path: "Sources/Domains/NotesLive",
-            swiftSettings: common
         ),
         .target(
             name: "Platform",
@@ -78,26 +59,10 @@ let package = Package(
             swiftSettings: ui
         ),
         .testTarget(
-            name: "NotesTests",
-            dependencies: ["Notes", "NotesLive"],
-            path: "Tests/Domains/NotesTests",
-            swiftSettings: common
-        ),
-        .testTarget(
             name: "PlatformTests",
             dependencies: ["Platform", "PlatformLive"],
             path: "Tests/Domains/PlatformTests",
             swiftSettings: common
-        ),
-        .testTarget(
-            name: "NotesFeatureTests",
-            dependencies: [
-                "NotesFeature",
-                "Notes",
-                "RenderSupport",
-            ],
-            path: "Tests/Features/NotesTests",
-            swiftSettings: ui
         ),
         .testTarget(
             name: "SettingsFeatureTests",
@@ -113,8 +78,6 @@ let package = Package(
             name: "AppRootTests",
             dependencies: [
                 "AppRoot",
-                "Notes",
-                "NotesFeature",
                 "Platform",
                 "SettingsFeature",
             ],

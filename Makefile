@@ -36,7 +36,7 @@ run: ## Build and run the debug app; ARGS="..."
 
 # The view render tests write .build/renders/; clear the last run's on an unfiltered
 # run, so a removed test leaves no image behind. FILTER narrows the run to the suites
-# its regex matches (`make test FILTER=Notes`) and keeps existing renders. The import
+# its regex matches (`make test FILTER=Settings`) and keeps existing renders. The import
 # check fails on an import of a module the target does not declare, as Package.swift's
 # dependencies would otherwise be enforced only by build order.
 .PHONY: test
