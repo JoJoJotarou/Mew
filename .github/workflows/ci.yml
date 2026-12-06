@@ -48,6 +48,9 @@ jobs:
           key: spm-quality-macos-26-${{ hashFiles('**/Package.resolved') }}
           restore-keys: spm-quality-macos-26-
       - run: make ci
+      # The pinned core, run as this user with everything on 127.0.0.1: its answers against the
+      # recorded fixtures. fetch-runtime.sh checks the download against Runtime.xcconfig.
+      - run: make test-core
       # The views as this runner draws them, for the reviewer of a PR that changes one.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
