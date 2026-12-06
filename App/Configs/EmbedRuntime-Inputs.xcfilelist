@@ -1,0 +1,6 @@
+$(SRCROOT)/../scripts/dev/embed-runtime.sh
+$(SRCROOT)/Configs/Mihomo.entitlements
+$(SRCROOT)/../.build/runtime/mihomo-$(MIHOMO_VERSION)/$(ARCHS)/mihomo
+$(SRCROOT)/../.build/runtime/geo-$(GEO_COMMIT)/geoip.metadb
+$(SRCROOT)/../.build/runtime/geo-$(GEO_COMMIT)/GeoSite.dat
+$(SRCROOT)/../.build/runtime/geo-$(GEO_COMMIT)/GeoIP.dat

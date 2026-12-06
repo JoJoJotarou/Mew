@@ -7,6 +7,8 @@ source "$(dirname "$0")/../common.sh"
 
 [[ $# -eq 0 ]] || die "usage: build-debug-app.sh (takes no arguments)"
 
+# The Embed Runtime phase copies the pinned core and GEO data from .build/runtime/.
+scripts/dev/fetch-runtime.sh "$(uname -m)" >/dev/null
 log "xcodebuild Debug ($VERSION build $BUILD_NUMBER)"
 xcodebuild build -quiet -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME_NAME" \
     -derivedDataPath "$DERIVED_DATA" -configuration Debug \

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke-tests a built .app (default: the debug build): signature, Info.plist,
-# package resource bundles, compiled assets, then launches it and checks it stays alive
-# through startup.
+# package resource bundles, compiled assets, the bundled mihomo core, then launches it
+# and checks it stays alive through startup.
 # A missing resource bundle crashes the first render through Bundle.module.
 
 source "$(dirname "$0")/../common.sh"
@@ -21,6 +21,14 @@ done
 for asset in Assets.car AppIcon.icns; do
     [[ -f "$app/Contents/Resources/$asset" ]] || die "$app has no $asset"
 done
+
+# The bundled core: present, validly signed on its own, and the pinned version.
+core="$app/Contents/Helpers/mihomo"
+[[ -x $core ]] || die "$app has no Contents/Helpers/mihomo; see the Embed Runtime phase in the build output"
+codesign --verify --strict "$core"
+core_version=$("$core" -v) || die "$core -v failed"
+[[ $core_version == *" $MIHOMO_VERSION "* ]] ||
+    die "$core reports '$core_version', not $MIHOMO_VERSION as App/Configs/Runtime.xcconfig pins"
 
 output=$(mktemp)
 # Debug smoke tests run under UI_TESTING=1 so they use mocks and never touch user data
