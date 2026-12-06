@@ -168,7 +168,7 @@ struct MenuBarViewRenderTests {
                         )
                     }
                     .frame(width: PanelMetrics.width, height: PanelMetrics.heroHeight)
-                    .background(PanelBackground(material: model.material))
+                    .background(PanelBackground(material: model.material, systemMaterial: model.systemMaterial))
                     .environment(\.colorScheme, isDark ? .dark : .light)
 
                     let bitmap = try rasterize(
@@ -712,7 +712,7 @@ struct MenuBarViewRenderTests {
         }
         .padding(.vertical, DetailList.topPadding)
         .frame(width: PanelMetrics.flyoutWidth)
-        .panelChrome(material: .gradient, isDark: theme == .dark)
+        .panelChrome(material: .gradient, systemMaterial: .menu, isDark: theme == .dark)
         .environment(\.colorScheme, theme == .dark ? .dark : .light)
         try render(view, appearance: theme.appearance, function: "delay-colors-\(theme.rawValue)")
     }
@@ -885,7 +885,7 @@ struct MenuBarViewRenderTests {
         }
         .padding(.vertical, DetailList.topPadding)
         .frame(width: PanelMetrics.flyoutWidth)
-        .panelChrome(material: .gradient, isDark: theme == .dark)
+        .panelChrome(material: .gradient, systemMaterial: .menu, isDark: theme == .dark)
         .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
         .environment(\.colorScheme, theme == .dark ? .dark : .light)
         try render(view, appearance: theme.appearance, function: "subscription-flyout-row-states-\(theme.rawValue)")
@@ -925,7 +925,7 @@ struct MenuBarViewRenderTests {
         }
         .padding(.vertical, DetailList.topPadding)
         .frame(width: PanelMetrics.flyoutWidth)
-        .panelChrome(material: .gradient, isDark: theme == .dark)
+        .panelChrome(material: .gradient, systemMaterial: .menu, isDark: theme == .dark)
         .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
         .environment(\.colorScheme, theme == .dark ? .dark : .light)
         try render(
@@ -1107,7 +1107,7 @@ struct MenuBarViewRenderTests {
         }
         .padding(.vertical, PanelMiddle.verticalPadding)
         .frame(width: PanelMetrics.width)
-        .panelChrome(material: .gradient, isDark: theme == .dark)
+        .panelChrome(material: .gradient, systemMaterial: .menu, isDark: theme == .dark)
         .padding(EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right))
         .environment(\.colorScheme, theme == .dark ? .dark : .light)
         try render(view, appearance: theme.appearance, function: "subscription-row-states-\(theme.rawValue)")
@@ -1327,7 +1327,7 @@ struct MenuBarViewRenderTests {
             ControlsSection(model: model)
         }
         .frame(width: PanelMetrics.width)
-        .panelChrome(material: model.material, isDark: isDark)
+        .panelChrome(material: model.material, systemMaterial: model.systemMaterial, isDark: isDark)
         .padding(
             EdgeInsets(
                 top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right

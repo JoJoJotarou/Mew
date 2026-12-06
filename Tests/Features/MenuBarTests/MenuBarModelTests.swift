@@ -522,7 +522,16 @@ struct MenuBarModelTests {
         #expect(model.chartStyle == .flightArc)
         #expect(model.handleDebugShortcut(digit: 2, modifier: .option))
         #expect(preferences[.panelMaterial] == .frosted)
-        #expect(!model.handleDebugShortcut(digit: 5, modifier: .option))
+        #expect(model.handleDebugShortcut(digit: 5, modifier: .option))
+        #expect(model.material == .system)
+        #expect(model.systemMaterial == .windowBackground)
+        // Each further ⌥5 steps to the next system material, wrapping past the last.
+        #expect(model.handleDebugShortcut(digit: 5, modifier: .option))
+        #expect(preferences[.systemPanelMaterial] == .sheet)
+        model.systemMaterial = .toolTip
+        #expect(model.handleDebugShortcut(digit: 5, modifier: .option))
+        #expect(model.systemMaterial == .selection)
+        #expect(!model.handleDebugShortcut(digit: 6, modifier: .option))
         #expect(model.handleDebugShortcut(digit: 3, modifier: .control))
         #expect(model.scenario == .portConflict)
         #expect(model.handleDebugShortcut(digit: 5, modifier: .control))

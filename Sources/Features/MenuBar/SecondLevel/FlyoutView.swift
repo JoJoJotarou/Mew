@@ -93,7 +93,10 @@ public struct FlyoutView: View {
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
             heightChanged(height)
         }
-        .panelChrome(material: model.material, isDark: colorScheme == .dark, room: placement.windowInsets)
+        .panelChrome(
+            material: model.material, systemMaterial: model.systemMaterial,
+            isDark: colorScheme == .dark, room: placement.windowInsets
+        )
         .opacity(presentation.isShown || presentation.isHeld ? 1 : 0)
         .offset(
             x: Self.slide(

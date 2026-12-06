@@ -907,6 +907,26 @@
         }
       }
     },
+    "System" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统材质"
+          }
+        }
+      }
+    },
+    "System Material" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统材质类型"
+          }
+        }
+      }
+    },
     "System Proxy" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1097,12 +1117,12 @@
         }
       }
     },
-    "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state." : {
+    "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥5 material (each further ⌥5 the next system material), ⌃1–⌃6 prototype state." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "面板打开时：⌘1–⌘5 切换图表样式，⌥1–⌥4 切换材质，⌃1–⌃6 切换原型状态。"
+            "value" : "面板打开时：⌘1–⌘5 切换图表样式，⌥1–⌥5 切换材质（再按 ⌥5 换下一种系统材质），⌃1–⌃6 切换原型状态。"
           }
         }
       }

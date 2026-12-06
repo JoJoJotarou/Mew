@@ -196,6 +196,12 @@ public final class MenuBarModel {
         set { preferences[.panelMaterial] = newValue }
     }
 
+    /// The macOS material the `system` panel material shows.
+    public var systemMaterial: SystemPanelMaterial {
+        get { preferences[.systemPanelMaterial] }
+        set { preferences[.systemPanelMaterial] = newValue }
+    }
+
     /// How the hero keeps its text legible over the chart. A debug comparison; release
     /// builds use the default.
     public var heroTextTreatment: HeroTextTreatment {
@@ -1038,8 +1044,8 @@ public final class MenuBarModel {
             case control
         }
 
-        /// ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state. Returns whether the
-        /// key was one of them.
+        /// ⌘1–⌘5 chart style, ⌥1–⌥4 Mew's materials, ⌥5 the system material and then each
+        /// next macOS material, ⌃1–⌃6 prototype state. Returns whether the key was one of them.
         public func handleDebugShortcut(digit: Int, modifier: ShortcutModifier) -> Bool {
             let index = digit - 1
             switch modifier {
@@ -1048,7 +1054,17 @@ public final class MenuBarModel {
                 chartStyle = ChartStyle.allCases[index]
             case .option:
                 guard PanelMaterial.allCases.indices.contains(index) else { return false }
-                material = PanelMaterial.allCases[index]
+                let picked = PanelMaterial.allCases[index]
+                if picked == .system {
+                    if material == .system {
+                        // The one after the current, wrapping past the last to the first.
+                        let all = SystemPanelMaterial.allCases
+                        systemMaterial = all.drop { $0 != systemMaterial }.dropFirst().first ?? all[0]
+                    }
+                    Log.menuBar.notice(
+                        "Panel material: system \(self.systemMaterial.rawValue, privacy: .public)")
+                }
+                material = picked
             case .control:
                 guard PrototypeScenario.allCases.indices.contains(index) else { return false }
                 scenario = PrototypeScenario.allCases[index]

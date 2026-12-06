@@ -6,6 +6,7 @@ import SwiftUI
 /// while the panel grows or shrinks below it.
 struct PanelBackground: View {
     let material: PanelMaterial
+    let systemMaterial: SystemPanelMaterial
 
     var body: some View {
         switch material {
@@ -41,6 +42,9 @@ struct PanelBackground: View {
                     )
                 }
             }
+        case .system:
+            // Nothing over the blur: the bare macOS material, to compare against Mew's own.
+            VisualEffectBackground(material: systemMaterial.visualEffectMaterial)
         }
     }
 
@@ -141,12 +145,34 @@ extension View {
     /// material, its outline, the squircle and the shadow outside it. `room` is the
     /// window's room beside the shape, when a side may be too narrow for the shadow.
     func panelChrome(
-        material: PanelMaterial, isDark: Bool, room: EdgeInsets? = nil
+        material: PanelMaterial, systemMaterial: SystemPanelMaterial, isDark: Bool,
+        room: EdgeInsets? = nil
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius, style: .continuous)
-        return background(PanelBackground(material: material))
+        return background(PanelBackground(material: material, systemMaterial: systemMaterial))
             .overlay(PanelEdge(material: material))
             .clipShape(shape)
             .background(PanelShadow(shape: shape, isDark: isDark, room: room))
+    }
+}
+
+extension SystemPanelMaterial {
+    fileprivate var visualEffectMaterial: NSVisualEffectView.Material {
+        switch self {
+        case .menu: .menu
+        case .popover: .popover
+        case .hudWindow: .hudWindow
+        case .sidebar: .sidebar
+        case .sheet: .sheet
+        case .windowBackground: .windowBackground
+        case .underWindowBackground: .underWindowBackground
+        case .underPageBackground: .underPageBackground
+        case .contentBackground: .contentBackground
+        case .headerView: .headerView
+        case .titlebar: .titlebar
+        case .selection: .selection
+        case .toolTip: .toolTip
+        case .fullScreenUI: .fullScreenUI
+        }
     }
 }

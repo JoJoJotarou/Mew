@@ -27,6 +27,15 @@ public struct PanelSettingsView: View {
                 } label: {
                     Text("Material", bundle: .module)
                 }
+                if model.material == .system {
+                    Picker(selection: $model.systemMaterial) {
+                        ForEach(SystemPanelMaterial.allCases, id: \.self) { material in
+                            Text(verbatim: material.rawValue).tag(material)
+                        }
+                    } label: {
+                        Text("System Material", bundle: .module)
+                    }
+                }
             } header: {
                 Text("Appearance", bundle: .module)
             }
@@ -65,7 +74,7 @@ public struct PanelSettingsView: View {
                     Text("Debug", bundle: .module)
                 } footer: {
                     Text(
-                        "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥4 material, ⌃1–⌃6 prototype state.",
+                        "While the panel is open: ⌘1–⌘5 chart style, ⌥1–⌥5 material (each further ⌥5 the next system material), ⌃1–⌃6 prototype state.",
                         bundle: .module
                     )
                     .font(.caption)
@@ -98,6 +107,7 @@ enum PanelAppearanceNames {
         case .frosted: Text("Light Frost", bundle: .module)
         case .gradient: Text("Soft Gradient", bundle: .module)
         case .tinted: Text("Tinted", bundle: .module)
+        case .system: Text("System", bundle: .module)
         }
     }
 

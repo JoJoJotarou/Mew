@@ -79,7 +79,10 @@ public struct MenuBarView: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                 panelHeightChanged(height)
             }
-            .panelChrome(material: model.material, isDark: colorScheme == .dark)
+            .panelChrome(
+                material: model.material, systemMaterial: model.systemMaterial,
+                isDark: colorScheme == .dark
+            )
             .padding(
                 EdgeInsets(
                     top: PanelMetrics.shadowInsets.top,
