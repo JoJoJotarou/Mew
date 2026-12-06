@@ -86,6 +86,9 @@ enum PanelMotion {
 /// Colors as one dynamic `NSColor` each, so `swift test` renders them right (asset
 /// catalogs are not compiled there). Upload and download keep their hue in every chart.
 ///
+/// Light colors keep their dark twin's hue at 3:1 on the material, so a color means the same
+/// in both appearances; the Increase Contrast variants bring text to 4.5:1, as the HIG allows.
+///
 /// `nonisolated`: SwiftUI resolves colors on its display-link thread while it animates
 /// (`NSHostingView.renderFromAsyncDisplayLink`). Main-actor providers trap there.
 nonisolated enum PanelColor {
@@ -93,9 +96,9 @@ nonisolated enum PanelColor {
         light: 0x2F6FEB, dark: 0x4C8DFF, lightHC: 0x2463DE, darkHC: 0x5799FF)
     static let upload = dynamic(
         light: 0xDD5F21, dark: 0xE8692E, lightHC: 0xBD4100, darkHC: 0xF4743A)
-    static let good = dynamic(light: 0x007A3B, dark: 0x3FB950, lightHC: 0x005B1E, darkHC: 0x61D86E)
-    static let fair = dynamic(light: 0x836503, dark: 0xE3B341, lightHC: 0x624B02, darkHC: 0xE9B948)
-    static let critical = dynamic(light: 0xCA2823, dark: 0xFF6B61, lightHC: 0xA10000, darkHC: 0xFFAA9C)
+    static let good = dynamic(light: 0x059B2F, dark: 0x3FB950, lightHC: 0x017B23, darkHC: 0x61D86E)
+    static let fair = dynamic(light: 0xA87F04, dark: 0xE3B341, lightHC: 0x866404, darkHC: 0xE9B948)
+    static let critical = dynamic(light: 0xF24541, dark: 0xFF6B61, lightHC: 0xCF1C22, darkHC: 0xFFAA9C)
     /// Text on an accent fill (`Color.accentColor`, the person's choice in System Settings):
     /// white, like a selected macOS menu item, unless the accent is too light for white
     /// to read (yellow, orange, green, dark-mode graphite); then near-black ink.
@@ -164,7 +167,7 @@ nonisolated enum PanelColor {
     /// Text on a `critical` fill: white in light mode, dark ink on the pale dark-mode red.
     static let onCritical = dynamic(light: 0xFFFFFF, dark: 0x3A0A07)
     /// Orange for what needs attention soon: a plan about to end, traffic nearly gone.
-    static let warning = dynamic(light: 0xB44700, dark: 0xF2913F, lightHC: 0x883402, darkHC: 0xFFAE5F)
+    static let warning = dynamic(light: 0xCB6D00, dark: 0xF2913F, lightHC: 0xA25501, darkHC: 0xFFAE5F)
     static let onWarning = dynamic(light: 0xFFFFFF, dark: 0x351802)
 
     static let solidBase = dynamic(light: 0xF6F6F7, dark: 0x1E1E21)
