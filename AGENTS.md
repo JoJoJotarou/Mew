@@ -40,4 +40,6 @@ Never use Swift 6.3+ or Xcode 27 features; raise `swift-tools-version` only via 
 | `scripts/` | [scripts/AGENTS.md](scripts/AGENTS.md) |
 | `.github/` | [.github/AGENTS.md](.github/AGENTS.md) |
 
+Before building or changing anything users see, read [DESIGN.md](DESIGN.md).
+
 Human docs: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md), [docs/RELEASING.md](docs/RELEASING.md). `docs/zh/` mirrors `docs/` for Chinese readers; edit `docs/` first and skip `docs/zh/` during code searches.
