@@ -21,12 +21,13 @@ let package = Package(
     products: [
         // The one product the Xcode app target links: every module MainApp imports. A new
         // domain's targets join it here, so the Xcode project never changes.
-        .library(name: "AppModules", targets: ["AppRoot", "Mihomo", "Platform", "PlatformLive"]),
+        .library(name: "AppModules", targets: ["AppRoot", "Mihomo", "Platform", "PlatformLive", "Profiles"]),
         // A domain on its own, for an extension or widget that must not link the app.
         .library(name: "PlatformDomain", targets: ["Platform", "PlatformLive"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0")
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
+        .package(url: "https://github.com/jpsim/Yams", exact: "6.3.0"),
     ],
     targets: [
         .target(
@@ -57,6 +58,12 @@ let package = Package(
             path: "Sources/Domains/PlatformLive",
             swiftSettings: common
         ),
+        .target(
+            name: "Profiles",
+            dependencies: [.product(name: "Yams", package: "Yams")],
+            path: "Sources/Domains/Profiles",
+            swiftSettings: common
+        ),
         // The test targets' view renderer; nothing in the app depends on it.
         .target(
             name: "RenderSupport",
@@ -77,6 +84,12 @@ let package = Package(
             path: "Tests/Domains/MihomoTests",
             // Tests read the fixtures through #filePath, where RECORD=1 writes them.
             exclude: ["Fixtures"],
+            swiftSettings: common
+        ),
+        .testTarget(
+            name: "ProfilesTests",
+            dependencies: ["Profiles", .product(name: "Yams", package: "Yams")],
+            path: "Tests/Domains/ProfilesTests",
             swiftSettings: common
         ),
         .testTarget(

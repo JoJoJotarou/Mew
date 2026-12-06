@@ -37,6 +37,15 @@ done < <(jq -r '
     | "\($t) \($tp) \($d) \($paths[$d] // "")"
 ' <<<"$PACKAGE_JSON")
 
+# Each third-party package has one door. ProfilesTests also reads YAML, to check the composer's output.
+while read -r target package; do
+    [[ -n $target ]] || continue
+    if [[ $package == Yams && $target != Profiles && $target != ProfilesTests ]]; then
+        lint_error "$target depends on Yams; only Profiles reads YAML (the config composer), so ask it instead"
+    fi
+done < <(jq -r '.targets[] | .name as $t | .dependencies[] | (.product // empty)[1] as $p | "\($t) \($p)"' \
+    <<<"$PACKAGE_JSON")
+
 while read -r target; do
     [[ -n $target ]] || continue
     lint_error "$target has no swiftSettings in Package.swift; give it common, or ui for a target that draws views"
