@@ -11,7 +11,8 @@ How Mew looks and behaves on screen, for whoever builds or changes its UI.
 
 The section order follows the [DESIGN.md format](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md);
 values sit in tables instead of YAML tokens, because macOS colors change with the appearance and
-the person's accent color, which CSS-style tokens cannot express.
+the person's accent color, which CSS-style tokens cannot express. The code holding them is
+`Sources/DesignSystem/`; change a value in both places in one change.
 
 ## Overview
 

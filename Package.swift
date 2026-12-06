@@ -42,6 +42,11 @@ let package = Package(
             resources: [.process("Resources")],
             swiftSettings: ui
         ),
+        // Mew's look: colors, type, sizes and motion from DESIGN.md; knows no domain.
+        .target(
+            name: "DesignSystem",
+            swiftSettings: common
+        ),
         .target(
             name: "Platform",
             path: "Sources/Domains/Platform",
@@ -69,6 +74,11 @@ let package = Package(
             name: "RenderSupport",
             path: "Tests/RenderSupport",
             swiftSettings: ui
+        ),
+        .testTarget(
+            name: "DesignSystemTests",
+            dependencies: ["DesignSystem"],
+            swiftSettings: common
         ),
         .testTarget(
             name: "PlatformTests",
