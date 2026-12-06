@@ -37,31 +37,9 @@
             parallelizable = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "NotesTests"
-               BuildableName = "NotesTests"
-               BlueprintName = "NotesTests"
-               ReferencedContainer = "container:..">
-            </BuildableReference>
-         </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
                BlueprintIdentifier = "PlatformTests"
                BuildableName = "PlatformTests"
                BlueprintName = "PlatformTests"
-               ReferencedContainer = "container:..">
-            </BuildableReference>
-         </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "NotesFeatureTests"
-               BuildableName = "NotesFeatureTests"
-               BlueprintName = "NotesFeatureTests"
                ReferencedContainer = "container:..">
             </BuildableReference>
          </TestableReference>

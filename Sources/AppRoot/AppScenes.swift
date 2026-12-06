@@ -1,10 +1,9 @@
-import NotesFeature
 import SettingsFeature
 import SwiftUI
 
 /// Every window, menu command and the Settings scene. For multi-window areas that need
 /// independent state per window, pass a view that owns `@State` created via a factory on
-/// `AppModel` (such as `model.makeNotesModel()`).
+/// `AppModel`.
 public struct AppScenes: Scene {
     private let model: AppModel
 
@@ -14,7 +13,8 @@ public struct AppScenes: Scene {
 
     public var body: some Scene {
         WindowGroup {
-            NotesView(model: model.notes)
+            Color.clear
+                .frame(minWidth: 480, minHeight: 320)
         }
         .commands {
             CommandGroup(after: .appInfo) {
