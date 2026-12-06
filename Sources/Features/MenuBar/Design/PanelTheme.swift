@@ -89,11 +89,13 @@ enum PanelMotion {
 /// `nonisolated`: SwiftUI resolves colors on its display-link thread while it animates
 /// (`NSHostingView.renderFromAsyncDisplayLink`). Main-actor providers trap there.
 nonisolated enum PanelColor {
-    static let download = dynamic(light: 0x2F6FEB, dark: 0x4C8DFF)
-    static let upload = dynamic(light: 0xE8692E, dark: 0xE8692E)
-    static let good = dynamic(light: 0x1A8A4A, dark: 0x3FB950)
-    static let fair = dynamic(light: 0xB86E00, dark: 0xE3B341)
-    static let critical = dynamic(light: 0xD7372F, dark: 0xFF6B61)
+    static let download = dynamic(
+        light: 0x2F6FEB, dark: 0x4C8DFF, lightHC: 0x2463DE, darkHC: 0x5799FF)
+    static let upload = dynamic(
+        light: 0xDD5F21, dark: 0xE8692E, lightHC: 0xBD4100, darkHC: 0xF4743A)
+    static let good = dynamic(light: 0x007A3B, dark: 0x3FB950, lightHC: 0x005B1E, darkHC: 0x61D86E)
+    static let fair = dynamic(light: 0x836503, dark: 0xE3B341, lightHC: 0x624B02, darkHC: 0xE9B948)
+    static let critical = dynamic(light: 0xCA2823, dark: 0xFF6B61, lightHC: 0xA10000, darkHC: 0xFFAA9C)
     /// Text on an accent fill (`Color.accentColor`, the person's choice in System Settings):
     /// white, like a selected macOS menu item, unless the accent is too light for white
     /// to read (yellow, orange, green, dark-mode graphite); then near-black ink.
@@ -162,24 +164,44 @@ nonisolated enum PanelColor {
     /// Text on a `critical` fill: white in light mode, dark ink on the pale dark-mode red.
     static let onCritical = dynamic(light: 0xFFFFFF, dark: 0x3A0A07)
     /// Orange for what needs attention soon: a plan about to end, traffic nearly gone.
-    static let warning = dynamic(light: 0xC85A0C, dark: 0xF2913F)
+    static let warning = dynamic(light: 0xB44700, dark: 0xF2913F, lightHC: 0x883402, darkHC: 0xFFAE5F)
     static let onWarning = dynamic(light: 0xFFFFFF, dark: 0x351802)
 
     static let solidBase = dynamic(light: 0xF6F6F7, dark: 0x1E1E21)
     static let gradientTop = dynamic(light: 0xFFFFFF, dark: 0x3A3A40)
     static let gradientBottom = dynamic(light: 0xDFE0E6, dark: 0x121214)
 
-    /// Section dividers.
-    static let hairline = dynamic(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.08)
-    /// The panel's outline: keeps a dark panel apart from a dark desktop.
-    static let border = dynamic(light: 0x000000, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.13)
-    /// Hover and pressed rows, the segmented track, unlit dots.
-    static let fill = dynamic(light: 0x000000, lightAlpha: 0.05, dark: 0xFFFFFF, darkAlpha: 0.07)
-    static let fillStrong = dynamic(light: 0x000000, lightAlpha: 0.09, dark: 0xFFFFFF, darkAlpha: 0.12)
+    /// Section dividers: the system separator, which stays vibrant on the panel's material
+    /// and strengthens by itself under Increase Contrast.
+    static let hairline = Color(nsColor: .separatorColor)
+    /// The panel's outline, keeping a dark panel apart from a dark desktop: the system
+    /// separator for the same reasons as `hairline`.
+    static let border = Color(nsColor: .separatorColor)
+    /// Hover and pressed rows, the segmented track, unlit dots: the system's tertiary fill,
+    /// vibrant on the material and adapted to Increase Contrast.
+    static let fill = Color(nsColor: .tertiarySystemFill)
+    /// The stronger step of `fill`: the system's secondary fill, for the same reasons.
+    static let fillStrong = Color(nsColor: .secondarySystemFill)
     /// The 1px light along the gradient material's top edge.
     static let topHighlight = dynamic(light: 0xFFFFFF, lightAlpha: 0.9, dark: 0xFFFFFF, darkAlpha: 0.14)
-    /// Secondary text in the hero, strong enough to hold ≥ 4.5:1 over a faded chart.
-    static let heroSecondary = dynamic(light: 0x000000, lightAlpha: 0.62, dark: 0xFFFFFF, darkAlpha: 0.68)
+    /// Secondary text in the hero, strong enough to hold ≥ 4.5:1 over a faded chart;
+    /// Increase Contrast asks for the label color, the system's own opaque secondary.
+    static let heroSecondary = Color(
+        nsColor: NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: highContrastAppearances) {
+            case .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua:
+                var ink = NSColor.labelColor
+                appearance.performAsCurrentDrawingAppearance {
+                    ink = NSColor.labelColor.usingColorSpace(.sRGB) ?? ink
+                }
+                return ink
+            case .darkAqua:
+                return rgb(0xFFFFFF, alpha: 0.68)
+            default:
+                return rgb(0x000000, alpha: 0.62)
+            }
+        }
+    )
 
     /// White text below 3:1 against a fill (the WCAG floor for bold UI text) switches to dark ink.
     static func usesDarkInk(onLuminance luminance: CGFloat) -> Bool {
@@ -193,16 +215,32 @@ nonisolated enum PanelColor {
         return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
     }
 
+    /// The four appearances the tokens resolve against; Increase Contrast picks its own
+    /// hex where a normal one would wash out on the stronger contrast.
+    private static let highContrastAppearances: [NSAppearance.Name] = [
+        .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+    ]
+
     private static func dynamic(
         light: UInt32,
         lightAlpha: CGFloat = 1,
         dark: UInt32,
-        darkAlpha: CGFloat = 1
+        darkAlpha: CGFloat = 1,
+        lightHC: UInt32? = nil,
+        darkHC: UInt32? = nil
     ) -> Color {
         Color(
             nsColor: NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                return isDark ? rgb(dark, alpha: darkAlpha) : rgb(light, alpha: lightAlpha)
+                switch appearance.bestMatch(from: highContrastAppearances) {
+                case .accessibilityHighContrastAqua:
+                    return lightHC.map { rgb($0, alpha: 1) } ?? rgb(light, alpha: lightAlpha)
+                case .accessibilityHighContrastDarkAqua:
+                    return darkHC.map { rgb($0, alpha: 1) } ?? rgb(dark, alpha: darkAlpha)
+                case .darkAqua:
+                    return rgb(dark, alpha: darkAlpha)
+                default:
+                    return rgb(light, alpha: lightAlpha)
+                }
             }
         )
     }

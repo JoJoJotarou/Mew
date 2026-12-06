@@ -3,17 +3,33 @@ import SwiftUI
 
 // These colors mirror PanelTheme.swift.
 nonisolated enum MainWindowColor {
-    static let download = dynamic(light: 0x2F6FEB, dark: 0x4C8DFF)
-    static let upload = dynamic(light: 0xE8692E, dark: 0xE8692E)
-    static let good = dynamic(light: 0x1A8A4A, dark: 0x3FB950)
-    static let fair = dynamic(light: 0xB86E00, dark: 0xE3B341)
-    static let critical = dynamic(light: 0xD7372F, dark: 0xFF6B61)
+    static let download = dynamic(light: 0x2F6FEB, dark: 0x4C8DFF, lightHC: 0x2463DE, darkHC: 0x5799FF)
+    static let upload = dynamic(light: 0xDD5F21, dark: 0xE8692E, lightHC: 0xBD4100, darkHC: 0xF4743A)
+    static let good = dynamic(light: 0x007A3B, dark: 0x3FB950, lightHC: 0x005B1E, darkHC: 0x61D86E)
+    static let fair = dynamic(light: 0x836503, dark: 0xE3B341, lightHC: 0x624B02, darkHC: 0xE9B948)
+    static let critical = dynamic(light: 0xCA2823, dark: 0xFF6B61, lightHC: 0xA10000, darkHC: 0xFFAA9C)
 
-    private static func dynamic(light: UInt32, dark: UInt32) -> Color {
+    /// The four appearances the tokens resolve against; Increase Contrast picks its own
+    /// hex where a normal one would wash out on the stronger contrast.
+    private static let highContrastAppearances: [NSAppearance.Name] = [
+        .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+    ]
+
+    private static func dynamic(light: UInt32, dark: UInt32, lightHC: UInt32? = nil, darkHC: UInt32? = nil)
+        -> Color
+    {
         Color(
             nsColor: NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                return rgb(isDark ? dark : light)
+                switch appearance.bestMatch(from: highContrastAppearances) {
+                case .accessibilityHighContrastAqua:
+                    rgb(lightHC ?? light)
+                case .accessibilityHighContrastDarkAqua:
+                    rgb(darkHC ?? dark)
+                case .darkAqua:
+                    rgb(dark)
+                default:
+                    rgb(light)
+                }
             })
     }
 

@@ -385,7 +385,7 @@ struct MenuBarViewRenderTests {
                 isCurrent: false, ago: .justNow, actions: SubscriptionEntryActions(model: model))
             let bitmap = try rasterize(
                 entry.frame(width: entrySize.width, height: entrySize.height)
-                    .background(Color.white)
+                    .background(PanelColor.solidBase)
                     .environment(\.colorScheme, .light),
                 size: entrySize, appearance: .aqua)
             let ringStart = leftmostInk(in: bitmap, height: entrySize.height)
@@ -579,7 +579,7 @@ struct MenuBarViewRenderTests {
             let rowSize = CGSize(width: PanelMetrics.flyoutWidth, height: PanelMetrics.rowHeight)
             let row = groupRow(model, group)
                 .frame(width: rowSize.width, height: rowSize.height)
-                .background(Color.white)
+                .background(PanelColor.solidBase)
                 .environment(\.colorScheme, .light)
             let bitmap = try rasterize(row, size: rowSize, appearance: .aqua)
             let badgeStart = leftmostInk(in: bitmap, height: rowSize.height)
