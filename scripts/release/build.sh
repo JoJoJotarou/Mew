@@ -141,7 +141,16 @@ create_dmg() {
     log "package $dmg"
     ditto "$app" "$tmp/stage/$(basename "$app")"
     ln -s /Applications "$tmp/stage/Applications"
-    hdiutil create -quiet -volname "$APP_DISPLAY_NAME" -srcfolder "$tmp/stage" -format UDZO "$dmg"
+    # hdiutil create has failed once on a CI runner and passed on the rerun, so it gets three
+    # tries; its own error stays on stderr for each failed one.
+    local attempt
+    for attempt in 1 2 3; do
+        hdiutil create -volname "$APP_DISPLAY_NAME" -srcfolder "$tmp/stage" -format UDZO "$dmg" >/dev/null && return 0
+        rm -f "$dmg"
+        log "hdiutil create failed (try $attempt of 3)"
+        [[ $attempt == 3 ]] || sleep 5
+    done
+    die "cannot create $dmg; see hdiutil's errors above, then run: hdiutil info"
 }
 
 create_dmg "$APP" "$DMG"
