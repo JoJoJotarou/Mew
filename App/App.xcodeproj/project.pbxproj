@@ -28,7 +28,6 @@
 		0A0000000000000000000014 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 		0A0000000000000000000015 /* UITests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = UITests.xcconfig; sourceTree = "<group>"; };
 		0A0000000000000000000016 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		0A0000000000000000000017 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		0A0000000000000000000018 /* AppPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = AppPackage; path = ..; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -92,7 +91,6 @@
 				0A0000000000000000000014 /* App.xcconfig */,
 				0A0000000000000000000015 /* UITests.xcconfig */,
 				0A0000000000000000000016 /* Info.plist */,
-				0A0000000000000000000017 /* App.entitlements */,
 			);
 			path = Configs;
 			sourceTree = "<group>";
