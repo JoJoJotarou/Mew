@@ -101,6 +101,8 @@ final class CoreProcess {
     private static let pidFile = "core.pid"
     private static let runningFile = "running"
 
+    /// Usable until `stop()`, which invalidates its session: a request after that raises an
+    /// Objective-C exception that ends the whole test process instead of failing one test.
     let controller: ControllerClient
     let mixedPort: UInt16
     private let process = Process()
@@ -122,7 +124,9 @@ final class CoreProcess {
 
         process.executableURL = executable
         let running = home.appending(path: Self.runningFile)
-        process.arguments = ["-d", home.path, "-f", "-", "-post-up", "touch '\(running.path)'"]
+        // sh reads the path inside single quotes, where only a quote needs escaping.
+        let quoted = "'" + running.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        process.arguments = ["-d", home.path, "-f", "-", "-post-up", "touch \(quoted)"]
         process.environment = ["PATH": "/usr/bin:/bin", "CLASH_OVERRIDE_SECRET": secret]
         let output = Pipe()
         process.standardOutput = output
@@ -159,7 +163,11 @@ final class CoreProcess {
         }
         // Watched before the core starts, so the file cannot appear unseen.
         let directory = open(home.path, O_EVTONLY)
-        guard directory >= 0 else { throw ContractError.setup("cannot watch \(home.path): errno \(errno)") }
+        guard directory >= 0 else {
+            let error = errno
+            stop()
+            throw ContractError.setup("cannot watch \(home.path): errno \(error)")
+        }
         let watcher = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: directory, eventMask: .write, queue: .global())
         watcher.setEventHandler {

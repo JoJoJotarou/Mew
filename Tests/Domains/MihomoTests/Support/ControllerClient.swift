@@ -101,22 +101,32 @@ struct ProxiedConnection: Sendable {
         guard let mixed = NWEndpoint.Port(rawValue: mixedPort) else {
             throw ContractError.setup("\(mixedPort) is not a port")
         }
-        connection = NWConnection(host: "127.0.0.1", port: mixed, using: .tcp)
+        let connection = NWConnection(host: "127.0.0.1", port: mixed, using: .tcp)
+        self.connection = connection
+        // The callbacks below ignore the task's cancellation, so without this a stuck
+        // connection would outlive the suite's time limit and keep `swift test` running.
+        // Cancelling the connection ends whatever waits on it with an error or a closed stream.
+        // That time limit is also the only timeout.
         do {
-            try await Self.start(connection)
-            let target = "127.0.0.1:\(port)"
-            try await send("CONNECT \(target) HTTP/1.1\r\nHost: \(target)\r\n\r\n")
-            let connect = try await readHead()
-            guard connect.hasPrefix("HTTP/1.1 200") else {
-                throw ContractError.unexpectedResponse("CONNECT \(target) through the core answered \(connect)")
-            }
-            try await send("GET /hold HTTP/1.1\r\nHost: \(target)\r\n\r\n")
-            let answer = try await readHead()
-            guard answer.hasPrefix("HTTP/1.1 204") else {
-                throw ContractError.unexpectedResponse("GET through the core answered \(answer)")
+            try await withTaskCancellationHandler {
+                try await Self.start(connection)
+                let target = "127.0.0.1:\(port)"
+                try await send("CONNECT \(target) HTTP/1.1\r\nHost: \(target)\r\n\r\n")
+                let connect = try await readHead()
+                guard connect.hasPrefix("HTTP/1.1 200") else {
+                    throw ContractError.unexpectedResponse("CONNECT \(target) through the core answered \(connect)")
+                }
+                try await send("GET /hold HTTP/1.1\r\nHost: \(target)\r\n\r\n")
+                let answer = try await readHead()
+                guard answer.hasPrefix("HTTP/1.1 204") else {
+                    throw ContractError.unexpectedResponse("GET through the core answered \(answer)")
+                }
+            } onCancel: {
+                connection.cancel()
             }
         } catch {
             close()
+            if Task.isCancelled { throw CancellationError() }
             throw error
         }
     }
