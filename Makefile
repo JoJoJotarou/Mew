@@ -55,7 +55,7 @@ test-core: ## Contract, client and core-process tests against the pinned mihomo 
 		MEW_CORE="$$core" MEW_CORE_VERSION="$$MIHOMO_VERSION" MEW_GEO="$$ROOT/.build/runtime/geo-$$GEO_COMMIT" \
 		MEW_RECORD="$(if $(filter 1,$(RECORD)),1)" \
 		swift test --explicit-target-dependency-import-check error \
-		--filter 'MihomoContractTests|LiveMihomoClientTests|PinnedCoreProcessTests'
+		--filter 'MihomoContractTests|LiveMihomoClientTests|LiveMihomoStreamsTests|PinnedCoreProcessTests'
 
 .PHONY: fmt
 fmt: ## Format Swift sources
