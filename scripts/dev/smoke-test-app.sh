@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke-tests a built .app (default: the debug build): signature, Info.plist,
-# package resource bundles, compiled assets, the bundled mihomo core, then launches it
+# package resource bundles, compiled assets, the bundled mihomo core and its supervisor, then launches it
 # and checks it stays alive through startup.
 # A missing resource bundle crashes the first render through Bundle.module.
 
@@ -29,6 +29,15 @@ codesign --verify --strict "$core"
 core_version=$("$core" -v) || die "$core -v failed"
 [[ $core_version == *" $MIHOMO_VERSION "* ]] ||
     die "$core reports '$core_version', not $MIHOMO_VERSION as App/Configs/Runtime.xcconfig pins"
+
+# The supervisor the core runs under: present, validly signed on its own, and it runs
+# (without a child to run it exits 64, the usage status).
+supervisor="$app/Contents/Helpers/core-supervisor"
+[[ -x $supervisor ]] || die "$app has no Contents/Helpers/core-supervisor; see the core-supervisor target and the Embed Helpers phase in the build output"
+codesign --verify --strict "$supervisor"
+supervisor_status=0
+"$supervisor" 2>/dev/null || supervisor_status=$?
+[[ $supervisor_status -eq 64 ]] || die "$supervisor without arguments exits $supervisor_status, not 64 (usage)"
 
 output=$(mktemp)
 # Debug smoke tests run under UI_TESTING=1 so they use mocks and never touch user data

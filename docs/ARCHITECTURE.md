@@ -96,7 +96,7 @@ flowchart LR
     Profiles --> Yams
     MihomoLive --> Mihomo
     ProfilesLive --> Profiles
-    RuntimeLive --> Runtime & Helper
+    RuntimeLive --> Runtime & Mihomo & Helper
     PlatformLive --> Platform & Sparkle
     NetworkHelper --> Helper
 ```
