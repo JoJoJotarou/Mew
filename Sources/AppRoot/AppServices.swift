@@ -7,18 +7,29 @@ import Profiles
 public struct AppServices {
     public let platform: PlatformServices
     public let subscriptionStore: any SubscriptionStore
+    public let subscriptionUpdater: any SubscriptionUpdating
 
-    public init(platform: PlatformServices, subscriptionStore: any SubscriptionStore) {
+    public init(
+        platform: PlatformServices,
+        subscriptionStore: any SubscriptionStore,
+        subscriptionUpdater: any SubscriptionUpdating
+    ) {
         self.platform = platform
         self.subscriptionStore = subscriptionStore
+        self.subscriptionUpdater = subscriptionUpdater
     }
 
     #if DEBUG
         public static func mock(
             platform: PlatformServices = .mock(),
-            subscriptionStore: any SubscriptionStore = MockSubscriptionStore()
+            subscriptionStore: any SubscriptionStore = MockSubscriptionStore(),
+            subscriptionUpdater: any SubscriptionUpdating = MockSubscriptionUpdater()
         ) -> Self {
-            Self(platform: platform, subscriptionStore: subscriptionStore)
+            Self(
+                platform: platform,
+                subscriptionStore: subscriptionStore,
+                subscriptionUpdater: subscriptionUpdater
+            )
         }
     #endif
 }

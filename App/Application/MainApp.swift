@@ -31,13 +31,16 @@ private func makeServices() -> AppServices {
             return .mock()
         }
     #endif
+    let profileStore = ProfileStore(root: dataRoot())
+    let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     return AppServices(
         platform: PlatformServices(
             updater: LiveUpdaterService(),
             preferences: LivePreferencesStore(),
             appearance: LiveAppearanceService()
         ),
-        subscriptionStore: ProfileStore(root: dataRoot())
+        subscriptionStore: profileStore,
+        subscriptionUpdater: SubscriptionUpdater(store: profileStore, userAgent: "Mew/\(appVersion) clash.meta")
     )
 }
 

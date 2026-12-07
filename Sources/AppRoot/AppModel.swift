@@ -17,7 +17,11 @@ public final class AppModel {
     public init(services: AppServices) {
         self.services = services
         settings = SettingsModel(platform: services.platform)
-        subscriptions = SubscriptionsModel(store: services.subscriptionStore)
+        subscriptions = SubscriptionsModel(
+            store: services.subscriptionStore,
+            updater: services.subscriptionUpdater,
+            preferences: services.platform.preferences
+        )
     }
 
     /// Runs post-launch side effects once (called from `AppDelegate.applicationDidFinishLaunching`).

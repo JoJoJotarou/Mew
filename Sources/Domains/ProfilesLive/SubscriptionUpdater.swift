@@ -4,7 +4,7 @@ import os
 
 /// Updates one subscription: downloads it, checks that the composer can use it, and only
 /// then replaces its stored text.
-public struct SubscriptionUpdater: Sendable {
+public struct SubscriptionUpdater: SubscriptionUpdating, Sendable {
     /// Far above a large real subscription, which runs to a few megabytes.
     public static let sizeLimit = 20 * 1_024 * 1_024
 

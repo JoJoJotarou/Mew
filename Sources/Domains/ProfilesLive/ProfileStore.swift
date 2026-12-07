@@ -57,13 +57,29 @@ public struct ProfileStore: SubscriptionStore {
         }
     }
 
+    /// Removes the subscription's folder under `profiles/<id>`, ignoring a missing folder.
+    public func deleteSubscriptionData(id: String) throws(ProfileStoreError) {
+        let folder = try profileDirectory(id: id)
+        do {
+            try FileManager.default.removeItem(at: folder)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        } catch {
+            throw .unwritable(path: folder.path, problem: error.localizedDescription)
+        }
+    }
+
     func saveSubscriptionText(_ text: Data, id: String) throws(ProfileStoreError) {
         try write(text, to: try textFile(id: id))
     }
 
-    private func textFile(id: String) throws(ProfileStoreError) -> URL {
+    private func profileDirectory(id: String) throws(ProfileStoreError) -> URL {
         guard ProfileComposer.isSafeProfileID(id) else { throw .invalidID(id) }
-        return root.appending(path: "profiles/\(id)/subscription.yaml")
+        return root.appending(path: "profiles/\(id)", directoryHint: .isDirectory)
+    }
+
+    private func textFile(id: String) throws(ProfileStoreError) -> URL {
+        try profileDirectory(id: id).appending(path: "subscription.yaml")
     }
 
     private func write(_ data: Data, to file: URL) throws(ProfileStoreError) {

@@ -1,5 +1,36 @@
 import Foundation
 import Profiles
+import os
+
+/// Suspends a mock async operation until a test releases it.
+final class UpdateGate: Sendable {
+    private struct State: Sendable {
+        var released = false
+        var continuation: CheckedContinuation<Void, Never>?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let shouldResume = state.withLock { state in
+                if state.released { return true }
+                state.continuation = continuation
+                return false
+            }
+            if shouldResume { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.released = true
+            defer { state.continuation = nil }
+            return state.continuation
+        }
+        continuation?.resume()
+    }
+}
 
 /// Subscriptions covering the cells' combinations: full usage and expiry, used traffic
 /// without a quota, nothing from the server, and failed updates with and without an

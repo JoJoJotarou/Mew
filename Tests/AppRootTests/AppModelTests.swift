@@ -47,4 +47,23 @@ struct AppModelTests {
 
         #expect(model.subscriptions.state == .loaded([subscription]))
     }
+
+    @Test func subscriptionsPageUsesInjectedUpdaterAndPreferences() async throws {
+        let preferences = MockPreferencesStore()
+        let updater = MockSubscriptionUpdater()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                subscriptionStore: MockSubscriptionStore(),
+                subscriptionUpdater: updater
+            ))
+        model.subscriptions.load()
+
+        let error = await model.subscriptions.add(urlString: "https://example.com/sub", name: "Tokyo")
+
+        #expect(error == nil)
+        #expect(updater.calls.count == 1)
+        #expect(!model.subscriptions.activeSubscriptionID.isEmpty)
+        #expect(preferences[.activeSubscriptionID] == model.subscriptions.activeSubscriptionID)
+    }
 }
