@@ -1,0 +1,26 @@
+// core-supervisor target: the command-line tool the app runs the mihomo core under, built
+// from the same sources as the CoreSupervisor executable in Package.swift (which only the
+// tests use). The App target's Embed Helpers phase copies it into Contents/Helpers/.
+
+PRODUCT_NAME = core-supervisor
+PRODUCT_BUNDLE_IDENTIFIER = $(BUNDLE_ID).core-supervisor
+// Codesign takes the identifier from an embedded Info.plist; without one it uses the
+// file name.
+GENERATE_INFOPLIST_FILE = YES
+CREATE_INFOPLIST_SECTION_IN_BINARY = YES
+// Built only into the app: an archive must hold the app alone.
+SKIP_INSTALL = YES
+
+// Signed like the bundled core (scripts/dev/embed-runtime.sh): the app's identity, hardened,
+// with Mihomo.entitlements. Xcode drops the hardened runtime from an ad-hoc signature, and
+// otherwise adds get-task-allow to Debug builds and application-identifier to the
+// entitlements, so all three are set here.
+ENABLE_HARDENED_RUNTIME = YES
+OTHER_CODE_SIGN_FLAGS = --options runtime
+CODE_SIGN_ENTITLEMENTS = Configs/Mihomo.entitlements
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
+
+// As Package.swift's common settings, not the project's MainActor default for app code.
+SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated
+SWIFT_UPCOMING_FEATURE_NONISOLATED_NONSENDING_BY_DEFAULT = YES
+SWIFT_UPCOMING_FEATURE_INFER_ISOLATED_CONFORMANCES = YES

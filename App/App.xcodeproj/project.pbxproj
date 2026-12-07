@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0A000000000000000000005D /* core-supervisor in Embed Helpers */ = {isa = PBXBuildFile; fileRef = 0A0000000000000000000050 /* core-supervisor */; };
 		BAA8289813284E6BBA89D801 /* AppModules in Frameworks */ = {isa = PBXBuildFile; productRef = A61185E003404DEF815872DD /* AppModules */; };
 /* End PBXBuildFile section */
 
@@ -18,7 +19,28 @@
 			remoteGlobalIDString = 0A0000000000000000000020;
 			remoteInfo = App;
 		};
+		0A000000000000000000005A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0A0000000000000000000053;
+			remoteInfo = "core-supervisor";
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		0A000000000000000000005C /* Embed Helpers */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				0A000000000000000000005D /* core-supervisor in Embed Helpers */,
+			);
+			name = "Embed Helpers";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0A0000000000000000000010 /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -28,6 +50,8 @@
 		0A0000000000000000000014 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 		0A0000000000000000000015 /* UITests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = UITests.xcconfig; sourceTree = "<group>"; };
 		0A0000000000000000000016 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		0A0000000000000000000050 /* core-supervisor */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "core-supervisor"; sourceTree = BUILT_PRODUCTS_DIR; };
+		0A0000000000000000000051 /* CoreSupervisor.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CoreSupervisor.xcconfig; sourceTree = "<group>"; };
 		0A0000000000000000000018 /* AppPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = AppPackage; path = ..; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -35,6 +59,12 @@
 		0A0000000000000000000005 /* Application */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Application;
+			sourceTree = "<group>";
+		};
+		0A0000000000000000000052 /* CoreSupervisor */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = CoreSupervisor;
+			path = ../Sources/CoreSupervisor;
 			sourceTree = "<group>";
 		};
 		0A0000000000000000000006 /* UITests */ = {
@@ -50,6 +80,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				BAA8289813284E6BBA89D801 /* AppModules in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0A0000000000000000000055 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -69,6 +106,7 @@
 				0A0000000000000000000018 /* AppPackage */,
 				0A0000000000000000000005 /* Application */,
 				0A0000000000000000000006 /* UITests */,
+				0A0000000000000000000052 /* CoreSupervisor */,
 				0A0000000000000000000004 /* Configs */,
 				0A0000000000000000000003 /* Products */,
 			);
@@ -79,6 +117,7 @@
 			children = (
 				0A0000000000000000000010 /* App.app */,
 				0A0000000000000000000011 /* AppUITests.xctest */,
+				0A0000000000000000000050 /* core-supervisor */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -90,6 +129,7 @@
 				0A0000000000000000000013 /* Project.xcconfig */,
 				0A0000000000000000000014 /* App.xcconfig */,
 				0A0000000000000000000015 /* UITests.xcconfig */,
+				0A0000000000000000000051 /* CoreSupervisor.xcconfig */,
 				0A0000000000000000000016 /* Info.plist */,
 			);
 			path = Configs;
@@ -105,11 +145,13 @@
 				0A0000000000000000000021 /* Sources */,
 				0A0000000000000000000022 /* Frameworks */,
 				0A0000000000000000000023 /* Resources */,
+				0A000000000000000000005C /* Embed Helpers */,
 				0A0000000000000000000027 /* Embed Runtime */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				0A000000000000000000005B /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				0A0000000000000000000005 /* Application */,
@@ -145,6 +187,27 @@
 			productReference = 0A0000000000000000000011 /* AppUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		0A0000000000000000000053 /* core-supervisor */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0A0000000000000000000057 /* Build configuration list for PBXNativeTarget "core-supervisor" */;
+			buildPhases = (
+				0A0000000000000000000054 /* Sources */,
+				0A0000000000000000000055 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0A0000000000000000000052 /* CoreSupervisor */,
+			);
+			name = "core-supervisor";
+			packageProductDependencies = (
+			);
+			productName = "core-supervisor";
+			productReference = 0A0000000000000000000050 /* core-supervisor */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -161,6 +224,9 @@
 					0A0000000000000000000030 = {
 						CreatedOnToolsVersion = 26.2;
 						TestTargetID = 0A0000000000000000000020;
+					};
+					0A0000000000000000000053 = {
+						CreatedOnToolsVersion = 26.2;
 					};
 				};
 			};
@@ -181,6 +247,7 @@
 			targets = (
 				0A0000000000000000000020 /* App */,
 				0A0000000000000000000030 /* AppUITests */,
+				0A0000000000000000000053 /* core-supervisor */,
 			);
 		};
 /* End PBXProject section */
@@ -233,6 +300,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0A0000000000000000000054 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		0A0000000000000000000031 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -247,6 +321,11 @@
 			isa = PBXTargetDependency;
 			target = 0A0000000000000000000020 /* App */;
 			targetProxy = 0A0000000000000000000038 /* PBXContainerItemProxy */;
+		};
+		0A000000000000000000005B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0A0000000000000000000053 /* core-supervisor */;
+			targetProxy = 0A000000000000000000005A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -293,6 +372,20 @@
 			};
 			name = Release;
 		};
+		0A0000000000000000000058 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0A0000000000000000000051 /* CoreSupervisor.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		0A0000000000000000000059 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0A0000000000000000000051 /* CoreSupervisor.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -319,6 +412,15 @@
 			buildConfigurations = (
 				0A0000000000000000000041 /* Debug */,
 				0A0000000000000000000042 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0A0000000000000000000057 /* Build configuration list for PBXNativeTarget "core-supervisor" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0A0000000000000000000058 /* Debug */,
+				0A0000000000000000000059 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

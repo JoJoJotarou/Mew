@@ -23,7 +23,10 @@ let package = Package(
         // domain's targets join it here, so the Xcode project never changes.
         .library(
             name: "AppModules",
-            targets: ["AppRoot", "Mihomo", "MihomoLive", "Platform", "PlatformLive", "Profiles", "ProfilesLive"]),
+            targets: [
+                "AppRoot", "Mihomo", "MihomoLive", "Platform", "PlatformLive", "Profiles", "ProfilesLive", "Runtime",
+                "RuntimeLive",
+            ]),
         // A domain on its own, for an extension or widget that must not link the app.
         .library(name: "PlatformDomain", targets: ["Platform", "PlatformLive"]),
     ],
@@ -83,6 +86,26 @@ let package = Package(
             path: "Sources/Domains/ProfilesLive",
             swiftSettings: common
         ),
+        .target(
+            name: "Runtime",
+            dependencies: ["Mihomo"],
+            path: "Sources/Domains/Runtime",
+            swiftSettings: common
+        ),
+        .target(
+            name: "RuntimeLive",
+            dependencies: ["Runtime", "Mihomo"],
+            path: "Sources/Domains/RuntimeLive",
+            swiftSettings: common
+        ),
+        // Ties the core to the app's lifetime; the app bundles it as Contents/Helpers/core-supervisor,
+        // built by the core-supervisor target of App/App.xcodeproj from these sources. Here it is
+        // built for RuntimeTests.
+        .executableTarget(
+            name: "CoreSupervisor",
+            path: "Sources/CoreSupervisor",
+            swiftSettings: common
+        ),
         // The test targets' view renderer; nothing in the app depends on it.
         .target(
             name: "RenderSupport",
@@ -114,6 +137,14 @@ let package = Package(
             name: "ProfilesTests",
             dependencies: ["Profiles", "ProfilesLive", .product(name: "Yams", package: "Yams")],
             path: "Tests/Domains/ProfilesTests",
+            swiftSettings: common
+        ),
+        // Runs the supervisor (built beside the tests) with stand-in cores under `make test`;
+        // `make test-core` also runs the pinned core (Tests/AGENTS.md).
+        .testTarget(
+            name: "RuntimeTests",
+            dependencies: ["Runtime", "RuntimeLive", "Mihomo", "MihomoLive", "CoreSupervisor"],
+            path: "Tests/Domains/RuntimeTests",
             swiftSettings: common
         ),
         .testTarget(
