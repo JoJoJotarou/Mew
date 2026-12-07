@@ -1,18 +1,24 @@
 import Foundation
 import Mihomo
 
-/// Talks to the core's controller on 127.0.0.1 over HTTP, with the secret Mew started it with.
+/// Talks to the core's controller on 127.0.0.1 over HTTP and WebSocket, with the secret Mew
+/// started it with.
 public final class LiveMihomoClient: MihomoClient, Sendable {
     private let port: UInt16
-    private let secret: String
-    private let timeout: Duration
-    private let session: URLSession
+    let secret: String
+    let timeout: Duration
+    let session: URLSession
+    let clock: any Clock<Duration>
 
-    /// `timeout` bounds each request; `send` sets it on every request.
-    public init(port: UInt16, secret: String, timeout: Duration = .seconds(5)) {
+    /// `timeout` bounds each request, and the opening of each stream's connection; `send` sets
+    /// it on every request. `clock` times the waits before a stream reconnects.
+    public init(
+        port: UInt16, secret: String, timeout: Duration = .seconds(5), clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.port = port
         self.secret = secret
         self.timeout = timeout
+        self.clock = clock
         let configuration = URLSessionConfiguration.ephemeral
         // The core is on this Mac; a system proxy (perhaps Mew's own) must not sit in between.
         configuration.connectionProxyDictionary = [:]
@@ -144,7 +150,7 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
         }
     }
 
-    private func decode<Value: Decodable>(
+    func decode<Value: Decodable>(
         _ type: Value.Type, from data: Data, endpoint: String
     ) throws(MihomoError) -> Value {
         do {
@@ -169,9 +175,10 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
         }
     }
 
-    private func url(_ path: [String], query: [String: String]) -> URL {
+    /// `scheme` is `http` for a request, `ws` for a stream.
+    func url(_ path: [String], query: [String: String], scheme: String = "http") -> URL {
         var components = URLComponents()
-        components.scheme = "http"
+        components.scheme = scheme
         components.host = "127.0.0.1"
         components.port = Int(port)
         components.percentEncodedPath = path.map { "/" + Self.encode($0) }.joined()
@@ -189,7 +196,7 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
     }
 
     /// A `Duration` as the seconds `URLRequest` and `URLSessionConfiguration` take.
-    private static func seconds(_ duration: Duration) -> Double {
+    static func seconds(_ duration: Duration) -> Double {
         let (seconds, attoseconds) = duration.components
         return Double(seconds) + Double(attoseconds) / 1e18
     }

@@ -58,17 +58,7 @@ final class BoundPort {
         // Another process may hold a port in the range, so a taken one means trying another.
         for _ in 0..<100 {
             let port = UInt16.random(in: Self.lowest..<firstEphemeral)
-            var address = sockaddr_in()
-            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-            address.sin_family = sa_family_t(AF_INET)
-            address.sin_port = port.bigEndian
-            address.sin_addr.s_addr = inet_addr("127.0.0.1")
-            let bound = withUnsafePointer(to: &address) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
-                    bind(fd, address, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-                }
-            }
-            if bound {
+            if Self.bind(fd, to: port) {
                 self.fd = fd
                 self.port = port
                 return
@@ -80,7 +70,37 @@ final class BoundPort {
         throw ContractError.setup("cannot bind a port on 127.0.0.1 below \(firstEphemeral): errno \(error)")
     }
 
+    /// `port` again, once the core that listened on it has stopped: the stopped core leaves
+    /// its connections in TIME_WAIT on the port, which only SO_REUSEADDR binds past.
+    init(reusing port: UInt16) throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw ContractError.setup("socket() failed: errno \(errno)") }
+        var on: Int32 = 1
+        guard setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size)) == 0,
+            Self.bind(fd, to: port)
+        else {
+            let error = errno
+            close(fd)
+            throw ContractError.setup("cannot bind 127.0.0.1:\(port) again: errno \(error)")
+        }
+        self.fd = fd
+        self.port = port
+    }
+
     deinit { release() }
+
+    private static func bind(_ fd: Int32, to port: UInt16) -> Bool {
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        return withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                Darwin.bind(fd, address, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+            }
+        }
+    }
 
     /// Frees the port for the process that is about to listen on it.
     func release() {
@@ -111,11 +131,12 @@ final class CoreProcess {
 
     /// Returns once the controller and the mixed port that `configuration` sets listen, the
     /// core passes connections on, and `/version` reports `version`. Releases both ports just
-    /// before the core starts.
-    init(executable: URL, version: String, controllerPort: BoundPort, mixedPort: BoundPort, configuration: String)
-        async throws
-    {
-        let secret = UUID().uuidString
+    /// before the core starts. A core restarted on the same controller port takes the stopped
+    /// one's `secret`, so a client of the first reaches it.
+    init(
+        executable: URL, version: String, controllerPort: BoundPort, mixedPort: BoundPort, configuration: String,
+        secret: String = UUID().uuidString
+    ) async throws {
         controller = ControllerClient(port: controllerPort.port, secret: secret)
         self.mixedPort = mixedPort.port
         home = FileManager.default.temporaryDirectory.appending(
