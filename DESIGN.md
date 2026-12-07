@@ -38,7 +38,7 @@ area on top: status, where traffic exits, speeds and a traffic chart.
 | --- | --- | --- |
 | Panel, from the status item | status, system proxy, TUN, outbound mode, subscription, proxy groups, actions | custom drawn, this file |
 | Flyout, beside the panel | one list opened from a panel row: subscriptions, groups and their nodes, Core actions | same chrome as the panel |
-| Main window | what changes often: subscriptions (add, edit, remove, order, update interval), connections, rules, logs, later statistics | fully native |
+| Main window | what changes often: the Subscriptions page, which manages subscriptions (add, edit, remove, order, update interval) while the panel's flyout only switches the current one and updates; connections, rules, logs, later statistics | fully native |
 | Settings window | set-once preferences: ports, launch at login, chart style, node-search threshold, TUN, updates | standard `Settings` scene with `Form` |
 
 - Put each item in one surface only, because two homes drift apart.
@@ -59,7 +59,7 @@ area on top: status, where traffic exits, speeds and a traffic chart.
   `Table`. Don't add custom backgrounds or restyle the title bar or toolbar, because the system
   styles them and a custom look drifts from every other Mac app. Mew's colors appear only inside
   table cells.
-- Title the main window after the page it shows (Connections, Rules, Logs), not "Mew"; give
+- Title the main window after the page it shows (Subscriptions, Connections, Rules, Logs), not "Mew"; give
   toolbar items symbols with tooltips; let log text be selected and copied.
 - Offer Appearance in Settings as System, Light and Dark, defaulting to System, and apply it to
   every window, the panel and its flyouts at once (see [Departures](#departures-from-the-hig)).

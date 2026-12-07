@@ -34,7 +34,7 @@ let package = Package(
     targets: [
         .target(
             name: "AppRoot",
-            dependencies: ["SettingsFeature", "Platform"],
+            dependencies: ["SettingsFeature", "SubscriptionsFeature", "Platform", "Profiles"],
             swiftSettings: ui
         ),
         .target(
@@ -131,9 +131,28 @@ let package = Package(
             dependencies: [
                 "AppRoot",
                 "Platform",
+                "Profiles",
                 "SettingsFeature",
+                "SubscriptionsFeature",
             ],
             path: "Tests/AppRootTests",
+            swiftSettings: ui
+        ),
+        .target(
+            name: "SubscriptionsFeature",
+            dependencies: ["Profiles", "DesignSystem"],
+            path: "Sources/Features/Subscriptions",
+            resources: [.process("Resources")],
+            swiftSettings: ui
+        ),
+        .testTarget(
+            name: "SubscriptionsFeatureTests",
+            dependencies: [
+                "SubscriptionsFeature",
+                "RenderSupport",
+                "Profiles",
+            ],
+            path: "Tests/Features/SubscriptionsTests",
             swiftSettings: ui
         ),
     ]
