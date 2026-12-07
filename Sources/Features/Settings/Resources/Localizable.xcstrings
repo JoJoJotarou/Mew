@@ -11,12 +11,32 @@
         }
       }
     },
+    "Apply" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用"
+          }
+        }
+      }
+    },
     "Automatically check for updates" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动检查更新"
+          }
+        }
+      }
+    },
+    "Bundled GEO data files are missing from the app." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用中缺少内置的 GEO 数据文件。"
           }
         }
       }
@@ -37,6 +57,106 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查更新…"
+          }
+        }
+      }
+    },
+    "Controller Port" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制器端口"
+          }
+        }
+      }
+    },
+    "Controller port %@ is already in use by another app." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制器端口 %@ 已被其他应用占用。"
+          }
+        }
+      }
+    },
+    "Controller port %@ is invalid. Choose a port from 1 to 65535." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制器端口 %@ 无效，请选择 1 到 65535 之间的端口。"
+          }
+        }
+      }
+    },
+    "Controller port must be a number from 1 to 65535." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制器端口必须是 1 到 65535 之间的数字。"
+          }
+        }
+      }
+    },
+    "Core" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核"
+          }
+        }
+      }
+    },
+    "Core configuration check failed: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核配置校验失败：%@"
+          }
+        }
+      }
+    },
+    "Core did not become ready: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核未能就绪：%@"
+          }
+        }
+      }
+    },
+    "Core exited unexpectedly during startup (status %@)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核在启动期间意外退出（状态码 %@）。"
+          }
+        }
+      }
+    },
+    "Core failed to launch: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核启动失败：%@"
+          }
+        }
+      }
+    },
+    "Core startup was cancelled." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核启动已取消。"
           }
         }
       }
@@ -81,12 +201,332 @@
         }
       }
     },
+    "Logs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日志"
+          }
+        }
+      }
+    },
+    "Mixed and controller ports cannot both be %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "混合端口和控制器端口不能同为 %@。"
+          }
+        }
+      }
+    },
+    "Mixed Port" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "混合端口"
+          }
+        }
+      }
+    },
+    "Mixed port %@ is already in use by another app." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "混合端口 %@ 已被其他应用占用。"
+          }
+        }
+      }
+    },
+    "Mixed port %@ is invalid. Choose a port from 1 to 65535." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "混合端口 %@ 无效，请选择 1 到 65535 之间的端口。"
+          }
+        }
+      }
+    },
+    "Mixed port must be a number from 1 to 65535." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "混合端口必须是 1 到 65535 之间的数字。"
+          }
+        }
+      }
+    },
+    "Open Logs Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开日志文件夹"
+          }
+        }
+      }
+    },
+    "Port changes restart the core." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改端口会重启内核。"
+          }
+        }
+      }
+    },
+    "Profile configuration could not be serialized: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置无法序列化：%@"
+          }
+        }
+      }
+    },
+    "Profile configuration exceeds the %@-node limit." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置节点数超过了 %@ 的上限。"
+          }
+        }
+      }
+    },
+    "Profile configuration has a duplicate key at %@ (line %@)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置在 %1$@ 处存在重复键（第 %2$@ 行）。"
+          }
+        }
+      }
+    },
+    "Profile configuration has a duplicate key at %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置在 %@ 处存在重复键。"
+          }
+        }
+      }
+    },
+    "Profile configuration has a non-string key at %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置在 %@ 处存在非字符串键。"
+          }
+        }
+      }
+    },
+    "Profile configuration has an invalid YAML merge at %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置在 %@ 处存在无效的 YAML 合并。"
+          }
+        }
+      }
+    },
+    "Profile configuration has an unsupported YAML tag at %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置在 %@ 处存在不支持的 YAML 标签。"
+          }
+        }
+      }
+    },
+    "Profile configuration must be a YAML mapping." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置根节点必须是 YAML 映射。"
+          }
+        }
+      }
+    },
+    "Profile data could not be read (%@): %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取配置数据（%1$@）：%2$@"
+          }
+        }
+      }
+    },
+    "Profile data could not be saved (%@): %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法保存配置数据（%1$@）：%2$@"
+          }
+        }
+      }
+    },
+    "Profile data is damaged (%@): %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置数据已损坏（%1$@）：%2$@"
+          }
+        }
+      }
+    },
+    "Profile ID \"%@\" is invalid." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置 ID“%@”无效。"
+          }
+        }
+      }
+    },
+    "Profile uses an unsupported local file provider (%@: %@)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置使用了不支持的本地文件提供者（%1$@：%2$@）。"
+          }
+        }
+      }
+    },
+    "Profile YAML is invalid on line %@: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置第 %1$@ 行 YAML 无效：%2$@"
+          }
+        }
+      }
+    },
+    "Profile YAML is invalid: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置 YAML 无效：%@"
+          }
+        }
+      }
+    },
+    "Restart Core" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启内核"
+          }
+        }
+      }
+    },
+    "Running (Port %@) · %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在运行（端口 %1$@）· %2$@"
+          }
+        }
+      }
+    },
+    "Running (Port %@) · Standby" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在运行（端口 %@）· 待机"
+          }
+        }
+      }
+    },
+    "Starting…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在启动…"
+          }
+        }
+      }
+    },
+    "Status" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "状态"
+          }
+        }
+      }
+    },
+    "Stopped" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已停止"
+          }
+        }
+      }
+    },
     "System" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "跟随系统"
+          }
+        }
+      }
+    },
+    "The bundled core supervisor is missing from the app." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用中缺少内置的内核守护进程。"
+          }
+        }
+      }
+    },
+    "The bundled mihomo core is missing from the app." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用中缺少内置的 mihomo 内核。"
+          }
+        }
+      }
+    },
+    "Two subscriptions share the ID \"%@\"." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有两个订阅共用了 ID“%@”。"
           }
         }
       }

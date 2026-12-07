@@ -93,7 +93,7 @@ final class CoreSupervisorTests {
     @Test func killsAChildThatIgnoresTermAfterTheLogLosesItsReader() throws {
         // The app's death takes the log pipe's reader with it, before the supervisor writes
         // the message it sends with SIGKILL.
-        let core = try scratch.script("core.sh", "echo $$; trap '' TERM; while :; do sleep 0.1; done")
+        let core = try scratch.script("core.sh", "trap '' TERM; echo $$; while :; do sleep 0.1; done")
         let supervisor = Process()
         supervisor.executableURL = Support.supervisor
         supervisor.arguments = [core.path]

@@ -1,8 +1,12 @@
+import AppKit
 import AppRoot
 import Foundation
+import MihomoLive
+import OSLog
 import Platform
 import PlatformLive
 import ProfilesLive
+import RuntimeLive
 import SwiftUI
 
 /// Composition root: the only place that knows the live services.
@@ -15,6 +19,7 @@ struct MainApp: App {
         let model = AppModel(services: makeServices())
         _model = State(initialValue: model)
         appDelegate.onLaunch = { model.start() }
+        appDelegate.onTerminate = { await model.stop() }
     }
 
     var body: some Scene {
@@ -31,8 +36,15 @@ private func makeServices() -> AppServices {
             return .mock()
         }
     #endif
-    let profileStore = ProfileStore(root: dataRoot())
+    let root = dataRoot()
+    let profileStore = ProfileStore(root: root)
     let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+    let bundle: RuntimeBundle
+    do {
+        bundle = try RuntimeBundle(bundle: .main, dataRoot: root)
+    } catch {
+        preconditionFailure("the app bundle has no MewCoreVersion: \(error)")
+    }
     return AppServices(
         platform: PlatformServices(
             updater: LiveUpdaterService(),
@@ -40,12 +52,30 @@ private func makeServices() -> AppServices {
             appearance: LiveAppearanceService()
         ),
         subscriptionStore: profileStore,
-        subscriptionUpdater: SubscriptionUpdater(store: profileStore, userAgent: "Mew/\(appVersion) clash.meta")
+        subscriptionUpdater: SubscriptionUpdater(store: profileStore, userAgent: "Mew/\(appVersion) clash.meta"),
+        coreProcess: bundle.makeProcess { port, secret in
+            LiveMihomoClient(port: port, secret: secret)
+        },
+        openLogsFolder: { openDirectory(bundle.logsDirectory) }
     )
 }
 
-/// Where Mew keeps its data: subscriptions now, the core's home later. The app is not
-/// sandboxed, so this is the user's own Application Support, not a container.
+private func openDirectory(_ url: URL) {
+    do {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    } catch {
+        Log.app.error(
+            "creating logs folder failed at \(url.path, privacy: .private): \(String(describing: error), privacy: .private)"
+        )
+        return
+    }
+    if !NSWorkspace.shared.open(url) {
+        Log.app.error("opening logs folder failed at \(url.path, privacy: .private)")
+    }
+}
+
+/// Where Mew keeps its data: subscriptions and the core's home. The app is not sandboxed,
+/// so this is the user's own Application Support, not a container.
 private func dataRoot() -> URL {
     guard let bundleID = Bundle.main.bundleIdentifier else {
         preconditionFailure("the app bundle has no CFBundleIdentifier")

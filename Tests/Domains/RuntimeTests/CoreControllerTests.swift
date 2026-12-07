@@ -607,4 +607,27 @@ struct CoreControllerTests {
             try RuntimeBundle(bundle: bundle, dataRoot: dataRoot)
         }
     }
+
+    @Test func failStopsActiveProcessAndReportsFailure() async {
+        let process = MockCoreProcess()
+        let controller = CoreController(process: process)
+        let storeError = ProfileStoreError.unreadable(path: "profiles/a/subscription.yaml", problem: "missing")
+
+        await controller.fail(with: .profileReadFailed(storeError))
+        #expect(controller.state == .failed(.profileReadFailed(storeError)))
+        #expect(controller.client == nil)
+        #expect(process.stopCount == 0)
+
+        await controller.apply(profile: .standby, settings: CoreSettings())
+        guard case .running = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+
+        let corruptError = ProfileStoreError.corrupt(path: "subscriptions.json", problem: "bad json")
+        await controller.fail(with: .profileReadFailed(corruptError))
+        #expect(controller.state == .failed(.profileReadFailed(corruptError)))
+        #expect(controller.client == nil)
+        #expect(process.stopCount == 1)
+    }
 }
