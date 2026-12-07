@@ -1,8 +1,16 @@
+import Foundation
+
 /// Where the user's subscriptions are kept, in the user's order.
 public protocol SubscriptionStore: Sendable {
     /// An empty list only when nothing has been saved yet; a file that cannot be read or
     /// decoded throws, so it never reads as no subscriptions.
     func loadSubscriptions() throws(ProfileStoreError) -> [Subscription]
+    /// Replaces the stored subscription list atomically in the given order.
+    func saveSubscriptions(_ subscriptions: [Subscription]) throws(ProfileStoreError)
+    /// Removes a subscription's stored profile folder, ignoring a missing folder.
+    func deleteSubscriptionData(id: String) throws(ProfileStoreError)
+    /// Returns the subscription's stored YAML text as last downloaded.
+    func subscriptionText(id: String) throws(ProfileStoreError) -> Data
 }
 
 public enum ProfileStoreError: Error, Equatable {

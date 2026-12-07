@@ -171,7 +171,7 @@ let package = Package(
         ),
         .target(
             name: "SubscriptionsFeature",
-            dependencies: ["Profiles", "DesignSystem"],
+            dependencies: ["Profiles", "Platform", "DesignSystem"],
             path: "Sources/Features/Subscriptions",
             resources: [.process("Resources")],
             swiftSettings: ui
@@ -182,6 +182,7 @@ let package = Package(
                 "SubscriptionsFeature",
                 "RenderSupport",
                 "Profiles",
+                "Platform",
             ],
             path: "Tests/Features/SubscriptionsTests",
             swiftSettings: ui
