@@ -109,7 +109,7 @@ struct MihomoContractTests {
         try await rest("GET-group-Select-delay.unreachable.json", ["group", "Select", "delay"], query: unreachable)
 
         // A connection held open through the core fills /connections.
-        let held = try await ProxiedConnection(session: api.session, mixedPort: mixedPort, to: server)
+        let held = try await ProxiedConnection(mixedPort: mixedPort, to: server)
         defer { held.close() }
 
         try await rest("GET-version.json", ["version"])
@@ -145,7 +145,7 @@ struct MihomoContractTests {
             group.addTask { try await api.messages(["logs"], query: ["level": "info"], count: 3) }
             group.addTask {
                 while !Task.isCancelled {
-                    try await ProxiedConnection(session: api.session, mixedPort: mixedPort, to: server).close()
+                    try await ProxiedConnection(mixedPort: mixedPort, to: server).close()
                 }
                 return nil
             }

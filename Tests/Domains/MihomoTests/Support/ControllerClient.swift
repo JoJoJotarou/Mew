@@ -1,4 +1,6 @@
 import Foundation
+import Network
+import os
 
 /// The core's external controller on 127.0.0.1, spoken to the way the app will: REST and
 /// WebSocket with a bearer secret.
@@ -10,7 +12,7 @@ struct ControllerClient: Sendable {
 
     let port: UInt16
     let secret: String
-    let session: URLSession = {
+    private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         // A system proxy (perhaps a running Mew or another core) must not sit in between.
         configuration.connectionProxyDictionary = [:]
@@ -34,6 +36,12 @@ struct ControllerClient: Sendable {
             throw ContractError.unexpectedResponse("\(method) /\(path.joined(separator: "/")) got no HTTP response")
         }
         return Response(status: response.statusCode, body: data)
+    }
+
+    /// Cancels what is in flight and frees the session, which would otherwise live as long
+    /// as the test process.
+    func invalidate() {
+        session.invalidateAndCancel()
     }
 
     /// The first `count` messages a WebSocket endpoint sends.
@@ -73,29 +81,66 @@ struct ControllerClient: Sendable {
 
 /// A TCP connection through the core's mixed port (HTTP CONNECT) to 127.0.0.1:`port`, with
 /// one HTTP request answered on it. The core tracks it as a connection until `close()`.
+///
+/// An `NWConnection`, not a `URLSessionStreamTask`: CFNetwork adds a stream task to its
+/// session's task list and removes it again on the connection's own queue, not the
+/// session's, so opening and closing them while other tasks run on the same session
+/// corrupts the heap (SIGABRT in `-[__NSURLSessionLocal addConnectionlessTask:]`).
 struct ProxiedConnection: Sendable {
-    private let task: URLSessionStreamTask
+    private let connection: NWConnection
 
-    init(session: URLSession, mixedPort: UInt16, to port: UInt16) async throws {
-        task = session.streamTask(withHostName: "127.0.0.1", port: Int(mixedPort))
-        task.resume()
-        let target = "127.0.0.1:\(port)"
-        try await task.write(Data("CONNECT \(target) HTTP/1.1\r\nHost: \(target)\r\n\r\n".utf8), timeout: 10)
-        let connect = try await readHead()
-        guard connect.hasPrefix("HTTP/1.1 200") else {
-            close()
-            throw ContractError.unexpectedResponse("CONNECT \(target) through the core answered \(connect)")
+    init(mixedPort: UInt16, to port: UInt16) async throws {
+        guard let mixed = NWEndpoint.Port(rawValue: mixedPort) else {
+            throw ContractError.setup("\(mixedPort) is not a port")
         }
-        try await task.write(Data("GET /hold HTTP/1.1\r\nHost: \(target)\r\n\r\n".utf8), timeout: 10)
-        let answer = try await readHead()
-        guard answer.hasPrefix("HTTP/1.1 204") else {
+        connection = NWConnection(host: "127.0.0.1", port: mixed, using: .tcp)
+        do {
+            try await Self.start(connection)
+            let target = "127.0.0.1:\(port)"
+            try await send("CONNECT \(target) HTTP/1.1\r\nHost: \(target)\r\n\r\n")
+            let connect = try await readHead()
+            guard connect.hasPrefix("HTTP/1.1 200") else {
+                throw ContractError.unexpectedResponse("CONNECT \(target) through the core answered \(connect)")
+            }
+            try await send("GET /hold HTTP/1.1\r\nHost: \(target)\r\n\r\n")
+            let answer = try await readHead()
+            guard answer.hasPrefix("HTTP/1.1 204") else {
+                throw ContractError.unexpectedResponse("GET through the core answered \(answer)")
+            }
+        } catch {
             close()
-            throw ContractError.unexpectedResponse("GET through the core answered \(answer)")
+            throw error
         }
     }
 
     func close() {
-        task.cancel()
+        connection.cancel()
+    }
+
+    /// Returns once the connection to the mixed port is up; a refused one throws.
+    private static func start(_ connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let pending = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: continuation)
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready: pending.withLock { $0.take() }?.resume()
+                case .waiting(let error), .failed(let error): pending.withLock { $0.take() }?.resume(throwing: error)
+                case .cancelled: pending.withLock { $0.take() }?.resume(throwing: CancellationError())
+                default: break
+                }
+            }
+            connection.start(queue: DispatchQueue(label: "ProxiedConnection"))
+        }
+    }
+
+    private func send(_ text: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            connection.send(
+                content: Data(text.utf8),
+                completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                })
+        }
     }
 
     /// Reads up to the blank line ending a response head; neither side sends a body.
@@ -103,13 +148,25 @@ struct ProxiedConnection: Sendable {
         var head = Data()
         let end = Data("\r\n\r\n".utf8)
         while head.range(of: end) == nil {
-            let (data, atEOF) = try await task.readData(ofMinLength: 1, maxLength: 4096, timeout: 10)
+            let (data, isComplete) = try await receive()
             if let data { head.append(data) }
-            if atEOF && head.range(of: end) == nil {
+            if isComplete && head.range(of: end) == nil {
                 throw ContractError.unexpectedResponse(
                     "the connection closed after \(String(decoding: head, as: UTF8.self))")
             }
         }
         return String(decoding: head, as: UTF8.self)
+    }
+
+    private func receive() async throws -> (Data?, Bool) {
+        try await withCheckedThrowingContinuation { continuation in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: (data, isComplete))
+                }
+            }
+        }
     }
 }
