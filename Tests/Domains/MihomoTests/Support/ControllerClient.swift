@@ -51,16 +51,24 @@ struct ControllerClient: Sendable {
         let task = session.webSocketTask(with: request)
         task.resume()
         defer { task.cancel(with: .normalClosure, reason: nil) }
-        var messages: [Data] = []
-        while messages.count < count {
-            switch try await task.receive() {
-            case .string(let text): messages.append(Data(text.utf8))
-            case .data(let data): messages.append(data)
-            @unknown default:
-                throw ContractError.unexpectedResponse("/\(path.joined(separator: "/")) sent an unknown message kind")
+        // `receive` ignores the task's cancellation, so a quiet endpoint (the log) would keep
+        // a cancelled caller, and the task group around it, waiting forever. Cancelling the
+        // socket fails the `receive`.
+        return try await withTaskCancellationHandler {
+            var messages: [Data] = []
+            while messages.count < count {
+                switch try await task.receive() {
+                case .string(let text): messages.append(Data(text.utf8))
+                case .data(let data): messages.append(data)
+                @unknown default:
+                    throw ContractError.unexpectedResponse(
+                        "/\(path.joined(separator: "/")) sent an unknown message kind")
+                }
             }
+            return messages
+        } onCancel: {
+            task.cancel(with: .normalClosure, reason: nil)
         }
-        return messages
     }
 
     private func url(scheme: String, _ path: [String], query: [String: String]) throws -> URL {

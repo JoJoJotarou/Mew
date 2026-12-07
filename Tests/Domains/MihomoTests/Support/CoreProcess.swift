@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import os
 
 /// The settings `make test-core` passes in; nil when MEW_CORE is unset, which skips the
 /// contract tests.
@@ -130,14 +131,31 @@ final class CoreProcess {
         process.standardInput = input
 
         let (events, sink) = AsyncStream.makeStream(of: Startup.self, bufferingPolicy: .unbounded)
-        let reader = output.fileHandleForReading
-        Task {
-            do {
-                for try await line in reader.bytes.lines { sink.yield(.line(line)) }
-            } catch {
-                sink.yield(.line("reading the core's output failed: \(error)"))
+        // Not `FileHandle.bytes`: its reads wait in a blocking read() that holds up the other
+        // cores' readers in this process, so while a running core is quiet, the next core's
+        // startup lines go unread and its start never returns.
+        let pending = OSAllocatedUnfairLock(initialState: Data())
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            let complete = pending.withLock { buffer in
+                buffer.append(data)
+                var lines: [String] = []
+                while let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
+                    lines.append(String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self))
+                    buffer.removeSubrange(buffer.startIndex...newline)
+                }
+                // At the end of the output, an unterminated last line still counts.
+                if data.isEmpty && !buffer.isEmpty {
+                    lines.append(String(decoding: buffer, as: UTF8.self))
+                    buffer.removeAll()
+                }
+                return lines
             }
-            sink.finish()
+            for line in complete { sink.yield(.line(line)) }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                sink.finish()
+            }
         }
         // Watched before the core starts, so the file cannot appear unseen.
         let directory = open(home.path, O_EVTONLY)
