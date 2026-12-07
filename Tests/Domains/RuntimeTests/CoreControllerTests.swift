@@ -1,0 +1,610 @@
+import Foundation
+import Mihomo
+import Profiles
+import Runtime
+import RuntimeLive
+import Testing
+import os
+
+@Suite(.timeLimit(.minutes(1)))
+@MainActor
+struct CoreControllerTests {
+    @Test func startsStandbyAndVerifiesReadBack() async {
+        let client = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 7890,
+                mode: "rule",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ))
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+        let settings = CoreSettings(mixedPort: 7890, controllerPort: 9090, mode: .rule)
+
+        await controller.apply(profile: .standby, settings: settings)
+
+        #expect(process.startCalls.count == 1)
+        #expect(process.startCalls[0].ports == CorePorts(mixed: 7890, controller: 9090))
+        #expect(process.startCalls[0].configuration.contains("MATCH,DIRECT"))
+        #expect(client.configsCallCount == 1)
+        #expect(controller.client != nil)
+        #expect(controller.lastProfile == .standby)
+        #expect(controller.lastSettings == settings)
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+        #expect(info.profile == .standby)
+        #expect(info.ports == CorePorts(mixed: 7890, controller: 9090))
+        #expect(info.mode == .rule)
+        #expect(info.overrides.contains { $0.reason == .listenOnMewPort })
+        #expect(info.overrides.contains { $0.reason == .defaultGeoUpdate })
+    }
+
+    @Test func startsSubscriptionAndPreservesOverrides() async {
+        let process = MockCoreProcess()
+        let controller = CoreController(process: process)
+        let rawYAML = Data(
+            """
+            mixed-port: 1080
+            mode: direct
+            proxy-providers:
+              airport:
+                type: http
+                url: https://example.com/sub.yaml
+                interval: 3600
+            rules:
+              - MATCH,DIRECT
+            """.utf8)
+        let profile = CoreProfile.subscription(id: "sub-1", name: "Airport", rawYAML: rawYAML)
+        let settings = CoreSettings(mixedPort: 7891, controllerPort: 9091, mode: .global)
+
+        await controller.apply(profile: profile, settings: settings)
+
+        #expect(process.startCalls.count == 1)
+        #expect(process.startCalls[0].configuration.contains("profiles/sub-1/proxy-providers-"))
+        #expect(controller.client != nil)
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+        #expect(info.profile == .subscription(id: "sub-1", name: "Airport"))
+        #expect(info.ports == CorePorts(mixed: 7891, controller: 9091))
+        #expect(info.mode == .global)
+        #expect(info.overrides.contains { $0.keyPath == ["mixed-port"] && $0.original == .value("1080") })
+        #expect(info.overrides.contains { $0.keyPath == ["mode"] && $0.written == "global" })
+        #expect(info.overrides.contains { $0.reason == .providerCache })
+    }
+
+    @Test func rejectsSameOrZeroPortsWithoutStartingProcess() async {
+        let process = MockCoreProcess()
+        let controller = CoreController(process: process)
+
+        await controller.apply(
+            profile: .standby,
+            settings: CoreSettings(mixedPort: 7890, controllerPort: 7890, mode: .rule)
+        )
+        #expect(controller.state == .failed(.samePort(7890)))
+        #expect(controller.client == nil)
+        #expect(process.startCalls.isEmpty)
+        #expect(process.stopCount == 0)
+
+        await controller.apply(
+            profile: .standby,
+            settings: CoreSettings(mixedPort: 0, controllerPort: 9090, mode: .rule)
+        )
+        #expect(controller.state == .failed(.invalidPort(0, use: .mixed)))
+        #expect(process.startCalls.isEmpty)
+
+        await controller.apply(
+            profile: .standby,
+            settings: CoreSettings(mixedPort: 7890, controllerPort: 0, mode: .rule)
+        )
+        #expect(controller.state == .failed(.invalidPort(0, use: .controller)))
+        #expect(process.startCalls.isEmpty)
+    }
+
+    @Test func compositionFailureStopsPreviouslyRunningCore() async {
+        let process = MockCoreProcess()
+        let controller = CoreController(process: process)
+        await controller.apply(profile: .standby, settings: CoreSettings())
+        guard case .running = controller.state else {
+            Issue.record("expected .running")
+            return
+        }
+
+        let broken = CoreProfile.subscription(id: "bad", name: "Broken", rawYAML: Data("just a string".utf8))
+        await controller.apply(profile: broken, settings: CoreSettings())
+
+        #expect(process.startCalls.count == 1)
+        #expect(process.stopCount == 1)
+        #expect(controller.client == nil)
+        #expect(controller.state == .failed(.compositionFailed(.rootNotMapping)))
+    }
+
+    @Test(arguments: [
+        CoreProcessError.portInUse(port: 7890, use: .mixed),
+        .notReady(reason: "timed out", log: ["line 1"]),
+        .exitedDuringStart(status: 1, log: ["fatal error"]),
+    ])
+    func mapsProcessFailureToFailedState(_ error: CoreProcessError) async {
+        let process = MockCoreProcess { _, _ in .failure(error) }
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings())
+
+        #expect(process.stopCount == 0)
+        #expect(controller.client == nil)
+        #expect(controller.state == .failed(.process(error)))
+    }
+
+    @Test func readBackThrowsStopsCoreAndFailsVerification() async {
+        let client = MockMihomoClient { .failure(.rejected(status: 500, message: "internal error")) }
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings())
+
+        #expect(process.stopCount == 1)
+        #expect(controller.client == nil)
+        guard case .failed(.verificationFailed(let message)) = controller.state else {
+            Issue.record("expected .verificationFailed, got \(controller.state)")
+            return
+        }
+        #expect(message.contains("GET /configs failed"))
+    }
+
+    @Test func readBackMismatchStopsCoreAndFailsVerification() async {
+        let wrongPortClient = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 1234,
+                mode: "rule",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ))
+        let process = MockCoreProcess(defaultClient: wrongPortClient)
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: 9090))
+
+        #expect(process.stopCount == 1)
+        #expect(controller.client == nil)
+        guard case .failed(.verificationFailed(let portMessage)) = controller.state else {
+            Issue.record("expected .verificationFailed, got \(controller.state)")
+            return
+        }
+        #expect(portMessage.contains("mixed-port 1234"))
+
+        let wrongModeClient = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 7890,
+                mode: "direct",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ))
+        process.startHandler = { _, _ in .success(wrongModeClient) }
+
+        await controller.apply(
+            profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: 9090, mode: .global))
+
+        #expect(process.stopCount == 2)
+        #expect(controller.client == nil)
+        guard case .failed(.verificationFailed(let modeMessage)) = controller.state else {
+            Issue.record("expected .verificationFailed, got \(controller.state)")
+            return
+        }
+        #expect(modeMessage.contains("mode 'direct'"))
+    }
+
+    @Test(arguments: [
+        (
+            CoreConfigs(
+                mixedPort: 7890,
+                mode: "rule",
+                logLevel: "warning",
+                allowLan: true,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ),
+            "allow-lan true"
+        ),
+        (
+            CoreConfigs(
+                mixedPort: 7890,
+                mode: "rule",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "0.0.0.0",
+                tun: .init(enable: false)
+            ),
+            "bind-address '0.0.0.0'"
+        ),
+        (
+            CoreConfigs(
+                mixedPort: 7890,
+                mode: "rule",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: true)
+            ),
+            "tun.enable true"
+        ),
+    ])
+    func readBackSecurityMismatchStopsCoreAndFailsVerification(
+        configs: CoreConfigs, expectedSubstring: String
+    ) async {
+        let client = MockMihomoClient(configs: configs)
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: 9090))
+
+        #expect(process.stopCount == 1)
+        #expect(controller.client == nil)
+        guard case .failed(.verificationFailed(let message)) = controller.state else {
+            Issue.record("expected .verificationFailed, got \(controller.state)")
+            return
+        }
+        #expect(message.contains(expectedSubstring))
+    }
+
+    @Test func readBackAllowsCaseInsensitiveMode() async {
+        let client = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 7890,
+                mode: "Rule",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ))
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings(mode: .rule))
+
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+        #expect(info.mode == .rule)
+    }
+
+    @Test func switchingProfileRestartsCoreWithNewConfiguration() async {
+        let process = MockCoreProcess()
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: 9090))
+        let subYAML = Data("rules:\n  - MATCH,DIRECT\n".utf8)
+        await controller.apply(
+            profile: .subscription(id: "sub-2", name: "Work", rawYAML: subYAML),
+            settings: CoreSettings(mixedPort: 7892, controllerPort: 9092, mode: .direct)
+        )
+
+        #expect(process.startCalls.count == 2)
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+        #expect(info.profile == .subscription(id: "sub-2", name: "Work"))
+        #expect(info.ports == CorePorts(mixed: 7892, controller: 9092))
+        #expect(info.mode == .direct)
+    }
+
+    @Test func rapidConcurrentApplyPreventsStaleStartFromClobberingLatestState() async {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<any MihomoClient, CoreProcessError>, Never>?>(
+            initialState: nil)
+        let firstEntered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let staleClient = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 7890,
+                mode: "rule",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ))
+        let latestClient = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 7895,
+                mode: "global",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ))
+        let callIndex = OSAllocatedUnfairLock(initialState: 0)
+
+        let process = MockCoreProcess { _, _ in
+            let current = callIndex.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            if current == 1 {
+                return await withCheckedContinuation { continuation in
+                    gate.withLock { $0 = continuation }
+                    firstEntered.withLock { $0.take() }?.resume()
+                }
+            }
+            return .success(latestClient)
+        }
+        let controller = CoreController(process: process)
+
+        let firstTask = Task {
+            await controller.apply(
+                profile: .standby,
+                settings: CoreSettings(mixedPort: 7890, controllerPort: 9090, mode: .rule)
+            )
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                firstEntered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+        #expect(controller.state == .starting(profile: .standby, ports: CorePorts(mixed: 7890, controller: 9090)))
+
+        let sub = CoreProfile.subscription(id: "fast", name: "Fast", rawYAML: Data("rules:\n  - MATCH,DIRECT\n".utf8))
+        let secondTask = Task {
+            await controller.apply(
+                profile: sub,
+                settings: CoreSettings(mixedPort: 7895, controllerPort: 9095, mode: .global)
+            )
+        }
+        while controller.lastProfile != sub {
+            await Task.yield()
+        }
+
+        // Now resolve the stale first start with a client: it must NOT overwrite latest state or stop the core.
+        gate.withLock { $0.take() }?.resume(returning: .success(staleClient))
+        await firstTask.value
+        await secondTask.value
+
+        guard case .running(let latestInfo) = controller.state else {
+            Issue.record("expected latest .running, got \(controller.state)")
+            return
+        }
+        #expect(latestInfo.profile == .subscription(id: "fast", name: "Fast"))
+        #expect(latestInfo.ports == CorePorts(mixed: 7895, controller: 9095))
+        #expect(latestInfo.mode == .global)
+        #expect(process.stopCount == 0)
+        #expect(staleClient.configsCallCount == 0)
+        #expect(latestClient.configsCallCount == 1)
+        #expect(controller.state == .running(latestInfo))
+    }
+
+    @Test func stopCancelsInFlightStartAndClearsClient() async {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<any MihomoClient, CoreProcessError>, Never>?>(
+            initialState: nil)
+        let firstEntered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let process = MockCoreProcess { _, _ in
+            await withCheckedContinuation { continuation in
+                gate.withLock { $0 = continuation }
+                firstEntered.withLock { $0.take() }?.resume()
+            }
+        }
+        let controller = CoreController(process: process)
+
+        let applyTask = Task {
+            await controller.apply(profile: .standby, settings: CoreSettings())
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                firstEntered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+
+        let stopTask = Task {
+            await controller.stop()
+        }
+        while controller.state != .stopped {
+            await Task.yield()
+        }
+        #expect(controller.state == .stopped)
+        #expect(controller.client == nil)
+
+        gate.withLock { $0.take() }?.resume(returning: .failure(.cancelled))
+        await stopTask.value
+        await applyTask.value
+
+        #expect(process.stopCount == 1)
+        #expect(controller.state == .stopped)
+        #expect(controller.client == nil)
+    }
+
+    @Test func stopStopsProcessEvenWhenInFlightStartResolvesSuccess() async {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<any MihomoClient, CoreProcessError>, Never>?>(
+            initialState: nil)
+        let firstEntered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let process = MockCoreProcess { _, _ in
+            await withCheckedContinuation { continuation in
+                gate.withLock { $0 = continuation }
+                firstEntered.withLock { $0.take() }?.resume()
+            }
+        }
+        let controller = CoreController(process: process)
+
+        let applyTask = Task {
+            await controller.apply(profile: .standby, settings: CoreSettings())
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                firstEntered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+
+        let stopTask = Task {
+            await controller.stop()
+        }
+        while controller.state != .stopped {
+            await Task.yield()
+        }
+
+        gate.withLock { $0.take() }?.resume(returning: .success(MockMihomoClient()))
+        await stopTask.value
+        await applyTask.value
+
+        #expect(process.stopCount >= 1)
+        #expect(controller.state == .stopped)
+        #expect(controller.client == nil)
+    }
+
+    @Test func directCancellationWithoutReplacementStopsCore() async {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<any MihomoClient, CoreProcessError>, Never>?>(
+            initialState: nil)
+        let firstEntered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let process = MockCoreProcess { _, _ in
+            await withCheckedContinuation { continuation in
+                gate.withLock { $0 = continuation }
+                firstEntered.withLock { $0.take() }?.resume()
+            }
+        }
+        let controller = CoreController(process: process)
+
+        let applyTask = Task {
+            await controller.apply(profile: .standby, settings: CoreSettings())
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                firstEntered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+
+        applyTask.cancel()
+        gate.withLock { $0.take() }?.resume(returning: .failure(.cancelled))
+        await applyTask.value
+
+        #expect(process.stopCount == 1)
+        #expect(controller.state == .stopped)
+        #expect(controller.client == nil)
+    }
+
+    @Test func restartReappliesLastProfileAndSettings() async {
+        let shouldFail = OSAllocatedUnfairLock(initialState: true)
+        let process = MockCoreProcess { _, ports in
+            if shouldFail.withLock({ $0 }) {
+                return .failure(.portInUse(port: ports.mixed, use: .mixed))
+            }
+            return .success(
+                MockMihomoClient(
+                    configs: CoreConfigs(
+                        mixedPort: Int(ports.mixed),
+                        mode: "global",
+                        logLevel: "warning",
+                        allowLan: false,
+                        bindAddress: "127.0.0.1",
+                        tun: .init(enable: false)
+                    )))
+        }
+        let controller = CoreController(process: process)
+
+        // Restart before any apply is a no-op.
+        await controller.restart()
+        #expect(process.startCalls.isEmpty)
+        #expect(controller.state == .stopped)
+
+        let settings = CoreSettings(mixedPort: 7893, controllerPort: 9093, mode: .global)
+        await controller.apply(profile: .standby, settings: settings)
+        #expect(controller.state == .failed(.process(.portInUse(port: 7893, use: .mixed))))
+
+        shouldFail.withLock { $0 = false }
+        await controller.restart()
+
+        #expect(process.startCalls.count == 2)
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running after restart, got \(controller.state)")
+            return
+        }
+        #expect(info.profile == .standby)
+        #expect(info.ports == CorePorts(mixed: 7893, controller: 9093))
+        #expect(info.mode == .global)
+    }
+
+    @Test func runtimeBundleResolvesAppPathsAndVersion() throws {
+        let scratch = try Scratch()
+        let appURL = scratch.url.appending(path: "Mew.app")
+        let contents = appURL.appending(path: "Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>CFBundleIdentifier</key>
+                <string>com.example.MewTest</string>
+                <key>MewCoreVersion</key>
+                <string>v1.19.34</string>
+            </dict>
+            </plist>
+            """
+        try Data(plist.utf8).write(to: contents.appending(path: "Info.plist"))
+        let bundle = try #require(Bundle(url: appURL))
+        let dataRoot = scratch.url.appending(path: "ApplicationSupport")
+
+        let resolved = try RuntimeBundle(bundle: bundle, dataRoot: dataRoot)
+
+        #expect(resolved.core.standardizedFileURL == contents.appending(path: "Helpers/mihomo").standardizedFileURL)
+        #expect(
+            resolved.supervisor.standardizedFileURL
+                == contents.appending(path: "Helpers/core-supervisor").standardizedFileURL)
+        #expect(resolved.geoData.standardizedFileURL == contents.appending(path: "Resources/Geo").standardizedFileURL)
+        #expect(resolved.version == "v1.19.34")
+        #expect(resolved.home.standardizedFileURL == dataRoot.appending(path: "Runtime").standardizedFileURL)
+        #expect(
+            resolved.logsDirectory.standardizedFileURL
+                == dataRoot.appending(path: "Runtime/logs").standardizedFileURL)
+    }
+
+    @Test(arguments: [
+        nil,
+        "",
+    ])
+    func runtimeBundleThrowsWhenCoreVersionIsMissingOrEmpty(_ versionEntry: String?) throws {
+        let scratch = try Scratch()
+        let appURL = scratch.url.appending(path: "Mew.app")
+        let contents = appURL.appending(path: "Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let versionLine =
+            if let versionEntry {
+                "<key>MewCoreVersion</key><string>\(versionEntry)</string>"
+            } else {
+                ""
+            }
+        let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>CFBundleIdentifier</key>
+                <string>com.example.MewTest</string>
+                \(versionLine)
+            </dict>
+            </plist>
+            """
+        try Data(plist.utf8).write(to: contents.appending(path: "Info.plist"))
+        let bundle = try #require(Bundle(url: appURL))
+        let dataRoot = scratch.url.appending(path: "ApplicationSupport")
+
+        #expect(throws: RuntimeBundleError.missingCoreVersion) {
+            try RuntimeBundle(bundle: bundle, dataRoot: dataRoot)
+        }
+    }
+}

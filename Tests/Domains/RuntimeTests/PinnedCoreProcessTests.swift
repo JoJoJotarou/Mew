@@ -2,9 +2,12 @@ import Darwin
 import Foundation
 import Mihomo
 import MihomoLive
+import Network
+import Profiles
 import Runtime
 import RuntimeLive
 import Testing
+import os
 
 /// `LiveCoreProcess` with the pinned core and GEO data that `make test-core` names in
 /// MEW_CORE, MEW_CORE_VERSION and MEW_GEO. Everything the configuration reaches is on
@@ -155,6 +158,89 @@ final class PinnedCoreProcessTests {
         #expect(!Support.isAlive(recorded))
     }
 
+    @Test func coreControllerAppliesStandbyProxiesAndReloadsSubscription() async throws {
+        let pinned = try #require(PinnedCore.current)
+        let bundle = RuntimeBundle(
+            core: pinned.core,
+            supervisor: Support.supervisor,
+            geoData: pinned.geo,
+            version: pinned.version,
+            home: home
+        )
+        let process = bundle.makeProcess { port, secret in LiveMihomoClient(port: port, secret: secret) }
+        let controller = await CoreController(process: process)
+        let targetServer = try await LoopbackHTTPTarget()
+
+        let standbySettings = CoreSettings(
+            mixedPort: try Support.freePort(),
+            controllerPort: try Support.freePort(),
+            mode: .rule
+        )
+        await controller.apply(profile: .standby, settings: standbySettings)
+
+        let standbyState = await controller.state
+        guard case .running(let standbyInfo) = standbyState else {
+            Issue.record("expected .running after standby apply, got \(standbyState)")
+            await controller.stop()
+            return
+        }
+        #expect(standbyInfo.profile == .standby)
+        #expect(
+            standbyInfo.ports == CorePorts(mixed: standbySettings.mixedPort, controller: standbySettings.controllerPort)
+        )
+        #expect(standbyInfo.mode == .rule)
+        let standbyClient = try #require(await controller.client)
+        let standbyConfigs = try await standbyClient.configs()
+        #expect(standbyConfigs.mixedPort == Int(standbySettings.mixedPort))
+        #expect(standbyConfigs.mode.lowercased() == "rule")
+        let firstCorePID = try #require(try Self.pid(in: home, "core.pid"))
+        try await HTTPConnectProbe.verify(mixedPort: standbySettings.mixedPort, targetPort: targetServer.port)
+
+        let subscriptionYAML = Data(
+            """
+            mixed-port: 1080
+            mode: rule
+            rules:
+              - MATCH,DIRECT
+            """.utf8)
+        let subSettings = CoreSettings(
+            mixedPort: try Support.freePort(),
+            controllerPort: try Support.freePort(),
+            mode: .direct
+        )
+        await controller.apply(
+            profile: .subscription(id: "real-sub", name: "Real Sub", rawYAML: subscriptionYAML),
+            settings: subSettings
+        )
+
+        #expect(!Support.isAlive(firstCorePID))
+        let subState = await controller.state
+        guard case .running(let subInfo) = subState else {
+            Issue.record("expected .running after subscription reload, got \(subState)")
+            await controller.stop()
+            return
+        }
+        #expect(subInfo.profile == .subscription(id: "real-sub", name: "Real Sub"))
+        #expect(subInfo.mode == .direct)
+        let subClient = try #require(await controller.client)
+        let subConfigs = try await subClient.configs()
+        #expect(subConfigs.mixedPort == Int(subSettings.mixedPort))
+        #expect(subConfigs.mode.lowercased() == "direct")
+        try await HTTPConnectProbe.verify(mixedPort: subSettings.mixedPort, targetPort: targetServer.port)
+
+        await controller.stop()
+        #expect(await controller.state == .stopped)
+        #expect(await controller.client == nil)
+        #expect(try Self.pid(in: home, "core.pid") == nil)
+
+        let log = try String(contentsOf: bundle.logsDirectory.appending(path: "core.log"), encoding: .utf8)
+        let geoErrorLines = log.split(whereSeparator: \.isNewline).filter { line in
+            let lower = line.lowercased()
+            return lower.contains("geo") && (lower.contains("level=error") || lower.contains("err="))
+        }
+        #expect(geoErrorLines.isEmpty, "unexpected GEO auto-update errors in core.log: \(geoErrorLines)")
+    }
+
     private static func process(_ pinned: PinnedCore, home: URL, readyTimeout: Duration = .seconds(10))
         -> LiveCoreProcess
     {
@@ -209,4 +295,123 @@ struct PinnedCore {
         return PinnedCore(
             core: URL(filePath: core), version: environment["MEW_CORE_VERSION"] ?? "", geo: URL(filePath: geo))
     }()
+}
+
+private final class LoopbackHTTPTarget: Sendable {
+    let port: UInt16
+    private let listener: NWListener
+
+    init() async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
+        let queue = DispatchQueue(label: "LoopbackHTTPTarget")
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            Self.serve(connection, pending: Data())
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let pending = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: continuation)
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready: pending.withLock { $0.take() }?.resume()
+                case .failed(let error): pending.withLock { $0.take() }?.resume(throwing: error)
+                case .cancelled: pending.withLock { $0.take() }?.resume(throwing: CancellationError())
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+        guard let port = listener.port?.rawValue else {
+            listener.cancel()
+            throw POSIXError(.EADDRNOTAVAIL)
+        }
+        self.listener = listener
+        self.port = port
+    }
+
+    deinit { listener.cancel() }
+
+    private static func serve(_ connection: NWConnection, pending: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
+            var buffer = pending + (data ?? Data())
+            let headerEnd = Data("\r\n\r\n".utf8)
+            while let range = buffer.range(of: headerEnd) {
+                buffer.removeSubrange(..<range.upperBound)
+                connection.send(
+                    content: Data("HTTP/1.1 204 No Content\r\n\r\n".utf8),
+                    completion: .contentProcessed { _ in })
+            }
+            if isComplete || error != nil {
+                connection.cancel()
+            } else {
+                serve(connection, pending: buffer)
+            }
+        }
+    }
+}
+
+private enum HTTPConnectProbe {
+    static func verify(mixedPort: UInt16, targetPort: UInt16) async throws {
+        guard let port = NWEndpoint.Port(rawValue: mixedPort) else {
+            throw POSIXError(.EINVAL)
+        }
+        let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        defer { connection.cancel() }
+        try await start(connection)
+        let target = "127.0.0.1:\(targetPort)"
+        try await send("CONNECT \(target) HTTP/1.1\r\nHost: \(target)\r\n\r\n", over: connection)
+        let connectResponse = try await readHead(from: connection)
+        #expect(connectResponse.hasPrefix("HTTP/1.1 200"))
+        try await send("GET /ping HTTP/1.1\r\nHost: \(target)\r\n\r\n", over: connection)
+        let targetResponse = try await readHead(from: connection)
+        #expect(targetResponse.hasPrefix("HTTP/1.1 204"))
+    }
+
+    private static func start(_ connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let pending = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: continuation)
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready: pending.withLock { $0.take() }?.resume()
+                case .failed(let error): pending.withLock { $0.take() }?.resume(throwing: error)
+                case .cancelled: pending.withLock { $0.take() }?.resume(throwing: CancellationError())
+                default: break
+                }
+            }
+            connection.start(queue: DispatchQueue(label: "HTTPConnectProbe"))
+        }
+    }
+
+    private static func send(_ text: String, over connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            connection.send(
+                content: Data(text.utf8),
+                completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                })
+        }
+    }
+
+    private static func readHead(from connection: NWConnection) async throws -> String {
+        var head = Data()
+        let end = Data("\r\n\r\n".utf8)
+        while head.range(of: end) == nil {
+            let chunk = try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Data?, any Error>) in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if isComplete && data == nil {
+                        continuation.resume(returning: nil)
+                    } else {
+                        continuation.resume(returning: data)
+                    }
+                }
+            }
+            guard let chunk else { break }
+            head.append(chunk)
+        }
+        return String(decoding: head, as: UTF8.self)
+    }
 }

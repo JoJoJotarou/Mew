@@ -1,0 +1,61 @@
+import Foundation
+
+/// Typed errors thrown when resolving a `RuntimeBundle` from an app bundle.
+public enum RuntimeBundleError: Error, Equatable, Sendable {
+    case missingCoreVersion
+}
+
+/// Resolves the bundled mihomo core, supervisor, GEO data, expected version, and runtime
+/// home/log paths from an app bundle and data root directory.
+public struct RuntimeBundle: Equatable, Sendable {
+    public let core: URL
+    public let supervisor: URL
+    public let geoData: URL
+    public let version: String
+    public let home: URL
+    public let logsDirectory: URL
+
+    public init(core: URL, supervisor: URL, geoData: URL, version: String, home: URL) {
+        self.core = core
+        self.supervisor = supervisor
+        self.geoData = geoData
+        self.version = version
+        self.home = home
+        self.logsDirectory = home.appending(path: "logs")
+    }
+
+    /// Resolves paths inside `bundle` (default `.main`) and `dataRoot`:
+    /// - `core`: `Contents/Helpers/mihomo`
+    /// - `supervisor`: `Contents/Helpers/core-supervisor`
+    /// - `geoData`: `Contents/Resources/Geo`
+    /// - `version`: `Info.plist`'s `MewCoreVersion`
+    /// - `home`: `<dataRoot>/Runtime`
+    /// - `logsDirectory`: `<dataRoot>/Runtime/logs`
+    public init(bundle: Bundle = .main, dataRoot: URL) throws(RuntimeBundleError) {
+        let contents = bundle.bundleURL.appending(path: "Contents")
+        let core = contents.appending(path: "Helpers/mihomo")
+        let supervisor = contents.appending(path: "Helpers/core-supervisor")
+        let geoData = bundle.resourceURL?.appending(path: "Geo") ?? contents.appending(path: "Resources/Geo")
+        guard let version = bundle.infoDictionary?["MewCoreVersion"] as? String, !version.isEmpty else {
+            throw .missingCoreVersion
+        }
+        let home = dataRoot.appending(path: "Runtime")
+        self.init(core: core, supervisor: supervisor, geoData: geoData, version: version, home: home)
+    }
+
+    /// Creates a `LiveCoreProcess` configured with this bundle's paths and expected version.
+    public func makeProcess(
+        readyTimeout: Duration = .seconds(10),
+        makeClient: @escaping LiveCoreProcess.MakeClient
+    ) -> LiveCoreProcess {
+        LiveCoreProcess(
+            core: core,
+            supervisor: supervisor,
+            geoData: geoData,
+            version: version,
+            home: home,
+            readyTimeout: readyTimeout,
+            makeClient: makeClient
+        )
+    }
+}
