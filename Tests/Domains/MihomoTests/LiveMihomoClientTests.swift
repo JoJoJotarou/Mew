@@ -66,8 +66,7 @@ struct LiveMihomoClientTests {
         let (core, client) = try await Self.start(environment)
         defer { core.stop() }
 
-        let held = try await ProxiedConnection(
-            session: core.controller.session, mixedPort: core.mixedPort, to: server.port)
+        let held = try await ProxiedConnection(mixedPort: core.mixedPort, to: server.port)
         defer { held.close() }
         #expect(try await client.connections().connections.count == 1)
 

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import os
 
 /// The settings `make test-core` passes in; nil when MEW_CORE is unset, which skips the
 /// contract tests.
@@ -34,31 +35,49 @@ enum ContractError: Error, CustomStringConvertible {
 }
 
 /// A TCP port held on 127.0.0.1 (bound, not listening) until `release()` or deinit, so
-/// ports held together differ.
+/// ports held together differ. It is a random port below the ephemeral range: the kernel
+/// takes a connection's local port and a port-0 listener's from that range, so once
+/// `release()` frees the port for the core, none of the test's own sockets can take it
+/// first.
 final class BoundPort {
+    private static let lowest: UInt16 = 10_000
+
     let port: UInt16
     private var fd: Int32
 
     init() throws {
+        var ephemeral: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("net.inet.ip.portrange.first", &ephemeral, &size, nil, 0) == 0,
+            let firstEphemeral = UInt16(exactly: ephemeral), firstEphemeral > Self.lowest
+        else {
+            throw ContractError.setup("cannot read the ephemeral port range: errno \(errno)")
+        }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ContractError.setup("socket() failed: errno \(errno)") }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
-                bind(fd, address, length) == 0 && getsockname(fd, address, &length) == 0
+        // Another process may hold a port in the range, so a taken one means trying another.
+        for _ in 0..<100 {
+            let port = UInt16.random(in: Self.lowest..<firstEphemeral)
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = port.bigEndian
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let bound = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                    bind(fd, address, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                }
             }
+            if bound {
+                self.fd = fd
+                self.port = port
+                return
+            }
+            guard errno == EADDRINUSE else { break }
         }
-        guard bound else {
-            let error = errno
-            close(fd)
-            throw ContractError.setup("cannot bind a port on 127.0.0.1: errno \(error)")
-        }
-        self.fd = fd
-        port = UInt16(bigEndian: address.sin_port)
+        let error = errno
+        close(fd)
+        throw ContractError.setup("cannot bind a port on 127.0.0.1 below \(firstEphemeral): errno \(error)")
     }
 
     deinit { release() }
@@ -73,21 +92,26 @@ final class BoundPort {
 
 /// The pinned core, run as this user the way the app runs it: a throwaway home (`-d`),
 /// the configuration on stdin (`-f -`), the secret in CLASH_OVERRIDE_SECRET and an
-/// environment holding nothing else. `stop()` (also run by deinit) ends it and deletes
+/// environment holding nothing else. `-post-up` touches a file in the home, the core's
+/// only sign that it takes connections. `stop()` (also run by deinit) ends it and deletes
 /// the home. The home's name holds the test process's PID and the home holds the core's,
 /// so `reapOrphans()` can end a core whose test was killed.
 final class CoreProcess {
     private static let homePrefix = "MihomoContract-"
     private static let pidFile = "core.pid"
+    private static let runningFile = "running"
 
+    /// Usable until `stop()`, which invalidates its session: a request after that raises an
+    /// Objective-C exception that ends the whole test process instead of failing one test.
     let controller: ControllerClient
     let mixedPort: UInt16
     private let process = Process()
     private let home: URL
     private let exited = DispatchSemaphore(value: 0)
 
-    /// Returns once the controller and the mixed port that `configuration` sets listen and
-    /// `/version` reports `version`. Releases both ports just before the core starts.
+    /// Returns once the controller and the mixed port that `configuration` sets listen, the
+    /// core passes connections on, and `/version` reports `version`. Releases both ports just
+    /// before the core starts.
     init(executable: URL, version: String, controllerPort: BoundPort, mixedPort: BoundPort, configuration: String)
         async throws
     {
@@ -99,7 +123,10 @@ final class CoreProcess {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
 
         process.executableURL = executable
-        process.arguments = ["-d", home.path, "-f", "-"]
+        let running = home.appending(path: Self.runningFile)
+        // sh reads the path inside single quotes, where only a quote needs escaping.
+        let quoted = "'" + running.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        process.arguments = ["-d", home.path, "-f", "-", "-post-up", "touch \(quoted)"]
         process.environment = ["PATH": "/usr/bin:/bin", "CLASH_OVERRIDE_SECRET": secret]
         let output = Pipe()
         process.standardOutput = output
@@ -107,40 +134,88 @@ final class CoreProcess {
         let input = Pipe()
         process.standardInput = input
 
-        let (lines, sink) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .unbounded)
-        let reader = output.fileHandleForReading
-        Task {
-            do {
-                for try await line in reader.bytes.lines { sink.yield(line) }
-            } catch {
-                sink.yield("reading the core's output failed: \(error)")
+        let (events, sink) = AsyncStream.makeStream(of: Startup.self, bufferingPolicy: .unbounded)
+        // Not `FileHandle.bytes`: its reads wait in a blocking read() that holds up the other
+        // cores' readers in this process, so while a running core is quiet, the next core's
+        // startup lines go unread and its start never returns. `availableData` raises an
+        // Objective-C exception, which ends the test process, on a closed descriptor, so
+        // nothing here may close the read end while the handler is set.
+        let pending = OSAllocatedUnfairLock(initialState: Data())
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            let complete = pending.withLock { buffer in
+                buffer.append(data)
+                var lines: [String] = []
+                while let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
+                    lines.append(String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self))
+                    buffer.removeSubrange(buffer.startIndex...newline)
+                }
+                // At the end of the output, an unterminated last line still counts.
+                if data.isEmpty && !buffer.isEmpty {
+                    lines.append(String(decoding: buffer, as: UTF8.self))
+                    buffer.removeAll()
+                }
+                return lines
             }
-            sink.finish()
+            for line in complete { sink.yield(.line(line)) }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                sink.finish()
+            }
         }
+        // Watched before the core starts, so the file cannot appear unseen.
+        let directory = open(home.path, O_EVTONLY)
+        guard directory >= 0 else {
+            let error = errno
+            stop()
+            throw ContractError.setup("cannot watch \(home.path): errno \(error)")
+        }
+        let watcher = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: directory, eventMask: .write, queue: .global())
+        watcher.setEventHandler {
+            if FileManager.default.fileExists(atPath: running.path) { sink.yield(.running) }
+        }
+        watcher.setCancelHandler { close(directory) }
+        watcher.activate()
+        defer { watcher.cancel() }
 
         let exited = exited
         process.terminationHandler = { _ in exited.signal() }
         controllerPort.release()
         mixedPort.release()
         try process.run()
-        try Data("\(process.processIdentifier)".utf8).write(to: home.appending(path: Self.pidFile))
-        try input.fileHandleForWriting.write(contentsOf: Data(configuration.utf8))
-        try input.fileHandleForWriting.close()
+        do {
+            try Data("\(process.processIdentifier)".utf8).write(to: home.appending(path: Self.pidFile))
+            try input.fileHandleForWriting.write(contentsOf: Data(configuration.utf8))
+            try input.fileHandleForWriting.close()
+        } catch {
+            stop()
+            throw error
+        }
 
         // The core logs each listener once it accepts connections; an error before both
-        // means a bad configuration or a taken port.
+        // means a bad configuration or a taken port. The mixed port accepts before the core
+        // has loaded its providers, and until then the core answers a CONNECT and hangs up,
+        // so only `-post-up`, run after loading, says connections pass. The controller
+        // listens on its own goroutine, so `-post-up` may also come before its log line.
         var waitingFor = ["RESTful API listening at", "Mixed(http+socks) proxy listening at"]
+        var passesConnections = false
         var transcript: [String] = []
-        for await line in lines {
-            transcript.append(line)
-            if line.contains("level=error") || line.contains("level=fatal") {
-                stop()
-                throw ContractError.coreExited(transcript.joined(separator: "\n"))
+        for await event in events {
+            switch event {
+            case .line(let line):
+                transcript.append(line)
+                if line.contains("level=error") || line.contains("level=fatal") {
+                    stop()
+                    throw ContractError.coreExited(transcript.joined(separator: "\n"))
+                }
+                waitingFor.removeAll { line.contains($0) }
+            case .running:
+                passesConnections = true
             }
-            waitingFor.removeAll { line.contains($0) }
-            if waitingFor.isEmpty { break }
+            if passesConnections && waitingFor.isEmpty { break }
         }
-        guard waitingFor.isEmpty else {
+        guard passesConnections && waitingFor.isEmpty else {
             stop()
             throw ContractError.coreExited(transcript.joined(separator: "\n"))
         }
@@ -159,6 +234,7 @@ final class CoreProcess {
     deinit { stop() }
 
     func stop() {
+        controller.invalidate()
         if process.isRunning {
             process.terminate()
             if exited.wait(timeout: .now() + .seconds(5)) == .timedOut {
@@ -172,6 +248,11 @@ final class CoreProcess {
         } catch {
             Issue.record(error, "cannot remove the core's home \(home.path)")
         }
+    }
+
+    private enum Startup: Sendable {
+        case line(String)
+        case running
     }
 
     /// Ends the cores of test runs that were killed (their parent is gone, so launchd
