@@ -1,18 +1,24 @@
 import AppRoot
 import Foundation
+import Observation
 import Platform
 import Profiles
+import Runtime
 import SettingsFeature
 import SubscriptionsFeature
 import Testing
+import os
 
+@Suite(.timeLimit(.minutes(1)))
 @MainActor
 struct AppModelTests {
     @Test func initHasNoLaunchSideEffects() {
         let appearance = MockAppearanceService()
         let updater = MockUpdaterService()
+        let process = MockCoreProcess()
         let services = AppServices.mock(
-            platform: PlatformServices.mock(updater: updater, appearance: appearance)
+            platform: PlatformServices.mock(updater: updater, appearance: appearance),
+            coreProcess: process
         )
 
         let model = AppModel(services: services)
@@ -20,14 +26,22 @@ struct AppModelTests {
         _ = model
         #expect(appearance.applied.isEmpty)
         #expect(updater.startCount == 0)
+        #expect(process.startCalls.isEmpty)
+        #expect(model.core.state == .stopped)
     }
 
-    @Test func startAppliesSavedAppearanceAndStartsUpdaterOnce() {
-        let preferences = MockPreferencesStore(values: ["appearance": "dark"])
+    @Test func startAppliesSavedAppearanceStartsUpdaterOnceAndLaunchesStandbyWithSavedPorts() async {
+        let preferences = MockPreferencesStore(values: [
+            "appearance": "dark",
+            "mixedPort": 7895,
+            "controllerPort": 9095,
+        ])
         let appearance = MockAppearanceService()
         let updater = MockUpdaterService()
+        let process = MockCoreProcess()
         let services = AppServices.mock(
-            platform: PlatformServices.mock(updater: updater, preferences: preferences, appearance: appearance)
+            platform: PlatformServices.mock(updater: updater, preferences: preferences, appearance: appearance),
+            coreProcess: process
         )
         let model = AppModel(services: services)
 
@@ -36,6 +50,274 @@ struct AppModelTests {
 
         #expect(appearance.applied == [.dark])
         #expect(updater.startCount == 1)
+
+        await waitUntil(model.core) { state in
+            if case .running = state { return true }
+            return false
+        }
+
+        #expect(process.startCalls.count == 1)
+        #expect(process.startCalls[0].ports == CorePorts(mixed: 7895, controller: 9095))
+        guard case .running(let info) = model.core.state else {
+            Issue.record("Expected running state, got \(model.core.state)")
+            return
+        }
+        #expect(info.profile == .standby)
+        #expect(info.ports == CorePorts(mixed: 7895, controller: 9095))
+        #expect(model.settings.coreState == model.core.state)
+    }
+
+    @Test func startLoadsAndStartsSavedActiveSubscriptionYAML() async throws {
+        let subscription = Subscription(
+            id: "sub-a", name: "Tokyo", url: try #require(URL(string: "https://example.com/a")))
+        let yaml = Data("proxies:\n  - name: NodeA\n    type: direct\nrules:\n  - MATCH,DIRECT\n".utf8)
+        let store = MockSubscriptionStore(subscriptions: [subscription], texts: ["sub-a": yaml])
+        let preferences = MockPreferencesStore(values: ["activeSubscriptionID": "sub-a"])
+        let process = MockCoreProcess()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                subscriptionStore: store,
+                coreProcess: process
+            ))
+
+        model.start()
+
+        await waitUntil(model.core) { state in
+            if case .running = state { return true }
+            return false
+        }
+
+        #expect(process.startCalls.count == 1)
+        #expect(process.startCalls[0].configuration.contains("NodeA"))
+        guard case .running(let info) = model.core.state else {
+            Issue.record("Expected running state, got \(model.core.state)")
+            return
+        }
+        #expect(info.profile == .subscription(id: "sub-a", name: "Tokyo"))
+    }
+
+    @Test func staleActiveSubscriptionClearsPreferenceAndStartsStandby() async throws {
+        let other = Subscription(id: "sub-b", name: "Osaka", url: try #require(URL(string: "https://example.com/b")))
+        let store = MockSubscriptionStore(subscriptions: [other])
+        let preferences = MockPreferencesStore(values: ["activeSubscriptionID": "missing-id"])
+        let process = MockCoreProcess()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                subscriptionStore: store,
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+
+        #expect(preferences[.activeSubscriptionID].isEmpty)
+        guard case .running(let info) = model.core.state else {
+            Issue.record("Expected standby running state, got \(model.core.state)")
+            return
+        }
+        #expect(info.profile == .standby)
+    }
+
+    @Test func switchingActiveSubscriptionReloadsCoreWithNewYAML() async throws {
+        let subA = Subscription(id: "sub-a", name: "Tokyo", url: try #require(URL(string: "https://example.com/a")))
+        let subB = Subscription(id: "sub-b", name: "Singapore", url: try #require(URL(string: "https://example.com/b")))
+        let yamlA = Data("proxies:\n  - name: TokyoNode\n    type: direct\nrules:\n  - MATCH,DIRECT\n".utf8)
+        let yamlB = Data("proxies:\n  - name: SingaporeNode\n    type: direct\nrules:\n  - MATCH,DIRECT\n".utf8)
+        let store = MockSubscriptionStore(
+            subscriptions: [subA, subB],
+            texts: ["sub-a": yamlA, "sub-b": yamlB]
+        )
+        let preferences = MockPreferencesStore(values: ["activeSubscriptionID": "sub-a"])
+        let process = MockCoreProcess()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                subscriptionStore: store,
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+        #expect(process.startCalls.count == 1)
+        #expect(process.startCalls[0].configuration.contains("TokyoNode"))
+
+        model.subscriptions.load()
+        model.subscriptions.selectActive(id: "sub-b")
+
+        await waitUntil(model.core) { state in
+            if case .running(let info) = state {
+                return info.profile == .subscription(id: "sub-b", name: "Singapore")
+            }
+            return false
+        }
+
+        #expect(process.startCalls.count == 2)
+        #expect(process.startCalls[1].configuration.contains("SingaporeNode"))
+    }
+
+    @Test func applyPortsReloadsCoreWithUpdatedPorts() async {
+        let preferences = MockPreferencesStore()
+        let process = MockCoreProcess()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+        #expect(process.startCalls.count == 1)
+        #expect(process.startCalls[0].ports == CorePorts(mixed: 7890, controller: 9090))
+
+        model.settings.mixedPortText = "7899"
+        model.settings.controllerPortText = "9099"
+        model.settings.applyPorts()
+
+        await waitUntil(model.core) { state in
+            if case .running(let info) = state {
+                return info.ports == CorePorts(mixed: 7899, controller: 9099)
+            }
+            return false
+        }
+
+        #expect(process.startCalls.count == 2)
+        #expect(process.startCalls[1].ports == CorePorts(mixed: 7899, controller: 9099))
+    }
+
+    @Test func restartCoreReloadsCore() async {
+        let process = MockCoreProcess()
+        let model = AppModel(services: .mock(coreProcess: process))
+
+        await model.reloadCore()
+        #expect(process.startCalls.count == 1)
+
+        model.settings.restartCore()
+
+        await waitUntil(model.core) { state in
+            if case .running = state {
+                return process.startCalls.count == 2
+            }
+            return false
+        }
+
+        #expect(process.startCalls.count == 2)
+    }
+
+    @Test func missingActiveSubscriptionTextFailsExplicitlyAndStopsRunningCore() async throws {
+        let subA = Subscription(id: "sub-a", name: "Tokyo", url: try #require(URL(string: "https://example.com/a")))
+        let subB = Subscription(id: "sub-b", name: "Broken", url: try #require(URL(string: "https://example.com/b")))
+        let yamlA = Data("rules:\n  - MATCH,DIRECT\n".utf8)
+        let store = MockSubscriptionStore(
+            subscriptions: [subA, subB],
+            texts: ["sub-a": yamlA]
+        )
+        let preferences = MockPreferencesStore(values: ["activeSubscriptionID": "sub-a"])
+        let process = MockCoreProcess()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                subscriptionStore: store,
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+        #expect(process.startCalls.count == 1)
+        guard case .running = model.core.state else {
+            Issue.record("Expected running state before switching to broken profile")
+            return
+        }
+
+        model.subscriptions.load()
+        model.subscriptions.selectActive(id: "sub-b")
+
+        await waitUntil(model.core) { state in
+            if case .failed(.profileReadFailed) = state { return true }
+            return false
+        }
+
+        #expect(process.stopCount == 1)
+        #expect(model.core.client == nil)
+        #expect(
+            model.core.state
+                == .failed(
+                    .profileReadFailed(.unreadable(path: "profiles/sub-b/subscription.yaml", problem: "missing"))))
+    }
+
+    @Test func loadSubscriptionsFailureFailsExplicitlyAndStopsRunningCore() async {
+        let store = MockSubscriptionStore()
+        let preferences = MockPreferencesStore()
+        let process = MockCoreProcess()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                subscriptionStore: store,
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+        guard case .running = model.core.state else {
+            Issue.record("Expected running standby state")
+            return
+        }
+
+        let corruptError = ProfileStoreError.corrupt(path: "subscriptions.json", problem: "corrupted")
+        store.error = corruptError
+        preferences[.activeSubscriptionID] = "sub-a"
+
+        await model.reloadCore()
+
+        #expect(process.stopCount == 1)
+        #expect(model.core.client == nil)
+        #expect(model.core.state == .failed(.profileReadFailed(corruptError)))
+    }
+
+    @Test func outOfRangeSavedPortsReportInvalidPort() async {
+        let preferences = MockPreferencesStore(values: [
+            "mixedPort": 70000,
+            "controllerPort": 9090,
+        ])
+        let process = MockCoreProcess()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+
+        #expect(process.startCalls.isEmpty)
+        #expect(model.core.state == .failed(.invalidPort(0, use: .mixed)))
+    }
+
+    @Test func stopCancelsCoreAndResetsStateToStopped() async {
+        let process = MockCoreProcess()
+        let model = AppModel(services: .mock(coreProcess: process))
+
+        await model.reloadCore()
+        guard case .running = model.core.state else {
+            Issue.record("Expected running state")
+            return
+        }
+
+        await model.stop()
+
+        #expect(model.core.state == .stopped)
+        #expect(model.core.client == nil)
+        #expect(process.stopCount == 1)
+
+        // Late callbacks after stop() must not restart the core during termination.
+        model.scheduleCoreReload()
+        await Task.yield()
+        #expect(model.core.state == .stopped)
+        #expect(process.startCalls.count == 1)
+    }
+
+    @Test func openLogsFolderForwardsToServiceCallback() {
+        var openCount = 0
+        let model = AppModel(services: .mock(openLogsFolder: { openCount += 1 }))
+
+        model.settings.openLogsFolder()
+
+        #expect(openCount == 1)
     }
 
     @Test func subscriptionsPageReadsTheInjectedStoreOnlyWhenShown() throws {
@@ -65,5 +347,36 @@ struct AppModelTests {
         #expect(updater.calls.count == 1)
         #expect(!model.subscriptions.activeSubscriptionID.isEmpty)
         #expect(preferences[.activeSubscriptionID] == model.subscriptions.activeSubscriptionID)
+    }
+
+    private func waitUntil(
+        _ controller: CoreController,
+        matches predicate: (CoreState) -> Bool
+    ) async {
+        while !predicate(controller.state) {
+            await withCheckedContinuation { continuation in
+                let resumed = OSAllocatedUnfairLock(initialState: false)
+                withObservationTracking {
+                    _ = controller.state
+                } onChange: {
+                    if resumed.withLock({
+                        let shouldResume = !$0
+                        $0 = true
+                        return shouldResume
+                    }) {
+                        continuation.resume()
+                    }
+                }
+                if predicate(controller.state),
+                    resumed.withLock({
+                        let shouldResume = !$0
+                        $0 = true
+                        return shouldResume
+                    })
+                {
+                    continuation.resume()
+                }
+            }
+        }
     }
 }

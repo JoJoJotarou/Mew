@@ -39,7 +39,7 @@ area on top: status, where traffic exits, speeds and a traffic chart.
 | Panel, from the status item | status, system proxy, TUN, outbound mode, subscription, proxy groups, actions | custom drawn, this file |
 | Flyout, beside the panel | one list opened from a panel row: subscriptions, groups and their nodes, Core actions | same chrome as the panel |
 | Main window | what changes often: the Subscriptions page, which manages subscriptions (add, edit, remove, order, update interval) while the panel's flyout only switches the current one and updates; connections, rules, logs, later statistics | fully native |
-| Settings window | set-once preferences: ports, launch at login, chart style, node-search threshold, TUN, updates | standard `Settings` scene with `Form` |
+| Settings window | set-once preferences: ports, core status and logs, launch at login, chart style, node-search threshold, TUN, updates | standard `Settings` scene with `Form` |
 
 - Put each item in one surface only, because two homes drift apart.
 - Subscriptions: the flyout only switches and updates; "Manage Subscriptions…" opens the

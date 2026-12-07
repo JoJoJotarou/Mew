@@ -55,6 +55,7 @@ public struct CoreRunningInfo: Equatable, Sendable {
 public enum CoreFailure: Error, Equatable, Sendable {
     case samePort(UInt16)
     case invalidPort(UInt16, use: CoreProcessError.PortUse)
+    case profileReadFailed(ProfileStoreError)
     case compositionFailed(ProfileComposerError)
     case process(CoreProcessError)
     case verificationFailed(String)
@@ -133,6 +134,42 @@ public final class CoreController {
     public func restart() async {
         guard let lastProfile, let lastSettings else { return }
         await apply(profile: lastProfile, settings: lastSettings)
+    }
+
+    /// Cancels any in-flight start, stops the running core if active, clears `client`, and
+    /// transitions `state` to `.failed(failure)`.
+    public func fail(with failure: CoreFailure) async {
+        generation &+= 1
+        let myGeneration = generation
+        let previousTask = activeTask
+        activeTask = nil
+        previousTask?.cancel()
+
+        lastProfile = nil
+        lastSettings = nil
+
+        let wasActive =
+            switch state {
+            case .starting, .running: true
+            case .stopped, .failed: client != nil
+            }
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if generation == myGeneration {
+                    activeTask = nil
+                }
+            }
+            await previousTask?.value
+            await self.failBeforeStart(failure, generation: myGeneration, wasActive: wasActive)
+        }
+        activeTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     /// Cancels any in-flight start, stops the running core, clears `client`, and resets
