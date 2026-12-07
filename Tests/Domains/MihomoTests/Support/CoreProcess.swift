@@ -137,7 +137,9 @@ final class CoreProcess {
         let (events, sink) = AsyncStream.makeStream(of: Startup.self, bufferingPolicy: .unbounded)
         // Not `FileHandle.bytes`: its reads wait in a blocking read() that holds up the other
         // cores' readers in this process, so while a running core is quiet, the next core's
-        // startup lines go unread and its start never returns.
+        // startup lines go unread and its start never returns. `availableData` raises an
+        // Objective-C exception, which ends the test process, on a closed descriptor, so
+        // nothing here may close the read end while the handler is set.
         let pending = OSAllocatedUnfairLock(initialState: Data())
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
@@ -182,9 +184,14 @@ final class CoreProcess {
         controllerPort.release()
         mixedPort.release()
         try process.run()
-        try Data("\(process.processIdentifier)".utf8).write(to: home.appending(path: Self.pidFile))
-        try input.fileHandleForWriting.write(contentsOf: Data(configuration.utf8))
-        try input.fileHandleForWriting.close()
+        do {
+            try Data("\(process.processIdentifier)".utf8).write(to: home.appending(path: Self.pidFile))
+            try input.fileHandleForWriting.write(contentsOf: Data(configuration.utf8))
+            try input.fileHandleForWriting.close()
+        } catch {
+            stop()
+            throw error
+        }
 
         // The core logs each listener once it accepts connections; an error before both
         // means a bad configuration or a taken port. The mixed port accepts before the core
