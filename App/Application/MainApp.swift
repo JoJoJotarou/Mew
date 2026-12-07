@@ -1,6 +1,8 @@
 import AppRoot
+import Foundation
 import Platform
 import PlatformLive
+import ProfilesLive
 import SwiftUI
 
 /// Composition root: the only place that knows the live services.
@@ -16,7 +18,9 @@ struct MainApp: App {
     }
 
     var body: some Scene {
-        AppScenes(model: model)
+        AppScenes(model: model) { openMainWindow in
+            appDelegate.onReopen = openMainWindow
+        }
     }
 }
 
@@ -32,6 +36,16 @@ private func makeServices() -> AppServices {
             updater: LiveUpdaterService(),
             preferences: LivePreferencesStore(),
             appearance: LiveAppearanceService()
-        )
+        ),
+        subscriptionStore: ProfileStore(root: dataRoot())
     )
+}
+
+/// Where Mew keeps its data: subscriptions now, the core's home later. The app is not
+/// sandboxed, so this is the user's own Application Support, not a container.
+private func dataRoot() -> URL {
+    guard let bundleID = Bundle.main.bundleIdentifier else {
+        preconditionFailure("the app bundle has no CFBundleIdentifier")
+    }
+    return URL.applicationSupportDirectory.appending(path: bundleID, directoryHint: .isDirectory)
 }

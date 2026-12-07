@@ -33,6 +33,12 @@ public func render(
     let renderSize = size ?? hosting.fittingSize
     try #require(renderSize.width > 0 && renderSize.height > 0, "Render size must be non-empty: \(renderSize)")
     hosting.frame = CGRect(origin: .zero, size: renderSize)
+    // A `Table` creates its rows only once its view is in a window; nothing shows it.
+    let window = NSWindow(contentRect: hosting.frame, styleMask: .borderless, backing: .buffered, defer: true)
+    window.appearance = hosting.appearance
+    window.isReleasedWhenClosed = false
+    window.contentView = hosting
+    defer { window.contentView = nil }
     hosting.layoutSubtreeIfNeeded()
     let bitmap = try #require(
         NSBitmapImageRep(
