@@ -88,7 +88,7 @@ let package = Package(
         ),
         .target(
             name: "Runtime",
-            dependencies: ["Mihomo"],
+            dependencies: ["Mihomo", "Profiles"],
             path: "Sources/Domains/Runtime",
             swiftSettings: common
         ),
@@ -143,7 +143,7 @@ let package = Package(
         // `make test-core` also runs the pinned core (Tests/AGENTS.md).
         .testTarget(
             name: "RuntimeTests",
-            dependencies: ["Runtime", "RuntimeLive", "Mihomo", "MihomoLive", "CoreSupervisor"],
+            dependencies: ["Runtime", "RuntimeLive", "Mihomo", "MihomoLive", "Profiles", "CoreSupervisor"],
             path: "Tests/Domains/RuntimeTests",
             swiftSettings: common
         ),
