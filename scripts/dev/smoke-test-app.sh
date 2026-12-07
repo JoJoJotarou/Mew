@@ -11,6 +11,9 @@ app=${1:-$DEBUG_APP}
 
 codesign --verify --deep --strict "$app"
 plutil -lint -s "$app/Contents/Info.plist"
+plist_core_version=$(plutil -extract MewCoreVersion raw "$app/Contents/Info.plist" 2>/dev/null || true)
+[[ $plist_core_version == "$MIHOMO_VERSION" ]] ||
+    die "$app/Contents/Info.plist MewCoreVersion is '$plist_core_version', not $MIHOMO_VERSION as App/Configs/Runtime.xcconfig pins"
 package=$(swift package dump-package)
 package_name=$(jq -r .name <<<"$package")
 for target in $(jq -r '.targets[] | select(.type == "regular" and (.resources | length) > 0) | .name' <<<"$package"); do
