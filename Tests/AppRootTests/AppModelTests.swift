@@ -1,6 +1,9 @@
 import AppRoot
+import Foundation
 import Platform
+import Profiles
 import SettingsFeature
+import SubscriptionsFeature
 import Testing
 
 @MainActor
@@ -35,4 +38,13 @@ struct AppModelTests {
         #expect(updater.startCount == 1)
     }
 
+    @Test func subscriptionsPageReadsTheInjectedStoreOnlyWhenShown() throws {
+        let subscription = Subscription(id: "a", name: "Tokyo", url: try #require(URL(string: "https://example.com/a")))
+        let model = AppModel(services: .mock(subscriptionStore: MockSubscriptionStore(subscriptions: [subscription])))
+
+        #expect(model.subscriptions.state == .idle)
+        model.subscriptions.load()
+
+        #expect(model.subscriptions.state == .loaded([subscription]))
+    }
 }

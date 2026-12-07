@@ -7,6 +7,8 @@
 		<string>en</string>
 		<string>zh-Hans</string>
 	</array>
+	<key>MewCoreVersion</key>
+	<string>$(MIHOMO_VERSION)</string>
 	<key>SUFeedURL</key>
 	<string>https://github.com/$(GITHUB_REPOSITORY)/releases/latest/download/appcast-$(APPCAST_ARCH).xml</string>
 	<key>SUPublicEDKey</key>

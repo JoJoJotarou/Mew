@@ -231,8 +231,11 @@ final class LiveCoreProcessTests {
         // The 1 s timeout is what this test exercises, so it is a fixed time. The assertions
         // on the PID need the stand-in to print it within that time; warmed up (see
         // Support.warmUp), the supervisor and the stand-in start in milliseconds.
+        let process = self.process(core: core, readyTimeout: .seconds(1)) { _, _ in
+            MockMihomoClient(versionHandler: { .failure(.unreachable("connection refused")) })
+        }
         let error = await #expect(throws: CoreProcessError.self) {
-            try await self.process(core: core, readyTimeout: .seconds(1)).start(configuration: "", ports: ports)
+            try await process.start(configuration: "", ports: ports)
         }
 
         guard case .notReady(let reason, let log) = error else {
@@ -365,12 +368,15 @@ final class LiveCoreProcessTests {
     }
 
     private func process(
-        core: URL, supervisor: URL = Support.supervisor, home: URL? = nil, readyTimeout: Duration = .seconds(10)
+        core: URL, supervisor: URL = Support.supervisor, home: URL? = nil, readyTimeout: Duration = .seconds(10),
+        makeClient: @escaping LiveCoreProcess.MakeClient = { port, secret in
+            LiveMihomoClient(port: port, secret: secret, timeout: .seconds(1))
+        }
     ) -> LiveCoreProcess {
         LiveCoreProcess(
             core: core, supervisor: supervisor, geoData: geo, version: "v0", home: home ?? self.home,
-            readyTimeout: readyTimeout
-        ) { port, secret in LiveMihomoClient(port: port, secret: secret, timeout: .seconds(1)) }
+            readyTimeout: readyTimeout, makeClient: makeClient
+        )
     }
 
     private static func setModified(_ file: URL, to date: Date) throws {

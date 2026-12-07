@@ -37,7 +37,7 @@ let package = Package(
     targets: [
         .target(
             name: "AppRoot",
-            dependencies: ["SettingsFeature", "Platform"],
+            dependencies: ["SettingsFeature", "SubscriptionsFeature", "Platform", "Profiles"],
             swiftSettings: ui
         ),
         .target(
@@ -88,7 +88,7 @@ let package = Package(
         ),
         .target(
             name: "Runtime",
-            dependencies: ["Mihomo"],
+            dependencies: ["Mihomo", "Profiles"],
             path: "Sources/Domains/Runtime",
             swiftSettings: common
         ),
@@ -143,7 +143,7 @@ let package = Package(
         // `make test-core` also runs the pinned core (Tests/AGENTS.md).
         .testTarget(
             name: "RuntimeTests",
-            dependencies: ["Runtime", "RuntimeLive", "Mihomo", "MihomoLive", "CoreSupervisor"],
+            dependencies: ["Runtime", "RuntimeLive", "Mihomo", "MihomoLive", "Profiles", "CoreSupervisor"],
             path: "Tests/Domains/RuntimeTests",
             swiftSettings: common
         ),
@@ -162,9 +162,28 @@ let package = Package(
             dependencies: [
                 "AppRoot",
                 "Platform",
+                "Profiles",
                 "SettingsFeature",
+                "SubscriptionsFeature",
             ],
             path: "Tests/AppRootTests",
+            swiftSettings: ui
+        ),
+        .target(
+            name: "SubscriptionsFeature",
+            dependencies: ["Profiles", "DesignSystem"],
+            path: "Sources/Features/Subscriptions",
+            resources: [.process("Resources")],
+            swiftSettings: ui
+        ),
+        .testTarget(
+            name: "SubscriptionsFeatureTests",
+            dependencies: [
+                "SubscriptionsFeature",
+                "RenderSupport",
+                "Profiles",
+            ],
+            path: "Tests/Features/SubscriptionsTests",
             swiftSettings: ui
         ),
     ]

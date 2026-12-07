@@ -4,7 +4,7 @@ import Profiles
 /// Keeps the subscriptions under `root`: `subscriptions.json` holds every record in the
 /// user's order, `profiles/<id>/subscription.yaml` each subscription's text as downloaded.
 /// Every write replaces its file atomically.
-public struct ProfileStore: Sendable {
+public struct ProfileStore: SubscriptionStore {
     public let root: URL
 
     public init(root: URL) {
@@ -75,15 +75,4 @@ public struct ProfileStore: Sendable {
             throw .unwritable(path: file.path, problem: error.localizedDescription)
         }
     }
-}
-
-public enum ProfileStoreError: Error, Equatable {
-    /// A record whose id is not a safe folder name, as a hand-edited file may hold.
-    case invalidID(String)
-    /// Two records whose ids differ at most in case.
-    case duplicateID(String)
-    case unreadable(path: String, problem: String)
-    /// The file reads but does not decode.
-    case corrupt(path: String, problem: String)
-    case unwritable(path: String, problem: String)
 }
