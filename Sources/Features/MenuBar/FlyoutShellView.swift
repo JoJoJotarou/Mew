@@ -97,7 +97,8 @@ public struct FlyoutShellView: View {
 
     @ViewBuilder
     private func flyoutContent(for flyout: Flyout) -> some View {
-        if flyout.kind == .groups {
+        switch flyout {
+        case .groups:
             ZStack(alignment: .top) {
                 switch flyout {
                 case .groups(selectedGroup: nil):
@@ -108,11 +109,13 @@ public struct FlyoutShellView: View {
                     ProxyNodeListView(model: model, groupName: groupName)
                         .id(flyout)
                         .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                case .subscriptions, .core:
+                case .global, .subscriptions, .core:
                     EmptyView()
                 }
             }
-        } else {
+        case .global:
+            GlobalNodeListView(model: model)
+        case .subscriptions, .core:
             let layout = FlyoutShellLayout(rows: model.flyoutRows(for: flyout).count)
             content(for: flyout, layout: layout)
         }
@@ -138,7 +141,7 @@ public struct FlyoutShellView: View {
     @ViewBuilder
     private func rows(for flyout: Flyout) -> some View {
         switch flyout {
-        case .subscriptions, .groups:
+        case .subscriptions, .groups, .global:
             EmptyView()
         case .core:
             shellActionRow(

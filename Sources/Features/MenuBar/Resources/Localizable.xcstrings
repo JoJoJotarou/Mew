@@ -377,6 +377,16 @@
         }
       }
     },
+    "Node" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "节点"
+          }
+        }
+      }
+    },
     "Open Main Window" : {
       "localizations" : {
         "zh-Hans" : {
@@ -403,6 +413,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开订阅页面以添加订阅地址"
+          }
+        }
+      }
+    },
+    "Opens global nodes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开全局节点列表"
           }
         }
       }
@@ -673,6 +693,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "测速"
+          }
+        }
+      }
+    },
+    "Test delay for all nodes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试所有节点的延迟"
           }
         }
       }

@@ -34,6 +34,16 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
+    @Test func panelGlobalMode() async throws {
+        let model = await makeSessionModel(mode: .global)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelGlobalModeDark() async throws {
+        let model = await makeSessionModel(mode: .global)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
     @Test func panelStopped() throws {
         let model = MenuBarModel(coreState: { .stopped })
         try renderPanel(model, appearance: .aqua)
@@ -176,6 +186,14 @@ struct MenuBarViewRenderTests {
         try renderSubscriptionsFlyout(focusSecondRow: true, appearance: .darkAqua)
     }
 
+    @Test func flyoutGlobalNodes() async throws {
+        try await renderGlobalNodesFlyout(appearance: .aqua)
+    }
+
+    @Test func flyoutGlobalNodesDark() async throws {
+        try await renderGlobalNodesFlyout(appearance: .darkAqua)
+    }
+
     private func makeRunningModel(
         mode: ProxyMode = .rule,
         subscriptions: [Subscription]? = nil,
@@ -215,16 +233,18 @@ struct MenuBarViewRenderTests {
         )
     }
 
-    private func makeSessionModel() async -> MenuBarModel {
+    private func makeSessionModel(mode: ProxyMode = .rule) async -> MenuBarModel {
         let snapshot = ProxySnapshot(proxies: [
             "GLOBAL": ProxyNode(
                 name: "GLOBAL",
                 type: "Selector",
                 history: [],
-                now: "Proxy",
+                now: "Hong Kong",
                 all: [
                     "Proxy", "Hong Kong", "Pinned Auto", "Fallback", "Slow Route", "Timeout Route", "Untested Route",
                     "LoadBalance",
+                    "DIRECT", "REJECT",
+                    "HK-01", "HK-02", "HK-03", "HK-04", "HK-05", "HK-06", "剩余流量：58.14 GB", "JP-01",
                 ],
                 fixed: nil
             ),
@@ -319,6 +339,7 @@ struct MenuBarViewRenderTests {
             "Dead-01": makeNode("Dead-01", type: "Shadowsocks", delay: 0),
             "Fresh-01": makeNode("Fresh-01", type: "Shadowsocks", delay: nil),
             "DIRECT": makeNode("DIRECT", type: "Direct", delay: nil),
+            "REJECT": makeNode("REJECT", type: "Reject", delay: nil),
         ])
         let client = MockMihomoClient(proxies: snapshot)
         let session = CoreSession(clock: MockClock())
@@ -338,7 +359,7 @@ struct MenuBarViewRenderTests {
         let info = CoreRunningInfo(
             profile: .subscription(id: defaultSub.id, name: defaultSub.name),
             ports: CorePorts(mixed: 7890, controller: 9090),
-            mode: .rule,
+            mode: mode,
             overrides: []
         )
         return MenuBarModel(
@@ -466,6 +487,17 @@ struct MenuBarViewRenderTests {
             model.moveFocusDown()
         }
         try renderFlyout(model, flyout: .subscriptions, appearance: appearance, function: function)
+    }
+
+    private func renderGlobalNodesFlyout(
+        appearance: NSAppearance.Name,
+        function: String = #function
+    ) async throws {
+        let model = await makeSessionModel(mode: .global)
+        model.panelDidOpen()
+        let flyout = Flyout.global
+        model.openFlyout(flyout, anchorOffset: 100)
+        try renderFlyout(model, flyout: flyout, appearance: appearance, function: function)
     }
 
     private func renderFlyout(

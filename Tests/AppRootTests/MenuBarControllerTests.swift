@@ -450,6 +450,72 @@ struct MenuBarControllerTests {
         #expect(model.activeFlyout == .groups(selectedGroup: nil))
     }
 
+    @Test func keyboardOnlyOpenFilterSelectAndDismissWorksInGlobalMode() async throws {
+        let memberNames = ["HK-01", "HK-02", "JP-01", "SG-01"]
+        var proxies: [String: ProxyNode] = [
+            "GLOBAL": ProxyNode(
+                name: "GLOBAL", type: "Selector", history: [], now: "HK-01", all: ["DIRECT"] + memberNames, fixed: nil),
+            "DIRECT": ProxyNode(name: "DIRECT", type: "Direct", history: [], now: nil, all: nil, fixed: nil),
+        ]
+        for name in memberNames {
+            proxies[name] = ProxyNode(name: name, type: "Shadowsocks", history: [], now: nil, all: nil, fixed: nil)
+        }
+        let client = MockMihomoClient(proxies: ProxySnapshot(proxies: proxies))
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: client, streams: MockMihomoStreams())
+        while session.proxies == nil {
+            await Task.yield()
+        }
+        let runningInfo = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .global,
+            overrides: []
+        )
+        let model = MenuBarModel(session: session, coreState: { .running(runningInfo) })
+        let (controller, _) = openController(model)
+
+        // Move focus to GlobalNodeRow (2nd row) and open .global flyout with →.
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: controller.window))  // ↓ subscriptions
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: controller.window))  // ↓ globalNode
+        #expect(model.keyboard.focusedRowID == PanelRowID.globalNode)
+        #expect(controller.handleKey(try keyDown(keyCode: 124), in: controller.window))  // →
+        let flyout = try #require(controller.flyoutWindow)
+        #expect(model.activeFlyout == .global)
+        #expect(model.showsActiveNodeSearch)
+
+        // ⌘F requests focus in the Global search field.
+        #expect(model.searchFocusRequestID == 0)
+        #expect(controller.handleKey(try keyDown(characters: "f", modifiers: .command, keyCode: 3), in: flyout))
+        #expect(model.searchFocusRequestID == 1)
+
+        // Simulate the search field's NSTextView holding first responder.
+        let searchEditor = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        flyout.contentView?.addSubview(searchEditor)
+        flyout.makeFirstResponder(searchEditor)
+        try #require(flyout.firstResponder is NSTextView)
+
+        // Filter to JP-01, then ↓ and Return select it in GLOBAL.
+        model.memberQuery = "JP"
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: flyout))  // ↓
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.node("JP-01"))
+        #expect(controller.handleKey(try keyDown(keyCode: 36), in: flyout))  // Return
+        while client.selectCalls.isEmpty {
+            await Task.yield()
+        }
+        #expect(client.selectCalls.last == MockMihomoClient.SelectCall(proxy: "JP-01", group: "GLOBAL"))
+
+        // Esc clears search query first, then closes the .global flyout, then closes the panel.
+        #expect(controller.handleKey(try keyDown(keyCode: 53), in: flyout))
+        #expect(model.memberQuery.isEmpty)
+        #expect(model.activeFlyout == .global)
+        #expect(controller.handleKey(try keyDown(keyCode: 53), in: flyout))
+        #expect(model.activeFlyout == nil)
+        #expect(controller.isPanelOpen)
+        #expect(controller.handleKey(try keyDown(keyCode: 53), in: controller.window))
+        #expect(!controller.isPanelOpen)
+    }
+
     private func keyDown(
         characters: String = "",
         modifiers: NSEvent.ModifierFlags = [],

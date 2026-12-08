@@ -87,9 +87,13 @@ public struct MenuBarView: View {
     private var navigationSection: some View {
         VStack(spacing: 0) {
             SubscriptionRow(model: model)
-            // M2-08 will swap in GlobalNodeRow when outboundMode == .global.
-            if model.outboundMode != .direct {
+            switch model.outboundMode {
+            case .rule:
                 ProxyGroupsRow(model: model)
+            case .global:
+                GlobalNodeRow(model: model)
+            case .direct:
+                EmptyView()
             }
             flyoutRow(
                 id: PanelRowID.core,

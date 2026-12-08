@@ -12,6 +12,7 @@ import Runtime
 public enum FlyoutKind: Equatable, Hashable, Sendable {
     case subscriptions
     case groups
+    case global
     case core
 }
 
@@ -19,6 +20,7 @@ public enum FlyoutKind: Equatable, Hashable, Sendable {
 public enum Flyout: Equatable, Hashable, Sendable {
     case subscriptions
     case groups(selectedGroup: String?)
+    case global
     case core
 
     /// The flyout window kind that hosts this route.
@@ -26,6 +28,7 @@ public enum Flyout: Equatable, Hashable, Sendable {
         switch self {
         case .subscriptions: .subscriptions
         case .groups: .groups
+        case .global: .global
         case .core: .core
         }
     }
@@ -44,6 +47,7 @@ public enum PanelRowID {
     public static let subscriptions = "main.subscriptions"
     public static let subscriptionEmptyImport = "main.subscriptions.importClipboard"
     public static let groups = "main.groups"
+    public static let globalNode = "main.globalNode"
     public static let core = "main.core"
     public static let settings = "main.settings"
     public static let quit = "main.quit"
@@ -88,12 +92,17 @@ public final class MenuBarModel {
         didSet {
             guard activeFlyout != oldValue else { return }
             memberQuery = ""
-            if case .groups(let oldGroup) = oldValue, oldGroup != nil {
+            switch oldValue {
+            case .groups(let oldGroup) where oldGroup != nil:
                 let staysOnSameGroup =
                     if case .groups(let newGroup) = activeFlyout { newGroup == oldGroup } else { false }
                 if !staysOnSameGroup {
                     cancelRunningDelayTests()
                 }
+            case .global:
+                cancelRunningDelayTests()
+            default:
+                break
             }
             if activeFlyout?.kind != .subscriptions {
                 clipboardImportError = nil
@@ -121,10 +130,14 @@ public final class MenuBarModel {
 
     /// Whether the currently visible flyout shows the node search field.
     public var showsActiveNodeSearch: Bool {
-        guard case .groups(selectedGroup: .some(let groupName)) = activeFlyout else {
+        switch activeFlyout {
+        case .groups(selectedGroup: .some(let groupName)):
+            return showsSearch(inGroup: groupName)
+        case .global:
+            return totalMemberCount(ofGroup: Self.globalGroupName) > 0
+        case .groups(selectedGroup: nil), .subscriptions, .core, nil:
             return false
         }
-        return showsSearch(inGroup: groupName)
     }
 
     /// Requests keyboard focus in the active node list's search field (`⌘F`).
@@ -204,6 +217,7 @@ public final class MenuBarModel {
     @ObservationIgnored private var singleTestTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var singleTestGenerations: [String: UInt64] = [:]
 
+    public static let globalGroupName = "GLOBAL"
     public static let defaultDelayTestURL = "https://www.gstatic.com/generate_204"
     public static let defaultDelayTestTimeout: Duration = .seconds(5)
     public static let defaultMaxDelayTestConcurrency = 6
@@ -272,6 +286,7 @@ public final class MenuBarModel {
         self.onPanelOpenChange = onPanelOpenChange
         self.cachedClipboardSubscriptionURL = SubscriptionFormatting.validateHTTPSURL(clipboardText())
         keyboard.setMainRows(currentMainPanelRows())
+        observeModeAndCoreState()
         if session != nil {
             observeSessionState()
         }
@@ -344,10 +359,11 @@ public final class MenuBarModel {
     /// back to the live core mode if the request fails or leaves the core unchanged.
     public func selectMode(_ mode: ProxyMode) {
         guard isCoreRunning, mode != outboundMode else { return }
-        if mode == .direct, activeFlyout?.kind == .groups {
+        if let kind = activeFlyout?.kind, !isFlyoutKindCompatible(kind, with: mode) {
             activeFlyout = nil
         }
         pendingOutboundMode = mode
+        keyboard.setMainRows(currentMainPanelRows())
         modeRequestGeneration &+= 1
         let myGeneration = modeRequestGeneration
         modeRequestTask?.cancel()
@@ -356,6 +372,7 @@ public final class MenuBarModel {
                 if let self, self.modeRequestGeneration == myGeneration {
                     self.pendingOutboundMode = nil
                     self.modeRequestTask = nil
+                    self.reconcileModeAndCoreState()
                 }
             }
             await self?.onSelectMode?(mode)
@@ -450,6 +467,18 @@ public final class MenuBarModel {
     }
 
     // MARK: Proxy groups & nodes
+
+    /// Currently selected proxy or group in `GLOBAL`, if available.
+    public var globalSelection: String? {
+        guard let now = group(named: Self.globalGroupName)?.now, !now.isEmpty else { return nil }
+        return now
+    }
+
+    /// Measured latency for `globalSelection` (resolving sub-groups through their active pick).
+    public var globalLatency: ProxyLatency? {
+        guard let selection = globalSelection else { return nil }
+        return latency(of: selection)
+    }
 
     /// Ordered proxy groups from `CoreSession` (excluding `GLOBAL`).
     public var proxyGroups: [ProxyNode] {
@@ -883,9 +912,15 @@ public final class MenuBarModel {
     /// or `false` if the panel itself was closed.
     @discardableResult
     public func escape() -> Bool {
-        if case .groups(let selected) = activeFlyout, selected != nil, !memberQuery.isEmpty {
+        switch activeFlyout {
+        case .groups(let selected) where selected != nil && !memberQuery.isEmpty:
             memberQuery = ""
             return true
+        case .global where !memberQuery.isEmpty:
+            memberQuery = ""
+            return true
+        default:
+            break
         }
         syncKeyboardRows()
         switch keyboard.escape() {
@@ -942,6 +977,10 @@ public final class MenuBarModel {
                 count: listedMembers(ofGroup: groupName).count,
                 showsSearch: showsSearch(inGroup: groupName)
             ).height(cappedAt: maxHeight)
+        case .global:
+            return ProxyFlyoutLayout.globalNodes(
+                count: listedMembers(ofGroup: Self.globalGroupName).count
+            ).height(cappedAt: maxHeight)
         case .core:
             return FlyoutShellLayout(rows: flyoutRows(for: flyout).count).height(cappedAt: maxHeight)
         }
@@ -960,6 +999,10 @@ public final class MenuBarModel {
                     ).height(cappedAt: maxHeight)
                 }.max() ?? 0
             return max(rootHeight, maxPushedHeight)
+        case .global:
+            return ProxyFlyoutLayout.globalNodes(
+                count: totalMemberCount(ofGroup: Self.globalGroupName)
+            ).height(cappedAt: maxHeight)
         case .subscriptions, .core:
             return flyoutContentHeight(for: flyout, cappedAt: maxHeight)
         }
@@ -1017,9 +1060,16 @@ public final class MenuBarModel {
         }
         if rowID.hasPrefix(PanelRowID.nodePrefix) {
             let nodeName = String(rowID.dropFirst(PanelRowID.nodePrefix.count))
-            guard case .groups(let groupName?) = activeFlyout else { return false }
-            selectMember(nodeName, inGroup: groupName)
-            return true
+            switch activeFlyout {
+            case .groups(let groupName?):
+                selectMember(nodeName, inGroup: groupName)
+                return true
+            case .global:
+                selectMember(nodeName, inGroup: Self.globalGroupName)
+                return true
+            default:
+                return false
+            }
         }
 
         switch rowID {
@@ -1037,11 +1087,19 @@ public final class MenuBarModel {
             importSubscriptionFromClipboard()
             return true
         case PanelRowID.groups:
-            guard isCoreRunning, outboundMode != .direct else { return false }
+            guard isCoreRunning, outboundMode == .rule else { return false }
             if viaKeyboard {
                 openFlyout(.groups(selectedGroup: nil), anchorOffset: rowAnchor(for: rowID), focusFirst: true)
             } else {
                 toggleFlyout(.groups(selectedGroup: nil), anchorOffset: rowAnchor(for: rowID))
+            }
+            return true
+        case PanelRowID.globalNode:
+            guard isCoreRunning, outboundMode == .global else { return false }
+            if viaKeyboard {
+                openFlyout(.global, anchorOffset: rowAnchor(for: rowID), focusFirst: true)
+            } else {
+                toggleFlyout(.global, anchorOffset: rowAnchor(for: rowID))
             }
             return true
         case PanelRowID.core:
@@ -1112,8 +1170,13 @@ public final class MenuBarModel {
         } else {
             rows.append(NavigableRow(id: PanelRowID.subscriptions, opensFlyout: true))
         }
-        if outboundMode != .direct {
+        switch outboundMode {
+        case .rule:
             rows.append(NavigableRow(id: PanelRowID.groups, isEnabled: isCoreRunning, opensFlyout: true))
+        case .global:
+            rows.append(NavigableRow(id: PanelRowID.globalNode, isEnabled: isCoreRunning, opensFlyout: true))
+        case .direct:
+            break
         }
         rows.append(contentsOf: [
             NavigableRow(id: PanelRowID.core, opensFlyout: true),
@@ -1145,6 +1208,8 @@ public final class MenuBarModel {
             return proxyGroups.map { NavigableRow(id: PanelRowID.group($0.name), opensFlyout: true) }
         case .groups(selectedGroup: .some(let groupName)):
             return listedMembers(ofGroup: groupName).map { NavigableRow(id: PanelRowID.node($0)) }
+        case .global:
+            return listedMembers(ofGroup: Self.globalGroupName).map { NavigableRow(id: PanelRowID.node($0)) }
         case .core:
             return [
                 NavigableRow(id: PanelRowID.coreCloseConnections, isEnabled: isCoreRunning),
@@ -1166,8 +1231,12 @@ public final class MenuBarModel {
             openFlyout(.subscriptions, anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
             return true
         case PanelRowID.groups:
-            guard isCoreRunning, outboundMode != .direct else { return false }
+            guard isCoreRunning, outboundMode == .rule else { return false }
             openFlyout(.groups(selectedGroup: nil), anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
+            return true
+        case PanelRowID.globalNode:
+            guard isCoreRunning, outboundMode == .global else { return false }
+            openFlyout(.global, anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
             return true
         case PanelRowID.core:
             openFlyout(.core, anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
@@ -1180,6 +1249,14 @@ public final class MenuBarModel {
     private func syncKeyboardRowsIfOpen() {
         guard isPanelOpen else { return }
         syncKeyboardRows()
+    }
+
+    private func isFlyoutKindCompatible(_ kind: FlyoutKind, with mode: ProxyMode) -> Bool {
+        switch kind {
+        case .subscriptions, .core: true
+        case .groups: mode == .rule
+        case .global: mode == .global
+        }
     }
 
     private func syncKeyboardRows() {
@@ -1207,6 +1284,35 @@ public final class MenuBarModel {
     }
 
     // MARK: Private delay test & session helpers
+
+    private func observeModeAndCoreState() {
+        let previousMode = outboundMode
+        let previousRunning = isCoreRunning
+        withObservationTracking {
+            _ = outboundMode
+            _ = isCoreRunning
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.outboundMode != previousMode || self.isCoreRunning != previousRunning {
+                    self.reconcileModeAndCoreState()
+                }
+                self.observeModeAndCoreState()
+            }
+        }
+    }
+
+    private func reconcileModeAndCoreState() {
+        let mode = outboundMode
+        let running = isCoreRunning
+        if let kind = activeFlyout?.kind {
+            let proxyFlyoutUnavailable = !running && (kind == .groups || kind == .global)
+            if proxyFlyoutUnavailable || !isFlyoutKindCompatible(kind, with: mode) {
+                activeFlyout = nil
+            }
+        }
+        keyboard.setMainRows(currentMainPanelRows())
+    }
 
     private func observeSessionState() {
         withObservationTracking {
@@ -1316,6 +1422,11 @@ struct ProxyFlyoutLayout {
     static func nodes(count: Int, showsSearch: Bool) -> Self {
         let searchPart = showsSearch ? (headerSearchSpacing + Metrics.searchFieldHeight) : 0
         let head = topPadding + headerHeight + searchPart + dividerSpacing + dividerHeight
+        return Self(head: head, rowCount: count)
+    }
+
+    static func globalNodes(count: Int) -> Self {
+        let head = topPadding + headerHeight + dividerSpacing + dividerHeight
         return Self(head: head, rowCount: count)
     }
 }
