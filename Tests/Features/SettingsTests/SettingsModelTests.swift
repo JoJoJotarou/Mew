@@ -349,22 +349,180 @@ struct SettingsModelTests {
                 == "Mixed and controller ports cannot both be 9090.")
     }
 
+    @Test func geoFormattingAndErrorsFormatAllCases() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(CoreStatusText.geoUpdatedAt(nil, now: now, languageIdentifier: "en") == "Unknown")
+        #expect(
+            CoreStatusText.geoUpdatedAt(now.addingTimeInterval(-10), now: now, languageIdentifier: "en") == "Just now")
+        #expect(
+            CoreStatusText.geoUpdatedAt(now.addingTimeInterval(-3600 * 24 * 2), now: now, languageIdentifier: "en")
+                == "2 days ago")
+        #expect(
+            !CoreStatusText.geoUpdatedAt(
+                now.addingTimeInterval(-3600 * 24 * 2), now: now, languageIdentifier: "zh-Hans"
+            )
+            .isEmpty)
+        #expect(!CoreStatusText.geoUpdatedAtExact(now, languageIdentifier: "en").isEmpty)
+        #expect(!CoreStatusText.geoUpdatedAtExact(now, languageIdentifier: "zh-Hans").isEmpty)
+
+        #expect(!CoreStatusText.geoUpdateFailure(.unreachable("")).isEmpty)
+        #expect(CoreStatusText.geoUpdateFailure(.unreachable("socket closed")) == "socket closed")
+        #expect(!CoreStatusText.geoUpdateFailure(.timedOut).isEmpty)
+        #expect(!CoreStatusText.geoUpdateFailure(.cancelled).isEmpty)
+        #expect(!CoreStatusText.geoUpdateFailure(.unauthorized).isEmpty)
+        #expect(CoreStatusText.geoUpdateFailure(.rejected(status: 502, message: "bad gateway")).contains("502"))
+        #expect(CoreStatusText.geoUpdateFailure(.rejected(status: 502, message: "bad gateway")).contains("bad gateway"))
+        #expect(CoreStatusText.geoUpdateFailure(.rejected(status: 500, message: nil)).contains("500"))
+        #expect(!CoreStatusText.geoUpdateFailure(.malformed("")).isEmpty)
+        #expect(CoreStatusText.geoUpdateFailure(.malformed("unexpected json")) == "unexpected json")
+    }
+
+    @Test func updateGeoDataWithNilHandlerDoesNotHangOrSetUpdating() async {
+        let running = CoreState.running(
+            CoreRunningInfo(
+                profile: .standby,
+                ports: CorePorts(mixed: 7890, controller: 9090),
+                mode: .rule,
+                overrides: []
+            )
+        )
+        let model = makeModel(coreState: { running }, onUpdateGeoData: nil)
+        model.updateGeoData()
+        await Task.yield()
+        #expect(!model.isUpdatingGeo)
+        #expect(model.geoUpdateError == nil)
+    }
+
+    @Test(arguments: [
+        CoreState.stopped,
+        .starting(profile: .standby, ports: CorePorts(mixed: 7890, controller: 9090)),
+        .failed(.process(.cancelled)),
+    ])
+    func updateGeoDataIgnoresNonRunningCoreStates(state: CoreState) async {
+        var callCount = 0
+        let model = makeModel(
+            coreState: { state },
+            onUpdateGeoData: {
+                callCount += 1
+                return .success(())
+            }
+        )
+
+        model.updateGeoData()
+        await Task.yield()
+        #expect(callCount == 0)
+        #expect(!model.isUpdatingGeo)
+    }
+
+    @Test func updateGeoDataSuccessFailureAndConcurrency() async {
+        let initialDate = Date(timeIntervalSince1970: 1_799_900_000)
+        let refreshedDate = Date(timeIntervalSince1970: 1_800_000_500)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var currentGeoDate: Date? = initialDate
+        var callCount = 0
+        var gate: CheckedContinuation<Result<Void, GeoUpdateError>, Never>?
+        let running = CoreState.running(
+            CoreRunningInfo(
+                profile: .standby,
+                ports: CorePorts(mixed: 7890, controller: 9090),
+                mode: .rule,
+                overrides: []
+            )
+        )
+
+        let model = makeModel(
+            now: { now },
+            coreState: { running },
+            geoUpdatedAt: { currentGeoDate },
+            onUpdateGeoData: {
+                callCount += 1
+                return await withCheckedContinuation { continuation in
+                    gate = continuation
+                }
+            }
+        )
+
+        #expect(model.geoUpdatedAt == initialDate)
+
+        // First trigger failure while verifying in-flight state and concurrent guard.
+        model.updateGeoData()
+        #expect(model.isUpdatingGeo)
+        while gate == nil {
+            await Task.yield()
+        }
+        model.updateGeoData()
+        #expect(callCount == 1)
+
+        let failureGate = gate
+        gate = nil
+        failureGate?.resume(returning: .failure(.timedOut))
+        while model.isUpdatingGeo {
+            await Task.yield()
+        }
+
+        #expect(model.geoUpdateError == CoreStatusText.geoUpdateFailure(.timedOut))
+        #expect(model.geoUpdatedAt == initialDate)
+
+        // Restarting core clears stale GEO error.
+        model.restartCore()
+        #expect(model.geoUpdateError == nil)
+
+        // Subsequent success clears prior error and refreshes timestamp.
+        model.updateGeoData()
+        #expect(model.isUpdatingGeo)
+        #expect(model.geoUpdateError == nil)
+        while gate == nil {
+            await Task.yield()
+        }
+        currentGeoDate = refreshedDate
+        let successGate = gate
+        gate = nil
+        successGate?.resume(returning: .success(()))
+        while model.isUpdatingGeo {
+            await Task.yield()
+        }
+
+        #expect(callCount == 2)
+        #expect(model.geoUpdateError == nil)
+        #expect(model.geoUpdatedAt == refreshedDate)
+
+        // Cancellation clears updating flag without recording an error.
+        model.updateGeoData()
+        while gate == nil {
+            await Task.yield()
+        }
+        let cancelGate = gate
+        gate = nil
+        cancelGate?.resume(returning: .failure(.cancelled))
+        while model.isUpdatingGeo {
+            await Task.yield()
+        }
+
+        #expect(model.geoUpdateError == nil)
+        #expect(model.geoUpdatedAt == refreshedDate)
+    }
+
     private func makeModel(
         preferences: any PreferencesStore = MockPreferencesStore(),
         appearance: any AppearanceService = MockAppearanceService(),
+        now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
         languageIdentifier: String = "en",
         coreState: @escaping @MainActor () -> CoreState = { .stopped },
+        geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
         onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16) -> Void)? = nil,
         onRestartCore: (@MainActor () -> Void)? = nil,
-        onOpenLogsFolder: (@MainActor () -> Void)? = nil
+        onOpenLogsFolder: (@MainActor () -> Void)? = nil,
+        onUpdateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)? = nil
     ) -> SettingsModel {
         SettingsModel(
-            platform: PlatformServices.mock(preferences: preferences, appearance: appearance),
+            platform: PlatformServices.mock(preferences: preferences, appearance: appearance, now: now),
             languageIdentifier: languageIdentifier,
             coreState: coreState,
+            geoUpdatedAt: geoUpdatedAt,
             onApplyPorts: onApplyPorts,
             onRestartCore: onRestartCore,
-            onOpenLogsFolder: onOpenLogsFolder
+            onOpenLogsFolder: onOpenLogsFolder,
+            onUpdateGeoData: onUpdateGeoData
         )
     }
 }

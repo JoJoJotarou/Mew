@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import Platform
 import Profiles
 import RenderSupport
@@ -50,11 +51,11 @@ struct SettingsViewRenderTests {
     }
 
     @Test func coreRunning() throws {
-        try render(coreSettings(coreState: Self.runningState))
+        try render(coreSettings(coreState: Self.runningState, geoUpdatedAt: Self.defaultGeoDate))
     }
 
     @Test func coreRunningDark() throws {
-        try render(coreSettings(coreState: Self.runningState), appearance: .darkAqua)
+        try render(coreSettings(coreState: Self.runningState, geoUpdatedAt: Self.defaultGeoDate), appearance: .darkAqua)
     }
 
     @Test func coreRunningLongName() throws {
@@ -95,12 +96,41 @@ struct SettingsViewRenderTests {
 
     @Test func corePortValidationError() throws {
         let model = SettingsModel(
-            platform: .mock(),
-            coreState: { Self.runningState }
+            platform: .mock(now: { Self.now }),
+            coreState: { Self.runningState },
+            geoUpdatedAt: { Self.defaultGeoDate }
         )
         model.mixedPortText = "0"
         model.applyPorts()
         try render(CoreSettingsView(model: model))
+    }
+
+    @Test func coreGeoUpdating() async throws {
+        var gate: CheckedContinuation<Result<Void, GeoUpdateError>, Never>?
+        let model = SettingsModel(
+            platform: .mock(now: { Self.now }),
+            coreState: { Self.runningState },
+            geoUpdatedAt: { Self.defaultGeoDate },
+            onUpdateGeoData: {
+                await withCheckedContinuation { continuation in
+                    gate = continuation
+                }
+            }
+        )
+        model.updateGeoData()
+        while gate == nil {
+            await Task.yield()
+        }
+        defer { gate?.resume(returning: .success(())) }
+        try render(CoreSettingsView(model: model))
+    }
+
+    @Test func coreGeoUpdateFailed() async throws {
+        try render(await coreSettingsGeoFailed())
+    }
+
+    @Test func coreGeoUpdateFailedDark() async throws {
+        try render(await coreSettingsGeoFailed(), appearance: .darkAqua)
     }
 
     @Test func about() throws {
@@ -122,6 +152,9 @@ struct SettingsViewRenderTests {
     @Test func bypassAllExpanded() throws {
         try render(bypassSettings(expanded: Set(BypassPresetID.allCases), extraEntries: 8))
     }
+
+    private nonisolated static let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private static let defaultGeoDate = Date(timeIntervalSince1970: 1_800_000_000 - 3600 * 24 * 5)
 
     private static let runningState = CoreState.running(
         CoreRunningInfo(
@@ -152,12 +185,14 @@ struct SettingsViewRenderTests {
 
     private func coreSettings(
         languageIdentifier: String = "en",
-        coreState: CoreState = .stopped
+        coreState: CoreState = .stopped,
+        geoUpdatedAt: Date? = nil
     ) -> CoreSettingsView {
         let model = SettingsModel(
-            platform: .mock(),
+            platform: .mock(now: { Self.now }),
             languageIdentifier: languageIdentifier,
-            coreState: { coreState }
+            coreState: { coreState },
+            geoUpdatedAt: { geoUpdatedAt }
         )
         return CoreSettingsView(model: model)
     }
@@ -197,5 +232,19 @@ struct SettingsViewRenderTests {
             model: model.bypassNetworks,
             initiallyExpandedPresets: expanded
         )
+    }
+
+    private func coreSettingsGeoFailed() async -> CoreSettingsView {
+        let model = SettingsModel(
+            platform: .mock(now: { Self.now }),
+            coreState: { Self.runningState },
+            geoUpdatedAt: { Self.defaultGeoDate },
+            onUpdateGeoData: { .failure(.timedOut) }
+        )
+        model.updateGeoData()
+        while model.isUpdatingGeo {
+            await Task.yield()
+        }
+        return CoreSettingsView(model: model)
     }
 }

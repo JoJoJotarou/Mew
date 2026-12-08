@@ -1,8 +1,10 @@
 import DesignSystem
 import Foundation
+import OSLog
 import Observation
 import Platform
 import Runtime
+import SwiftUI
 
 /// The Settings window's state. Plain preferences read directly from the observable
 /// `PreferencesStore`; settings with system side effects notify their service on write.
@@ -15,10 +17,14 @@ public final class SettingsModel {
 
     @ObservationIgnored private let preferences: any PreferencesStore
     @ObservationIgnored private let appearanceService: any AppearanceService
+    @ObservationIgnored private let nowProvider: @Sendable () -> Date
     @ObservationIgnored private let coreStateProvider: @MainActor () -> CoreState
+    @ObservationIgnored private let geoUpdatedAtProvider: @MainActor () -> Date?
     @ObservationIgnored private let onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16) -> Void)?
     @ObservationIgnored private let onRestartCore: (@MainActor () -> Void)?
     @ObservationIgnored private let onOpenLogsFolder: (@MainActor () -> Void)?
+    @ObservationIgnored private let onUpdateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)?
+    @ObservationIgnored private var geoUpdateTask: Task<Void, Never>?
 
     // Stores a draft paired with the saved port it was edited from so external preference
     // updates replace stale drafts without mutating state during a getter.
@@ -26,6 +32,9 @@ public final class SettingsModel {
     private var controllerPortDraft: (text: String, baseSaved: Int)?
 
     public private(set) var portValidationError: PortValidationError?
+    public private(set) var geoUpdatedAt: Date?
+    public private(set) var isUpdatingGeo = false
+    public private(set) var geoUpdateError: String?
 
     public var appearance: Appearance {
         get { preferences[.appearance] }
@@ -79,13 +88,19 @@ public final class SettingsModel {
         coreStateProvider()
     }
 
+    public var currentDate: Date {
+        nowProvider()
+    }
+
     public init(
         platform: PlatformServices,
         languageIdentifier: String = Bundle.main.preferredLocalizations.first ?? "en",
         coreState: @escaping @MainActor () -> CoreState = { .stopped },
+        geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
         onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16) -> Void)? = nil,
         onRestartCore: (@MainActor () -> Void)? = nil,
-        onOpenLogsFolder: (@MainActor () -> Void)? = nil
+        onOpenLogsFolder: (@MainActor () -> Void)? = nil,
+        onUpdateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)? = nil
     ) {
         updater = platform.updater
         launchAtLogin = LaunchAtLoginModel(service: platform.launchAtLogin)
@@ -95,11 +110,15 @@ public final class SettingsModel {
         )
         preferences = platform.preferences
         appearanceService = platform.appearance
+        nowProvider = platform.now
         self.languageIdentifier = languageIdentifier
         coreStateProvider = coreState
+        geoUpdatedAtProvider = geoUpdatedAt
         self.onApplyPorts = onApplyPorts
         self.onRestartCore = onRestartCore
         self.onOpenLogsFolder = onOpenLogsFolder
+        self.onUpdateGeoData = onUpdateGeoData
+        self.geoUpdatedAt = geoUpdatedAt()
     }
 
     /// The language's name in itself ("English", "简体中文").
@@ -124,10 +143,60 @@ public final class SettingsModel {
     }
 
     public func restartCore() {
+        geoUpdateError = nil
         onRestartCore?()
     }
 
     public func openLogsFolder() {
         onOpenLogsFolder?()
+    }
+
+    /// Re-reads the latest GEO database timestamp from `geoUpdatedAtProvider`.
+    public func refreshGeoUpdatedAt() {
+        geoUpdatedAt = geoUpdatedAtProvider()
+    }
+
+    /// Clears a stale GEO update failure banner (e.g. when the core restarts or changes state).
+    public func clearGeoUpdateError() {
+        geoUpdateError = nil
+    }
+
+    /// Cancels any in-flight GEO update started from Settings.
+    public func cancelGeoUpdate() {
+        geoUpdateTask?.cancel()
+        geoUpdateTask = nil
+        isUpdatingGeo = false
+    }
+
+    /// Triggers a manual GEO database update when the core is running and no update is already in flight.
+    public func updateGeoData() {
+        guard case .running = coreState, !isUpdatingGeo else { return }
+        guard let action = onUpdateGeoData else { return }
+        isUpdatingGeo = true
+        geoUpdateError = nil
+        // Hold `self` weakly across suspension so cancellation or model teardown cannot retain it.
+        geoUpdateTask = Task { @MainActor [weak self] in
+            let result = await action()
+            guard let self else { return }
+            defer {
+                self.isUpdatingGeo = false
+                self.geoUpdateTask = nil
+            }
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .success:
+                self.geoUpdatedAt = self.geoUpdatedAtProvider() ?? self.nowProvider()
+                AccessibilityNotification.Announcement(
+                    String(localized: "GEO data updated.", bundle: .module)
+                ).post()
+            case .failure(.cancelled):
+                break
+            case .failure(let error):
+                Log.settings.error("updating GEO database failed: \(String(describing: error), privacy: .private)")
+                let message = CoreStatusText.geoUpdateFailure(error)
+                self.geoUpdateError = message
+                AccessibilityNotification.Announcement(message).post()
+            }
+        }
     }
 }

@@ -275,6 +275,7 @@ public final class MenuBarModel {
     @ObservationIgnored public var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored public var onOpenSettings: (@MainActor () -> Void)?
     @ObservationIgnored public var onOpenLogsFolder: (@MainActor () -> Void)?
+    @ObservationIgnored public var onUpdateGeoData: (@MainActor () async throws(MihomoError) -> Void)?
     @ObservationIgnored public var onQuit: (@MainActor () -> Void)?
     @ObservationIgnored public var onPanelOpenChange: (@MainActor (Bool) -> Void)?
 
@@ -1440,6 +1441,22 @@ public final class MenuBarModel {
         }
     }
 
+    /// Re-reads the latest GEO database timestamp from `geoUpdatedAtProvider`.
+    public func refreshGeoUpdatedAt() {
+        geoUpdatedAt = geoUpdatedAtProvider()
+    }
+
+    /// Cancels any in-flight GEO update started from the menu bar flyout.
+    public func cancelGeoUpdate() {
+        geoUpdateGeneration &+= 1
+        geoUpdateTask?.cancel()
+        geoUpdateTask = nil
+        if geoUpdateStatus == .running {
+            geoUpdateStatus = .idle
+            syncKeyboardRows()
+        }
+    }
+
     /// Updates GEO databases in place while keeping the `.core` flyout open.
     public func updateGeoData() {
         guard isCoreRunning, let client = coreClientProvider(), geoUpdateStatus != .running else { return }
@@ -1456,7 +1473,11 @@ public final class MenuBarModel {
                 }
             }
             do throws(MihomoError) {
-                try await client.updateGeoData()
+                if let onUpdateGeoData = self.onUpdateGeoData {
+                    try await onUpdateGeoData()
+                } else {
+                    try await client.updateGeoData()
+                }
             } catch .cancelled {
                 if self.geoUpdateGeneration == myGeneration {
                     self.geoUpdateStatus = .idle
