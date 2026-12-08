@@ -48,7 +48,9 @@ public enum PanelRowID {
     public static let subscriptionEmptyImport = "main.subscriptions.importClipboard"
     public static let groups = "main.groups"
     public static let globalNode = "main.globalNode"
+    public static let copyProxyCommand = "main.copyProxyCommand"
     public static let core = "main.core"
+    public static let checkForUpdates = "main.checkForUpdates"
     public static let settings = "main.settings"
     public static let quit = "main.quit"
 
@@ -71,15 +73,35 @@ public enum PanelRowID {
 
     public static let coreCloseConnections = "flyout.core.closeConnections"
     public static let coreRestart = "flyout.core.restart"
-    public static let coreSettings = "flyout.core.settings"
+    public static let coreUpdateGeo = "flyout.core.updateGeo"
+    public static let coreUpdateRuleProviders = "flyout.core.updateRuleProviders"
+    public static let coreUpdateProxyProviders = "flyout.core.updateProxyProviders"
+    public static let coreClearDNSCache = "flyout.core.clearDNSCache"
+    public static let coreClearFakeIPCache = "flyout.core.clearFakeIPCache"
+    public static let coreOpenLogs = "flyout.core.openLogs"
 
     public static func group(_ name: String) -> String { groupPrefix + name }
     public static func node(_ name: String) -> String { nodePrefix + name }
 }
 
+/// Status of a single-step core maintenance action (`Close All Connections`, `Update GEO Database`, cache flush).
+public enum CoreActionStatus: Equatable, Sendable {
+    case idle
+    case running
+    case confirmed
+    case failed(tooltip: String)
+}
+
+/// Status of updating HTTP rule or proxy providers concurrently.
+public enum CoreProviderUpdateStatus: Equatable, Sendable {
+    case idle
+    case updating
+    case failed(succeeded: Int, failed: Int, tooltip: String)
+}
+
 /// Coordinates the menu bar panel's open state, active flyout, keyboard navigation,
-/// proxy group/node interaction via `CoreSession`, and subscription actions backed by
-/// real `CoreState` and `Profiles.Subscription` state.
+/// proxy group/node interaction via `CoreSession`, subscription actions, and core
+/// maintenance actions backed by real `CoreState` and `MihomoClient`.
 @Observable
 public final class MenuBarModel {
     private struct RecordedLatency: Equatable {
@@ -107,8 +129,14 @@ public final class MenuBarModel {
             if activeFlyout?.kind != .subscriptions {
                 clipboardImportError = nil
             }
+            if oldValue == .core {
+                cancelCoreFlyoutWork()
+            }
             syncKeyboardFlyoutState(focusFirst: pendingKeyboardFocusFirst)
             pendingKeyboardFocusFirst = false
+            if activeFlyout == .core {
+                prepareCoreFlyout()
+            }
             onFlyoutChange?()
         }
     }
@@ -172,10 +200,38 @@ public final class MenuBarModel {
 
     private var clockTick: UInt64 = 0
 
+    /// Whether `Copy Terminal Proxy Command` is showing its temporary `"Copied"` confirmation.
+    public private(set) var isProxyCommandCopied = false
+
+    /// HTTP rule providers discovered on the running core when `.core` flyout opens.
+    public private(set) var httpRuleProviders: [RuleProvider] = []
+
+    /// HTTP proxy providers discovered on the running core when `.core` flyout opens.
+    public private(set) var httpProxyProviders: [ProxyProvider] = []
+
+    /// Most recent modification date of GEO database files, or `now` after a manual GEO update.
+    public private(set) var geoUpdatedAt: Date?
+
+    /// Oldest non-zero `updatedAt` among `httpRuleProviders`, or `now` after all succeed.
+    public private(set) var ruleProvidersUpdatedAt: Date?
+
+    /// Oldest non-zero `updatedAt` among `httpProxyProviders`, or `now` after all succeed.
+    public private(set) var proxyProvidersUpdatedAt: Date?
+
+    public private(set) var closeConnectionsStatus: CoreActionStatus = .idle
+    public private(set) var geoUpdateStatus: CoreActionStatus = .idle
+    public private(set) var ruleProvidersUpdateStatus: CoreProviderUpdateStatus = .idle
+    public private(set) var proxyProvidersUpdateStatus: CoreProviderUpdateStatus = .idle
+    public private(set) var dnsCacheStatus: CoreActionStatus = .idle
+    public private(set) var fakeIPCacheStatus: CoreActionStatus = .idle
+
+    public let languageIdentifier: String
+
     @ObservationIgnored private let session: CoreSession?
     @ObservationIgnored private let trafficLedger: TrafficLedger?
     @ObservationIgnored private let preferences: (any PreferencesStore)?
     @ObservationIgnored private let coreStateProvider: @MainActor () -> CoreState
+    @ObservationIgnored private let coreClientProvider: @MainActor () -> (any MihomoClient)?
     @ObservationIgnored private let preferredModeProvider: @MainActor () -> ProxyMode
     @ObservationIgnored private let delayTestURL: String
     @ObservationIgnored private let delayTestTimeout: Duration
@@ -185,6 +241,12 @@ public final class MenuBarModel {
     @ObservationIgnored private let activeSubscriptionIDProvider: @MainActor () -> String?
     @ObservationIgnored private let updatingSubscriptionIDsProvider: @MainActor () -> Set<String>
     @ObservationIgnored private let isUpdatingAllSubscriptionsProvider: @MainActor () -> Bool
+    @ObservationIgnored private let configuredMixedPortProvider: @MainActor () -> UInt16
+    @ObservationIgnored private let availableUpdateVersionProvider: @MainActor () -> String?
+    @ObservationIgnored private let canCheckForUpdatesProvider: @MainActor () -> Bool
+    @ObservationIgnored private let geoUpdatedAtProvider: @MainActor () -> Date?
+    @ObservationIgnored private let copyToPasteboard: @MainActor (String) -> Void
+    @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let nowProvider: @MainActor () -> Date
     @ObservationIgnored private let clipboardTextProvider: @MainActor () -> String?
     @ObservationIgnored public var onSelectMode: (@MainActor (ProxyMode) async -> Void)?
@@ -192,14 +254,18 @@ public final class MenuBarModel {
     @ObservationIgnored public var onUpdateSubscription: (@MainActor (String) async -> Void)?
     @ObservationIgnored public var onUpdateAllSubscriptions: (@MainActor () async -> Void)?
     @ObservationIgnored public var onImportSubscriptionFromClipboard: (@MainActor (String?) async -> String?)?
+    @ObservationIgnored public var onRestartCore: (@MainActor () -> Void)?
+    @ObservationIgnored public var onCheckForUpdates: (@MainActor () -> Void)?
     @ObservationIgnored public var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored public var onOpenSettings: (@MainActor () -> Void)?
+    @ObservationIgnored public var onOpenLogsFolder: (@MainActor () -> Void)?
     @ObservationIgnored public var onQuit: (@MainActor () -> Void)?
     @ObservationIgnored public var onPanelOpenChange: (@MainActor (Bool) -> Void)?
 
     /// Controller hooks so `MenuBarController` stays synchronized without overwriting
     /// caller-provided callbacks like `onPanelOpenChange`.
     @ObservationIgnored package var onFlyoutChange: (@MainActor () -> Void)?
+    @ObservationIgnored package var onFlyoutLayoutChange: (@MainActor () -> Void)?
     @ObservationIgnored package var onDismissRequested: (@MainActor () -> Void)?
 
     private var fallbackNodeOrder: NodeOrder = .subscription
@@ -221,6 +287,22 @@ public final class MenuBarModel {
     @ObservationIgnored private var testAllGeneration: UInt64 = 0
     @ObservationIgnored private var singleTestTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var singleTestGenerations: [String: UInt64] = [:]
+    @ObservationIgnored private var copyConfirmTask: Task<Void, Never>?
+    @ObservationIgnored private var copyConfirmGeneration: UInt64 = 0
+    @ObservationIgnored private var coreLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var coreLoadGeneration: UInt64 = 0
+    @ObservationIgnored private var closeConnectionsTask: Task<Void, Never>?
+    @ObservationIgnored private var closeConnectionsGeneration: UInt64 = 0
+    @ObservationIgnored private var geoUpdateTask: Task<Void, Never>?
+    @ObservationIgnored private var geoUpdateGeneration: UInt64 = 0
+    @ObservationIgnored private var ruleProvidersTask: Task<Void, Never>?
+    @ObservationIgnored private var ruleProvidersGeneration: UInt64 = 0
+    @ObservationIgnored private var proxyProvidersTask: Task<Void, Never>?
+    @ObservationIgnored private var proxyProvidersGeneration: UInt64 = 0
+    @ObservationIgnored private var dnsCacheTask: Task<Void, Never>?
+    @ObservationIgnored private var dnsCacheGeneration: UInt64 = 0
+    @ObservationIgnored private var fakeIPCacheTask: Task<Void, Never>?
+    @ObservationIgnored private var fakeIPCacheGeneration: UInt64 = 0
 
     public static let globalGroupName = "GLOBAL"
     public static let heroStreamConsumerID = "menuBar.hero"
@@ -247,6 +329,7 @@ public final class MenuBarModel {
         trafficLedger: TrafficLedger? = nil,
         preferences: (any PreferencesStore)? = nil,
         coreState: @escaping @MainActor () -> CoreState = { .stopped },
+        coreClient: @escaping @MainActor () -> (any MihomoClient)? = { nil },
         outboundMode: @escaping @MainActor () -> ProxyMode = { .rule },
         delayTestURL: String = MenuBarModel.defaultDelayTestURL,
         delayTestTimeout: Duration = MenuBarModel.defaultDelayTestTimeout,
@@ -256,15 +339,25 @@ public final class MenuBarModel {
         activeSubscriptionID: @escaping @MainActor () -> String? = { nil },
         updatingSubscriptionIDs: @escaping @MainActor () -> Set<String> = { [] },
         isUpdatingAllSubscriptions: @escaping @MainActor () -> Bool = { false },
+        configuredMixedPort: @escaping @MainActor () -> UInt16 = { 7890 },
+        availableUpdateVersion: @escaping @MainActor () -> String? = { nil },
+        canCheckForUpdates: @escaping @MainActor () -> Bool = { true },
+        geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
+        copyToPasteboard: @escaping @MainActor (String) -> Void = { _ in },
+        clock: any Clock<Duration>,
         now: @escaping @MainActor () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
         clipboardText: @escaping @MainActor () -> String? = { nil },
+        languageIdentifier: String = Bundle.main.preferredLocalizations.first ?? "en",
         onSelectMode: (@MainActor (ProxyMode) async -> Void)? = nil,
         onSelectSubscription: (@MainActor (String) -> Void)? = nil,
         onUpdateSubscription: (@MainActor (String) async -> Void)? = nil,
         onUpdateAllSubscriptions: (@MainActor () async -> Void)? = nil,
         onImportSubscriptionFromClipboard: (@MainActor (String?) async -> String?)? = nil,
+        onRestartCore: (@MainActor () -> Void)? = nil,
+        onCheckForUpdates: (@MainActor () -> Void)? = nil,
         onOpenMainWindow: (@MainActor () -> Void)? = nil,
         onOpenSettings: (@MainActor () -> Void)? = nil,
+        onOpenLogsFolder: (@MainActor () -> Void)? = nil,
         onQuit: (@MainActor () -> Void)? = nil,
         onPanelOpenChange: (@MainActor (Bool) -> Void)? = nil
     ) {
@@ -272,6 +365,7 @@ public final class MenuBarModel {
         self.trafficLedger = trafficLedger
         self.preferences = preferences
         self.coreStateProvider = coreState
+        self.coreClientProvider = coreClient
         self.preferredModeProvider = outboundMode
         self.delayTestURL = delayTestURL
         self.delayTestTimeout = delayTestTimeout
@@ -281,15 +375,25 @@ public final class MenuBarModel {
         self.activeSubscriptionIDProvider = activeSubscriptionID
         self.updatingSubscriptionIDsProvider = updatingSubscriptionIDs
         self.isUpdatingAllSubscriptionsProvider = isUpdatingAllSubscriptions
+        self.configuredMixedPortProvider = configuredMixedPort
+        self.availableUpdateVersionProvider = availableUpdateVersion
+        self.canCheckForUpdatesProvider = canCheckForUpdates
+        self.geoUpdatedAtProvider = geoUpdatedAt
+        self.copyToPasteboard = copyToPasteboard
+        self.clock = clock
         self.nowProvider = now
         self.clipboardTextProvider = clipboardText
+        self.languageIdentifier = languageIdentifier
         self.onSelectMode = onSelectMode
         self.onSelectSubscription = onSelectSubscription
         self.onUpdateSubscription = onUpdateSubscription
         self.onUpdateAllSubscriptions = onUpdateAllSubscriptions
         self.onImportSubscriptionFromClipboard = onImportSubscriptionFromClipboard
+        self.onRestartCore = onRestartCore
+        self.onCheckForUpdates = onCheckForUpdates
         self.onOpenMainWindow = onOpenMainWindow
         self.onOpenSettings = onOpenSettings
+        self.onOpenLogsFolder = onOpenLogsFolder
         self.onQuit = onQuit
         self.onPanelOpenChange = onPanelOpenChange
         self.cachedClipboardSubscriptionURL = SubscriptionFormatting.validateHTTPSURL(clipboardText())
@@ -301,6 +405,85 @@ public final class MenuBarModel {
         }
     }
 
+    #if DEBUG
+        /// Debug/test convenience initializer defaulting to `PassiveClock` and a fixed date so
+        /// unit tests and `#Preview` never touch the system wall clock.
+        public convenience init(
+            session: CoreSession? = nil,
+            trafficLedger: TrafficLedger? = nil,
+            preferences: (any PreferencesStore)? = nil,
+            coreState: @escaping @MainActor () -> CoreState = { .stopped },
+            coreClient: @escaping @MainActor () -> (any MihomoClient)? = { nil },
+            outboundMode: @escaping @MainActor () -> ProxyMode = { .rule },
+            delayTestURL: String = MenuBarModel.defaultDelayTestURL,
+            delayTestTimeout: Duration = MenuBarModel.defaultDelayTestTimeout,
+            maxDelayTestConcurrency: Int = MenuBarModel.defaultMaxDelayTestConcurrency,
+            subscriptions: @escaping @MainActor () -> [Subscription] = { [] },
+            subscriptionsLoadError: @escaping @MainActor () -> String? = { nil },
+            activeSubscriptionID: @escaping @MainActor () -> String? = { nil },
+            updatingSubscriptionIDs: @escaping @MainActor () -> Set<String> = { [] },
+            isUpdatingAllSubscriptions: @escaping @MainActor () -> Bool = { false },
+            configuredMixedPort: @escaping @MainActor () -> UInt16 = { 7890 },
+            availableUpdateVersion: @escaping @MainActor () -> String? = { nil },
+            canCheckForUpdates: @escaping @MainActor () -> Bool = { true },
+            geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
+            copyToPasteboard: @escaping @MainActor (String) -> Void = { _ in },
+            now: @escaping @MainActor () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
+            clipboardText: @escaping @MainActor () -> String? = { nil },
+            languageIdentifier: String = Bundle.main.preferredLocalizations.first ?? "en",
+            onSelectMode: (@MainActor (ProxyMode) async -> Void)? = nil,
+            onSelectSubscription: (@MainActor (String) -> Void)? = nil,
+            onUpdateSubscription: (@MainActor (String) async -> Void)? = nil,
+            onUpdateAllSubscriptions: (@MainActor () async -> Void)? = nil,
+            onImportSubscriptionFromClipboard: (@MainActor (String?) async -> String?)? = nil,
+            onRestartCore: (@MainActor () -> Void)? = nil,
+            onCheckForUpdates: (@MainActor () -> Void)? = nil,
+            onOpenMainWindow: (@MainActor () -> Void)? = nil,
+            onOpenSettings: (@MainActor () -> Void)? = nil,
+            onOpenLogsFolder: (@MainActor () -> Void)? = nil,
+            onQuit: (@MainActor () -> Void)? = nil,
+            onPanelOpenChange: (@MainActor (Bool) -> Void)? = nil
+        ) {
+            self.init(
+                session: session,
+                trafficLedger: trafficLedger,
+                preferences: preferences,
+                coreState: coreState,
+                coreClient: coreClient,
+                outboundMode: outboundMode,
+                delayTestURL: delayTestURL,
+                delayTestTimeout: delayTestTimeout,
+                maxDelayTestConcurrency: maxDelayTestConcurrency,
+                subscriptions: subscriptions,
+                subscriptionsLoadError: subscriptionsLoadError,
+                activeSubscriptionID: activeSubscriptionID,
+                updatingSubscriptionIDs: updatingSubscriptionIDs,
+                isUpdatingAllSubscriptions: isUpdatingAllSubscriptions,
+                configuredMixedPort: configuredMixedPort,
+                availableUpdateVersion: availableUpdateVersion,
+                canCheckForUpdates: canCheckForUpdates,
+                geoUpdatedAt: geoUpdatedAt,
+                copyToPasteboard: copyToPasteboard,
+                clock: PassiveClock(),
+                now: now,
+                clipboardText: clipboardText,
+                languageIdentifier: languageIdentifier,
+                onSelectMode: onSelectMode,
+                onSelectSubscription: onSelectSubscription,
+                onUpdateSubscription: onUpdateSubscription,
+                onUpdateAllSubscriptions: onUpdateAllSubscriptions,
+                onImportSubscriptionFromClipboard: onImportSubscriptionFromClipboard,
+                onRestartCore: onRestartCore,
+                onCheckForUpdates: onCheckForUpdates,
+                onOpenMainWindow: onOpenMainWindow,
+                onOpenSettings: onOpenSettings,
+                onOpenLogsFolder: onOpenLogsFolder,
+                onQuit: onQuit,
+                onPanelOpenChange: onPanelOpenChange
+            )
+        }
+    #endif
+
     /// Live state of the managed mihomo core.
     public var coreState: CoreState {
         coreStateProvider()
@@ -310,6 +493,43 @@ public final class MenuBarModel {
     public var isCoreRunning: Bool {
         if case .running = coreState { return true }
         return false
+    }
+
+    /// Whether the running core's DNS configuration uses `fake-ip`.
+    public var usesFakeIP: Bool {
+        if case .running(let info) = coreState {
+            return info.usesFakeIP
+        }
+        return false
+    }
+
+    /// Active or configured mixed proxy port used for terminal proxy commands.
+    public var activeMixedPort: UInt16 {
+        switch coreState {
+        case .running(let info): info.ports.mixed
+        case .starting(_, let ports): ports.mixed
+        case .stopped, .failed: configuredMixedPortProvider()
+        }
+    }
+
+    /// Shell export command built from `activeMixedPort`.
+    public var terminalProxyCommand: String {
+        TerminalProxyCommand.command(mixedPort: activeMixedPort)
+    }
+
+    /// Available app update version reported by `UpdaterService`, if any.
+    public var availableUpdateVersion: String? {
+        availableUpdateVersionProvider()
+    }
+
+    /// Whether "Check for Updates…" is currently enabled.
+    public var canCheckForUpdates: Bool {
+        canCheckForUpdatesProvider()
+    }
+
+    /// Current timestamp from the injected `now` closure.
+    public var currentDate: Date {
+        nowProvider()
     }
 
     /// Active outbound routing mode: optimistic selection or live `CoreRunningInfo.mode`
@@ -921,6 +1141,7 @@ public final class MenuBarModel {
     public func panelDidClose() {
         flyoutClosedByClick = nil
         cancelRunningDelayTests()
+        cancelCopyConfirmation()
         clipboardImportError = nil
         if activeFlyout != nil {
             activeFlyout = nil
@@ -1036,7 +1257,41 @@ public final class MenuBarModel {
         }
     }
 
-    // MARK: Actions
+    // MARK: Bottom menu & Core maintenance actions
+
+    /// Copies the terminal proxy export command, displays `"Copied"` for 0.8 s, then dismisses the panel.
+    public func copyTerminalProxyCommand() {
+        guard !isProxyCommandCopied else { return }
+        copyToPasteboard(terminalProxyCommand)
+        isProxyCommandCopied = true
+        copyConfirmGeneration &+= 1
+        let myGeneration = copyConfirmGeneration
+        copyConfirmTask?.cancel()
+        copyConfirmTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.copyConfirmGeneration == myGeneration {
+                    self.copyConfirmTask = nil
+                }
+            }
+            do {
+                try await self.clock.sleep(for: Motion.copyConfirmation)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, self.copyConfirmGeneration == myGeneration, self.isPanelOpen else {
+                return
+            }
+            self.isProxyCommandCopied = false
+            self.dismissPanel()
+        }
+    }
+
+    public func requestCheckForUpdates() {
+        guard canCheckForUpdates else { return }
+        dismissPanel()
+        onCheckForUpdates?()
+    }
 
     public func requestOpenMainWindow() {
         dismissPanel()
@@ -1053,6 +1308,125 @@ public final class MenuBarModel {
         onQuit?()
     }
 
+    public func requestRestartCore() {
+        closeFlyout()
+        onRestartCore?()
+    }
+
+    public func requestOpenLogsFolder() {
+        dismissPanel()
+        onOpenLogsFolder?()
+    }
+
+    /// Fetches HTTP rule/proxy providers and refreshes `geoUpdatedAt` for the `.core` flyout.
+    public func refreshCoreMaintenance() async {
+        coreLoadGeneration &+= 1
+        await refreshCoreMaintenance(generation: coreLoadGeneration)
+    }
+
+    /// Closes all active core connections, shows `"Closed"` briefly, then closes the flyout.
+    public func closeAllConnections() {
+        runConfirmedCoreAction(
+            taskSlot: \.closeConnectionsTask,
+            generationSlot: \.closeConnectionsGeneration,
+            statusSlot: \.closeConnectionsStatus
+        ) { client in
+            try await client.closeAllConnections()
+        }
+    }
+
+    /// Updates GEO databases in place while keeping the `.core` flyout open.
+    public func updateGeoData() {
+        guard isCoreRunning, let client = coreClientProvider(), geoUpdateStatus != .running else { return }
+        geoUpdateGeneration &+= 1
+        let myGeneration = geoUpdateGeneration
+        geoUpdateTask?.cancel()
+        geoUpdateStatus = .running
+        syncKeyboardRows()
+        geoUpdateTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.geoUpdateGeneration == myGeneration {
+                    self.geoUpdateTask = nil
+                }
+            }
+            do throws(MihomoError) {
+                try await client.updateGeoData()
+            } catch .cancelled {
+                if self.geoUpdateGeneration == myGeneration {
+                    self.geoUpdateStatus = .idle
+                    self.syncKeyboardRows()
+                }
+                return
+            } catch {
+                Log.menuBar.error("updating GEO database failed: \(String(describing: error), privacy: .private)")
+                guard !Task.isCancelled, self.geoUpdateGeneration == myGeneration, self.activeFlyout == .core else {
+                    return
+                }
+                self.geoUpdateStatus = .failed(tooltip: CoreMaintenanceText.errorReason(error))
+                self.syncKeyboardRows()
+                return
+            }
+            guard !Task.isCancelled, self.geoUpdateGeneration == myGeneration, self.activeFlyout == .core else {
+                return
+            }
+            self.geoUpdatedAt = self.nowProvider()
+            self.geoUpdateStatus = .idle
+            self.syncKeyboardRows()
+        }
+    }
+
+    /// Concurrently updates all HTTP rule providers while keeping the `.core` flyout open.
+    public func updateRuleProviders() {
+        let names = httpRuleProviders.map(\.name)
+        runProviderUpdates(
+            names: names,
+            taskSlot: \.ruleProvidersTask,
+            generationSlot: \.ruleProvidersGeneration,
+            statusSlot: \.ruleProvidersUpdateStatus,
+            updatedAtSlot: \.ruleProvidersUpdatedAt
+        ) { client, name in
+            try await client.updateRuleProvider(named: name)
+        }
+    }
+
+    /// Concurrently updates all HTTP proxy providers while keeping the `.core` flyout open.
+    public func updateProxyProviders() {
+        let names = httpProxyProviders.map(\.name)
+        runProviderUpdates(
+            names: names,
+            taskSlot: \.proxyProvidersTask,
+            generationSlot: \.proxyProvidersGeneration,
+            statusSlot: \.proxyProvidersUpdateStatus,
+            updatedAtSlot: \.proxyProvidersUpdatedAt
+        ) { client, name in
+            try await client.updateProxyProvider(named: name)
+        }
+    }
+
+    /// Flushes the core's DNS cache, shows `"Cleared"` briefly, then closes the flyout.
+    public func clearDNSCache() {
+        runConfirmedCoreAction(
+            taskSlot: \.dnsCacheTask,
+            generationSlot: \.dnsCacheGeneration,
+            statusSlot: \.dnsCacheStatus
+        ) { client in
+            try await client.flushDNSCache()
+        }
+    }
+
+    /// Flushes the core's Fake-IP pool, shows `"Cleared"` briefly, then closes the flyout.
+    public func clearFakeIPCache() {
+        guard usesFakeIP else { return }
+        runConfirmedCoreAction(
+            taskSlot: \.fakeIPCacheTask,
+            generationSlot: \.fakeIPCacheGeneration,
+            statusSlot: \.fakeIPCacheStatus
+        ) { client in
+            try await client.flushFakeIPCache()
+        }
+    }
+
     // MARK: Row anchors & flyout metrics
 
     public func setRowAnchor(_ rowID: String, topOffset: CGFloat) {
@@ -1061,6 +1435,11 @@ public final class MenuBarModel {
 
     public func rowAnchor(for rowID: String) -> CGFloat {
         rowAnchors[rowID] ?? 0
+    }
+
+    /// Number of grouped sections shown in `flyout`.
+    public func flyoutSectionCount(for flyout: Flyout) -> Int {
+        flyout == .core ? 4 : 1
     }
 
     /// Computes the natural height of `flyout` capped to whole rows within `maxHeight`.
@@ -1080,7 +1459,11 @@ public final class MenuBarModel {
                 count: listedMembers(ofGroup: Self.globalGroupName).count
             ).height(cappedAt: maxHeight)
         case .core:
-            return FlyoutShellLayout(rows: flyoutRows(for: flyout).count).height(cappedAt: maxHeight)
+            return FlyoutShellLayout(
+                flyout: flyout,
+                rows: flyoutRows(for: flyout).count,
+                sections: flyoutSectionCount(for: flyout)
+            ).height(cappedAt: maxHeight)
         }
     }
 
@@ -1200,12 +1583,19 @@ public final class MenuBarModel {
                 toggleFlyout(.global, anchorOffset: rowAnchor(for: rowID))
             }
             return true
+        case PanelRowID.copyProxyCommand:
+            copyTerminalProxyCommand()
+            return true
         case PanelRowID.core:
             if viaKeyboard {
                 openFlyout(.core, anchorOffset: rowAnchor(for: rowID), focusFirst: true)
             } else {
                 toggleFlyout(.core, anchorOffset: rowAnchor(for: rowID))
             }
+            return true
+        case PanelRowID.checkForUpdates:
+            guard canCheckForUpdates else { return false }
+            requestCheckForUpdates()
             return true
         case PanelRowID.settings:
             requestOpenSettings()
@@ -1226,13 +1616,33 @@ public final class MenuBarModel {
             return true
         case PanelRowID.coreCloseConnections:
             guard isCoreRunning else { return false }
-            closeFlyout()
+            closeAllConnections()
             return true
         case PanelRowID.coreRestart:
-            closeFlyout()
+            requestRestartCore()
             return true
-        case PanelRowID.coreSettings:
-            requestOpenSettings()
+        case PanelRowID.coreUpdateGeo:
+            guard isCoreRunning else { return false }
+            updateGeoData()
+            return true
+        case PanelRowID.coreUpdateRuleProviders:
+            guard isCoreRunning, !httpRuleProviders.isEmpty else { return false }
+            updateRuleProviders()
+            return true
+        case PanelRowID.coreUpdateProxyProviders:
+            guard isCoreRunning, !httpProxyProviders.isEmpty else { return false }
+            updateProxyProviders()
+            return true
+        case PanelRowID.coreClearDNSCache:
+            guard isCoreRunning else { return false }
+            clearDNSCache()
+            return true
+        case PanelRowID.coreClearFakeIPCache:
+            guard isCoreRunning, usesFakeIP else { return false }
+            clearFakeIPCache()
+            return true
+        case PanelRowID.coreOpenLogs:
+            requestOpenLogsFolder()
             return true
         default:
             if let id = PanelRowID.subscriptionID(fromItemRowID: rowID),
@@ -1277,7 +1687,9 @@ public final class MenuBarModel {
             break
         }
         rows.append(contentsOf: [
+            NavigableRow(id: PanelRowID.copyProxyCommand),
             NavigableRow(id: PanelRowID.core, opensFlyout: true),
+            NavigableRow(id: PanelRowID.checkForUpdates, isEnabled: canCheckForUpdates),
             NavigableRow(id: PanelRowID.settings),
             NavigableRow(id: PanelRowID.quit),
         ])
@@ -1309,12 +1721,319 @@ public final class MenuBarModel {
         case .global:
             return listedMembers(ofGroup: Self.globalGroupName).map { NavigableRow(id: PanelRowID.node($0)) }
         case .core:
-            return [
-                NavigableRow(id: PanelRowID.coreCloseConnections, isEnabled: isCoreRunning),
+            var rows: [NavigableRow] = [
+                NavigableRow(
+                    id: PanelRowID.coreCloseConnections,
+                    isEnabled: isCoreRunning && closeConnectionsStatus != .running
+                        && closeConnectionsStatus != .confirmed
+                ),
                 NavigableRow(id: PanelRowID.coreRestart),
-                NavigableRow(id: PanelRowID.coreSettings),
+                NavigableRow(
+                    id: PanelRowID.coreUpdateGeo,
+                    isEnabled: isCoreRunning && geoUpdateStatus != .running
+                ),
             ]
+            if !httpRuleProviders.isEmpty {
+                rows.append(
+                    NavigableRow(
+                        id: PanelRowID.coreUpdateRuleProviders,
+                        isEnabled: isCoreRunning && ruleProvidersUpdateStatus != .updating
+                    )
+                )
+            }
+            if !httpProxyProviders.isEmpty {
+                rows.append(
+                    NavigableRow(
+                        id: PanelRowID.coreUpdateProxyProviders,
+                        isEnabled: isCoreRunning && proxyProvidersUpdateStatus != .updating
+                    )
+                )
+            }
+            rows.append(
+                NavigableRow(
+                    id: PanelRowID.coreClearDNSCache,
+                    isEnabled: isCoreRunning && dnsCacheStatus != .running && dnsCacheStatus != .confirmed
+                )
+            )
+            if usesFakeIP {
+                rows.append(
+                    NavigableRow(
+                        id: PanelRowID.coreClearFakeIPCache,
+                        isEnabled: isCoreRunning && fakeIPCacheStatus != .running && fakeIPCacheStatus != .confirmed
+                    )
+                )
+            }
+            rows.append(NavigableRow(id: PanelRowID.coreOpenLogs))
+            return rows
         }
+    }
+
+    // MARK: Private helpers
+
+    private func prepareCoreFlyout() {
+        resetCoreStatuses()
+        geoUpdatedAt = geoUpdatedAtProvider()
+        httpRuleProviders = []
+        httpProxyProviders = []
+        ruleProvidersUpdatedAt = nil
+        proxyProvidersUpdatedAt = nil
+        syncKeyboardRows()
+        observeCoreStateForCoreFlyout()
+        guard isCoreRunning else { return }
+        scheduleCoreMaintenanceRefresh()
+    }
+
+    private func scheduleCoreMaintenanceRefresh() {
+        coreLoadGeneration &+= 1
+        let myGeneration = coreLoadGeneration
+        coreLoadTask?.cancel()
+        coreLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.refreshCoreMaintenance(generation: myGeneration)
+        }
+    }
+
+    /// Re-fetches core maintenance providers if `coreState` transitions while `.core` stays open
+    /// (e.g. opened while the core was `.starting` and it finishes starting shortly after).
+    private func observeCoreStateForCoreFlyout() {
+        guard activeFlyout == .core else { return }
+        let wasRunning = isCoreRunning
+        withObservationTracking {
+            _ = self.coreState
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeFlyout == .core else { return }
+                let nowRunning = self.isCoreRunning
+                if nowRunning != wasRunning {
+                    self.scheduleCoreMaintenanceRefresh()
+                }
+                self.observeCoreStateForCoreFlyout()
+            }
+        }
+    }
+
+    private func refreshCoreMaintenance(generation myGeneration: UInt64) async {
+        defer {
+            if coreLoadGeneration == myGeneration {
+                coreLoadTask = nil
+            }
+        }
+        geoUpdatedAt = geoUpdatedAtProvider()
+        guard isCoreRunning, let client = coreClientProvider() else {
+            httpRuleProviders = []
+            httpProxyProviders = []
+            ruleProvidersUpdatedAt = nil
+            proxyProvidersUpdatedAt = nil
+            syncKeyboardRows()
+            onFlyoutLayoutChange?()
+            return
+        }
+
+        async let rulesTask = fetchRuleProviders(using: client)
+        async let proxiesTask = fetchProxyProviders(using: client)
+        let (rules, proxies) = await (rulesTask, proxiesTask)
+
+        guard !Task.isCancelled, coreLoadGeneration == myGeneration, activeFlyout == .core, isCoreRunning else {
+            return
+        }
+
+        let nextRules = (rules?.providers.values.filter { $0.vehicleType == "HTTP" } ?? [])
+            .sorted { $0.name < $1.name }
+        let nextProxies = (proxies?.providers.values.filter { $0.vehicleType == "HTTP" } ?? [])
+            .sorted { $0.name < $1.name }
+        httpRuleProviders = nextRules
+        httpProxyProviders = nextProxies
+        ruleProvidersUpdatedAt = ProviderTimestamp.oldest(in: nextRules.map(\.updatedAt))
+        proxyProvidersUpdatedAt = ProviderTimestamp.oldest(in: nextProxies.map(\.updatedAt))
+        syncKeyboardRows()
+        onFlyoutLayoutChange?()
+    }
+
+    private func fetchRuleProviders(using client: any MihomoClient) async -> RuleProviderList? {
+        do throws(MihomoError) {
+            return try await client.ruleProviders()
+        } catch .cancelled {
+            return nil
+        } catch {
+            Log.menuBar.error("loading rule providers failed: \(String(describing: error), privacy: .private)")
+            return nil
+        }
+    }
+
+    private func fetchProxyProviders(using client: any MihomoClient) async -> ProxyProviderList? {
+        do throws(MihomoError) {
+            return try await client.proxyProviders()
+        } catch .cancelled {
+            return nil
+        } catch {
+            Log.menuBar.error("loading proxy providers failed: \(String(describing: error), privacy: .private)")
+            return nil
+        }
+    }
+
+    private func runConfirmedCoreAction(
+        taskSlot: ReferenceWritableKeyPath<MenuBarModel, Task<Void, Never>?>,
+        generationSlot: ReferenceWritableKeyPath<MenuBarModel, UInt64>,
+        statusSlot: ReferenceWritableKeyPath<MenuBarModel, CoreActionStatus>,
+        operation: @escaping @MainActor (any MihomoClient) async throws -> Void
+    ) {
+        let current = self[keyPath: statusSlot]
+        guard isCoreRunning, let client = coreClientProvider(), current != .running, current != .confirmed else {
+            return
+        }
+        self[keyPath: generationSlot] &+= 1
+        let myGeneration = self[keyPath: generationSlot]
+        self[keyPath: taskSlot]?.cancel()
+        self[keyPath: statusSlot] = .running
+        syncKeyboardRows()
+        self[keyPath: taskSlot] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self[keyPath: generationSlot] == myGeneration {
+                    self[keyPath: taskSlot] = nil
+                }
+            }
+            do {
+                try await operation(client)
+            } catch MihomoError.cancelled {
+                if self[keyPath: generationSlot] == myGeneration {
+                    self[keyPath: statusSlot] = .idle
+                    self.syncKeyboardRows()
+                }
+                return
+            } catch {
+                let mihomoError = (error as? MihomoError) ?? .unreachable(error.localizedDescription)
+                Log.menuBar.error("core action failed: \(String(describing: mihomoError), privacy: .private)")
+                guard !Task.isCancelled, self[keyPath: generationSlot] == myGeneration, self.activeFlyout == .core
+                else {
+                    return
+                }
+                self[keyPath: statusSlot] = .failed(tooltip: CoreMaintenanceText.errorReason(mihomoError))
+                self.syncKeyboardRows()
+                return
+            }
+
+            guard !Task.isCancelled, self[keyPath: generationSlot] == myGeneration, self.activeFlyout == .core else {
+                return
+            }
+            self[keyPath: statusSlot] = .confirmed
+            do {
+                try await self.clock.sleep(for: Motion.copyConfirmation)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, self[keyPath: generationSlot] == myGeneration, self.activeFlyout == .core else {
+                return
+            }
+            self[keyPath: statusSlot] = .idle
+            self.closeFlyout()
+        }
+    }
+
+    private func runProviderUpdates(
+        names: [String],
+        taskSlot: ReferenceWritableKeyPath<MenuBarModel, Task<Void, Never>?>,
+        generationSlot: ReferenceWritableKeyPath<MenuBarModel, UInt64>,
+        statusSlot: ReferenceWritableKeyPath<MenuBarModel, CoreProviderUpdateStatus>,
+        updatedAtSlot: ReferenceWritableKeyPath<MenuBarModel, Date?>,
+        update: @escaping @Sendable (any MihomoClient, String) async throws -> Void
+    ) {
+        guard isCoreRunning, let client = coreClientProvider(), !names.isEmpty,
+            self[keyPath: statusSlot] != .updating
+        else {
+            return
+        }
+        self[keyPath: generationSlot] &+= 1
+        let myGeneration = self[keyPath: generationSlot]
+        self[keyPath: taskSlot]?.cancel()
+        self[keyPath: statusSlot] = .updating
+        syncKeyboardRows()
+        self[keyPath: taskSlot] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self[keyPath: generationSlot] == myGeneration {
+                    self[keyPath: taskSlot] = nil
+                }
+            }
+            let failures: [(name: String, error: MihomoError)] = await withTaskGroup(
+                of: (String, MihomoError?).self
+            ) { group in
+                for name in names {
+                    group.addTask {
+                        do {
+                            try await update(client, name)
+                            return (name, nil)
+                        } catch {
+                            let mihomoError = (error as? MihomoError) ?? .unreachable(error.localizedDescription)
+                            return (name, mihomoError)
+                        }
+                    }
+                }
+                var collected: [(name: String, error: MihomoError)] = []
+                for await (name, error) in group {
+                    if let error {
+                        collected.append((name: name, error: error))
+                    }
+                }
+                return collected.sorted { $0.name < $1.name }
+            }
+
+            guard !Task.isCancelled, self[keyPath: generationSlot] == myGeneration, self.activeFlyout == .core else {
+                return
+            }
+            if failures.isEmpty {
+                self[keyPath: updatedAtSlot] = self.nowProvider()
+                self[keyPath: statusSlot] = .idle
+            } else {
+                let failedCount = failures.count
+                let succeededCount = names.count - failedCount
+                let tooltip = CoreMaintenanceText.providerFailuresTooltip(failures)
+                Log.menuBar.error("provider updates had \(failedCount) failure(s)")
+                self[keyPath: statusSlot] = .failed(succeeded: succeededCount, failed: failedCount, tooltip: tooltip)
+            }
+            self.syncKeyboardRows()
+        }
+    }
+
+    private func cancelCopyConfirmation() {
+        copyConfirmGeneration &+= 1
+        copyConfirmTask?.cancel()
+        copyConfirmTask = nil
+        isProxyCommandCopied = false
+    }
+
+    private func cancelCoreFlyoutWork() {
+        coreLoadGeneration &+= 1
+        coreLoadTask?.cancel()
+        coreLoadTask = nil
+        closeConnectionsGeneration &+= 1
+        closeConnectionsTask?.cancel()
+        closeConnectionsTask = nil
+        geoUpdateGeneration &+= 1
+        geoUpdateTask?.cancel()
+        geoUpdateTask = nil
+        ruleProvidersGeneration &+= 1
+        ruleProvidersTask?.cancel()
+        ruleProvidersTask = nil
+        proxyProvidersGeneration &+= 1
+        proxyProvidersTask?.cancel()
+        proxyProvidersTask = nil
+        dnsCacheGeneration &+= 1
+        dnsCacheTask?.cancel()
+        dnsCacheTask = nil
+        fakeIPCacheGeneration &+= 1
+        fakeIPCacheTask?.cancel()
+        fakeIPCacheTask = nil
+        resetCoreStatuses()
+    }
+
+    private func resetCoreStatuses() {
+        closeConnectionsStatus = .idle
+        geoUpdateStatus = .idle
+        ruleProvidersUpdateStatus = .idle
+        proxyProvidersUpdateStatus = .idle
+        dnsCacheStatus = .idle
+        fakeIPCacheStatus = .idle
     }
 
     private func openSubmenu(forRowID rowID: String, focusFirst: Bool) -> Bool {
@@ -1548,15 +2267,20 @@ struct ProxyFlyoutLayout {
     }
 }
 
-/// Pure height calculation for `FlyoutShellView` shell flyouts (`.subscriptions`, `.core`).
+/// Pure height calculation for `FlyoutShellView` shell flyouts (`.core`).
 struct FlyoutShellLayout {
     static let topPadding: CGFloat = PanelMetrics.flyoutFirstRowTop
     static let bottomPadding: CGFloat = Metrics.sectionSpacing
+    static let dividerHeight: CGFloat = 1
+    static let sectionDividerSpacing: CGFloat = 4
+    static let sectionDividerHeight: CGFloat = dividerHeight + 2 * sectionDividerSpacing
 
     let rowCount: Int
+    let dividers: CGFloat
 
-    init(rows: Int) {
+    init(flyout: Flyout = .core, rows: Int, sections: Int = 1) {
         self.rowCount = rows
+        self.dividers = CGFloat(max(sections - 1, 0)) * Self.sectionDividerHeight
     }
 
     var contentTop: CGFloat {
@@ -1564,14 +2288,14 @@ struct FlyoutShellLayout {
     }
 
     var fullHeight: CGFloat {
-        contentTop + CGFloat(max(rowCount, 1)) * Metrics.rowHeight + Self.bottomPadding
+        contentTop + CGFloat(max(rowCount, 1)) * Metrics.rowHeight + dividers + Self.bottomPadding
     }
 
     func height(cappedAt maxHeight: CGFloat) -> CGFloat {
         let full = fullHeight
         guard full > maxHeight else { return full }
-        let room = maxHeight - contentTop - Self.bottomPadding
+        let room = maxHeight - contentTop - dividers - Self.bottomPadding
         let rows = max(1, Int((room / Metrics.rowHeight).rounded(.down)))
-        return contentTop + CGFloat(rows) * Metrics.rowHeight + Self.bottomPadding
+        return contentTop + CGFloat(rows) * Metrics.rowHeight + dividers + Self.bottomPadding
     }
 }

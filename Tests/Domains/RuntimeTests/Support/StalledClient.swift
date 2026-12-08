@@ -21,6 +21,11 @@ struct StalledClient: MihomoClient {
     }
     func loadConfiguration(_ yaml: String, timeout: Duration) async throws(MihomoError) { try await stall() as Void }
     func closeAllConnections() async throws(MihomoError) { try await stall() as Void }
+    func updateGeoData() async throws(MihomoError) { try await stall() as Void }
+    func updateRuleProvider(named name: String) async throws(MihomoError) { try await stall() as Void }
+    func updateProxyProvider(named name: String) async throws(MihomoError) { try await stall() as Void }
+    func flushDNSCache() async throws(MihomoError) { try await stall() as Void }
+    func flushFakeIPCache() async throws(MihomoError) { try await stall() as Void }
 
     /// An AsyncStream nothing feeds ends only when the task is cancelled.
     private func stall<Value>() async throws(MihomoError) -> Value {

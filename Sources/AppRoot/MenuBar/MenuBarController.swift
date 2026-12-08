@@ -4,6 +4,7 @@ import KeyboardShortcuts
 import MenuBarFeature
 import OSLog
 import Observation
+import QuartzCore
 import SettingsFeature
 import SwiftUI
 import os
@@ -48,7 +49,8 @@ public final class MenuBarController: NSObject {
         let initialFlyout: Flyout
         let window = MenuBarPanel()
         let presentation: FlyoutPresentation
-        let placement: FlyoutPlacement
+        var placement: FlyoutPlacement
+        var hostingView: PanelHostingView<FlyoutShellView>?
         var height: CGFloat
 
         init(
@@ -66,6 +68,7 @@ public final class MenuBarController: NSObject {
         func tearDown() {
             window.orderOut(nil)
             window.contentView = nil
+            hostingView = nil
         }
 
         var frameInWindow: NSRect {
@@ -108,6 +111,7 @@ public final class MenuBarController: NSObject {
             model.onQuit = { [weak self] in self?.quit() }
         }
         model.onFlyoutChange = { [weak self] in self?.flyoutChanged() }
+        model.onFlyoutLayoutChange = { [weak self] in self?.updateFlyoutLayout() }
         model.onDismissRequested = { [weak self] in self?.closePanel() }
         startObservingStatus()
     }
@@ -327,22 +331,72 @@ public final class MenuBarController: NSObject {
             animator: flyoutAnimator
         )
         let hosting = PanelHostingView(
-            rootView: FlyoutShellView(
-                model: model,
+            rootView: makeFlyoutRootView(
                 flyout: wanted,
                 placement: flyoutPlacement,
                 presentation: window.presentation,
-                heightChanged: { [weak window] height in
-                    window?.height = height
-                }
+                window: window
             )
         )
         hosting.sizingOptions = []
+        window.hostingView = hosting
         window.window.contentView = hosting
         window.window.setFrame(flyoutPlacement.windowFrame, display: false)
         self.flyout = window
         if showsWindows {
             window.window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func makeFlyoutRootView(
+        flyout: Flyout,
+        placement: FlyoutPlacement,
+        presentation: FlyoutPresentation,
+        window: FlyoutWindow
+    ) -> FlyoutShellView {
+        FlyoutShellView(
+            model: model,
+            flyout: flyout,
+            placement: placement,
+            presentation: presentation,
+            heightChanged: { [weak window] height in
+                window?.height = height
+            }
+        )
+    }
+
+    private func updateFlyoutLayout() {
+        guard isOpen, let flyout, let wanted = model.activeFlyout, wanted.kind == flyout.initialFlyout.kind,
+            let placement
+        else { return }
+        let main = panelFrameOnScreen
+        let contentHeight = model.flyoutContentHeight(for: wanted, cappedAt: placement.maxPanelHeight)
+        let roomHeight = model.flyoutRoomHeight(for: wanted, cappedAt: placement.maxPanelHeight)
+        let updatedPlacement = FlyoutPlacement(
+            mainPanelFrame: main,
+            rowTop: main.maxY - model.flyoutAnchorOffset,
+            contentHeight: contentHeight,
+            roomHeight: roomHeight,
+            maxHeight: placement.maxPanelHeight,
+            visibleFrame: placement.visibleFrame
+        )
+        guard updatedPlacement != flyout.placement else { return }
+        flyout.placement = updatedPlacement
+        flyout.height = updatedPlacement.openingFrame.height
+        flyout.hostingView?.rootView = makeFlyoutRootView(
+            flyout: wanted,
+            placement: updatedPlacement,
+            presentation: flyout.presentation,
+            window: flyout
+        )
+        if showsWindows && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.25
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                flyout.window.animator().setFrame(updatedPlacement.windowFrame, display: true)
+            }
+        } else {
+            flyout.window.setFrame(updatedPlacement.windowFrame, display: true)
         }
     }
 

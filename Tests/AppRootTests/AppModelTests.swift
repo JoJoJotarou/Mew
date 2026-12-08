@@ -823,6 +823,59 @@ struct AppModelTests {
         #expect(ledgerStore.saveCallCount >= 1)
     }
 
+    @Test func menuBarWiresBottomMenuAndCoreMaintenanceServices() async throws {
+        let preferences = MockPreferencesStore(values: ["mixedPort": 7895])
+        let updater = MockUpdaterService(canCheckForUpdates: true, availableUpdateVersion: "2.1.0")
+        let sub = Subscription(id: "sub-fake", name: "FakeIP", url: try #require(URL(string: "https://example.com/a")))
+        let yaml = Data("dns:\n  enable: true\n  enhanced-mode: fake-ip\nrules:\n  - MATCH,DIRECT\n".utf8)
+        let store = MockSubscriptionStore(subscriptions: [sub], texts: ["sub-fake": yaml])
+        preferences[.activeSubscriptionID] = "sub-fake"
+        let client = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 7895,
+                mode: "rule",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            )
+        )
+        let process = MockCoreProcess(defaultClient: client)
+        let geoDate = Date(timeIntervalSince1970: 1_799_990_000)
+        var copied: [String] = []
+        var openedLogs = 0
+
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(updater: updater, preferences: preferences),
+                subscriptionStore: store,
+                coreProcess: process,
+                openLogsFolder: { openedLogs += 1 },
+                geoUpdatedAt: { geoDate },
+                copyToPasteboard: { copied.append($0) }
+            )
+        )
+
+        #expect(model.menuBar.availableUpdateVersion == "2.1.0")
+        #expect(model.menuBar.canCheckForUpdates)
+        model.menuBar.requestCheckForUpdates()
+        #expect(updater.checkCount == 1)
+
+        await model.reloadCore()
+        #expect(model.menuBar.usesFakeIP)
+        #expect(model.menuBar.activeMixedPort == 7895)
+
+        model.menuBar.copyTerminalProxyCommand()
+        #expect(copied == [TerminalProxyCommand.command(mixedPort: 7895)])
+
+        model.menuBar.requestOpenLogsFolder()
+        #expect(openedLogs == 1)
+
+        model.menuBar.requestRestartCore()
+        await waitUntil(model.core) { _ in process.startCalls.count == 2 }
+        #expect(process.startCalls.count == 2)
+    }
+
     private func makeConnection(id: String, chains: [String], upload: Int, download: Int) -> Connection {
         Connection(
             id: id,
@@ -915,6 +968,15 @@ private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
         try await base.loadConfiguration(yaml, timeout: timeout)
     }
     func closeAllConnections() async throws(MihomoError) { try await base.closeAllConnections() }
+    func updateGeoData() async throws(MihomoError) { try await base.updateGeoData() }
+    func updateRuleProvider(named name: String) async throws(MihomoError) {
+        try await base.updateRuleProvider(named: name)
+    }
+    func updateProxyProvider(named name: String) async throws(MihomoError) {
+        try await base.updateProxyProvider(named: name)
+    }
+    func flushDNSCache() async throws(MihomoError) { try await base.flushDNSCache() }
+    func flushFakeIPCache() async throws(MihomoError) { try await base.flushFakeIPCache() }
 
     func traffic() -> MihomoStream<TrafficSample> { mockStreams.traffic() }
     func memory() -> MihomoStream<MemorySample> { mockStreams.memory() }

@@ -65,6 +65,15 @@ struct GatedClient: MihomoClient {
         try await inner.loadConfiguration(yaml, timeout: timeout)
     }
     func closeAllConnections() async throws(MihomoError) { try await inner.closeAllConnections() }
+    func updateGeoData() async throws(MihomoError) { try await inner.updateGeoData() }
+    func updateRuleProvider(named name: String) async throws(MihomoError) {
+        try await inner.updateRuleProvider(named: name)
+    }
+    func updateProxyProvider(named name: String) async throws(MihomoError) {
+        try await inner.updateProxyProvider(named: name)
+    }
+    func flushDNSCache() async throws(MihomoError) { try await inner.flushDNSCache() }
+    func flushFakeIPCache() async throws(MihomoError) { try await inner.flushFakeIPCache() }
 
     /// Runs `work`, which blocks, on a thread of its own rather than one of the concurrency
     /// pool's.

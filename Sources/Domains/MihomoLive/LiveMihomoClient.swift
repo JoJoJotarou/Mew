@@ -12,16 +12,26 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
 
     /// `timeout` bounds each request, and the opening of each stream's connection; `send` sets
     /// it on every request. `clock` times the waits before a stream reconnects.
-    public init(
+    public convenience init(
         port: UInt16, secret: String, timeout: Duration = .seconds(5), clock: any Clock<Duration> = ContinuousClock()
+    ) {
+        let configuration = URLSessionConfiguration.ephemeral
+        // The core is on this Mac; a system proxy (perhaps Mew's own) must not sit in between.
+        configuration.connectionProxyDictionary = [:]
+        self.init(port: port, secret: secret, timeout: timeout, clock: clock, configuration: configuration)
+    }
+
+    init(
+        port: UInt16,
+        secret: String,
+        timeout: Duration = .seconds(5),
+        clock: any Clock<Duration> = ContinuousClock(),
+        configuration: URLSessionConfiguration
     ) {
         self.port = port
         self.secret = secret
         self.timeout = timeout
         self.clock = clock
-        let configuration = URLSessionConfiguration.ephemeral
-        // The core is on this Mac; a system proxy (perhaps Mew's own) must not sit in between.
-        configuration.connectionProxyDictionary = [:]
         session = URLSession(configuration: configuration)
     }
 
@@ -108,14 +118,38 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
         _ = try await send("DELETE", ["connections"])
     }
 
-    /// Sends one request and returns the body of a 2xx answer. `path` holds the segments, each
-    /// percent-encoded on its own, so a `/` in a proxy name stays part of the name. `extraTime`
-    /// is added to the client's timeout: a delay test raises it to outlive the test, and a
-    /// caller with a whole budget of its own passes the difference, which may be negative.
-    private func send(
+    /// Core-side HTTP timeouts in pinned mihomo v1.19.34 (`updater/utils.go` = 90 s,
+    /// `resource/vehicle.go` = 20 s) plus headroom so the client does not cut off in-flight downloads.
+    static let geoUpdateTimeout: Duration = .seconds(95)
+    static let providerUpdateTimeout: Duration = .seconds(30)
+
+    public func updateGeoData() async throws(MihomoError) {
+        _ = try await send("POST", ["configs", "geo"], extraTime: max(.zero, Self.geoUpdateTimeout - timeout))
+    }
+
+    public func updateRuleProvider(named name: String) async throws(MihomoError) {
+        _ = try await send(
+            "PUT", ["providers", "rules", name], extraTime: max(.zero, Self.providerUpdateTimeout - timeout))
+    }
+
+    public func updateProxyProvider(named name: String) async throws(MihomoError) {
+        _ = try await send(
+            "PUT", ["providers", "proxies", name], extraTime: max(.zero, Self.providerUpdateTimeout - timeout))
+    }
+
+    public func flushDNSCache() async throws(MihomoError) {
+        _ = try await send("POST", ["cache", "dns", "flush"])
+    }
+
+    public func flushFakeIPCache() async throws(MihomoError) {
+        _ = try await send("POST", ["cache", "fakeip", "flush"])
+    }
+
+    /// Builds a controller request with per-segment percent-encoding and timeout budget.
+    func makeRequest(
         _ method: String, _ path: [String], query: [String: String] = [:], body: [String: String]? = nil,
         extraTime: Duration = .zero
-    ) async throws(MihomoError) -> Data {
+    ) -> URLRequest {
         var request = URLRequest(url: url(path, query: query))
         request.httpMethod = method
         request.timeoutInterval = Self.seconds(timeout + extraTime)
@@ -128,6 +162,18 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
             }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        return request
+    }
+
+    /// Sends one request and returns the body of a 2xx answer. `path` holds the segments, each
+    /// percent-encoded on its own, so a `/` in a proxy name stays part of the name. `extraTime`
+    /// is added to the client's timeout: a delay test raises it to outlive the test, and a
+    /// caller with a whole budget of its own passes the difference, which may be negative.
+    private func send(
+        _ method: String, _ path: [String], query: [String: String] = [:], body: [String: String]? = nil,
+        extraTime: Duration = .zero
+    ) async throws(MihomoError) -> Data {
+        let request = makeRequest(method, path, query: query, body: body, extraTime: extraTime)
 
         let data: Data
         let response: URLResponse

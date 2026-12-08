@@ -516,6 +516,53 @@ struct MenuBarControllerTests {
         #expect(!controller.isPanelOpen)
     }
 
+    @Test func coreFlyoutWindowResizesWhenConditionalProvidersLoad() async throws {
+        let client = MockMihomoClient(
+            proxyProviders: ProxyProviderList(providers: [
+                "airport": ProxyProvider(
+                    name: "airport",
+                    type: "Proxy",
+                    vehicleType: "HTTP",
+                    proxies: [],
+                    updatedAt: "2026-12-06T10:00:00Z"
+                )
+            ]),
+            ruleProviders: RuleProviderList(providers: [
+                "reject": RuleProvider(
+                    name: "reject",
+                    type: "Rule",
+                    vehicleType: "HTTP",
+                    behavior: "Domain",
+                    ruleCount: 10,
+                    updatedAt: "2026-12-06T10:00:00Z"
+                )
+            ])
+        )
+        let info = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: [],
+            usesFakeIP: true
+        )
+        let model = MenuBarModel(
+            coreState: { .running(info) },
+            coreClient: { client }
+        )
+        let (controller, _) = openController(model)
+
+        model.toggleFlyout(.core, anchorOffset: 240)
+        let flyoutWindow = try #require(controller.flyoutWindow)
+        settle(controller.window, flyoutWindow)
+        let initialHeight = try #require(controller.flyoutPlacement?.panelFrame.height)
+
+        await model.refreshCoreMaintenance()
+        settle(controller.window, flyoutWindow)
+        let expandedHeight = try #require(controller.flyoutPlacement?.panelFrame.height)
+
+        #expect(expandedHeight == initialHeight + 2 * Metrics.rowHeight)
+    }
+
     private func keyDown(
         characters: String = "",
         modifiers: NSEvent.ModifierFlags = [],

@@ -69,6 +69,16 @@
         }
       }
     },
+    "%lld succeeded, %lld failed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld 个成功，%2$lld 个失败"
+          }
+        }
+      }
+    },
     "1 group" : {
       "localizations" : {
         "zh-Hans" : {
@@ -89,12 +99,32 @@
         }
       }
     },
+    "Back" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回"
+          }
+        }
+      }
+    },
     "Back to Proxy Groups" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回代理组"
+          }
+        }
+      }
+    },
+    "Check for Updates…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查更新…"
           }
         }
       }
@@ -129,6 +159,36 @@
         }
       }
     },
+    "Clear DNS Cache" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除 DNS 缓存"
+          }
+        }
+      }
+    },
+    "Clear Fake-IP Cache" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除 Fake-IP 缓存"
+          }
+        }
+      }
+    },
+    "Cleared" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已清除"
+          }
+        }
+      }
+    },
     "Close All Connections" : {
       "localizations" : {
         "zh-Hans" : {
@@ -139,12 +199,52 @@
         }
       }
     },
+    "Closed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已关闭"
+          }
+        }
+      }
+    },
     "Connection timed out" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "连接超时"
+          }
+        }
+      }
+    },
+    "Controller authorization failed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制器鉴权失败。"
+          }
+        }
+      }
+    },
+    "Copied" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制"
+          }
+        }
+      }
+    },
+    "Copy Terminal Proxy Command" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制终端代理命令"
           }
         }
       }
@@ -199,12 +299,32 @@
         }
       }
     },
+    "Core is unreachable." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法连接到内核。"
+          }
+        }
+      }
+    },
     "Core stopped" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "内核已停止"
+          }
+        }
+      }
+    },
+    "DIRECT" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直连"
           }
         }
       }
@@ -337,6 +457,26 @@
         }
       }
     },
+    "Failed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "失败"
+          }
+        }
+      }
+    },
+    "Fallback" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "故障转移"
+          }
+        }
+      }
+    },
     "Global" : {
       "localizations" : {
         "zh-Hans" : {
@@ -367,12 +507,32 @@
         }
       }
     },
+    "HTTP %@: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP %1$@：%2$@"
+          }
+        }
+      }
+    },
     "HTTP error %@" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "HTTP 错误 %@"
+          }
+        }
+      }
+    },
+    "HTTP error %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP 错误 %@。"
           }
         }
       }
@@ -507,6 +667,16 @@
         }
       }
     },
+    "Open Logs Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开日志文件夹"
+          }
+        }
+      }
+    },
     "Open Main Window" : {
       "localizations" : {
         "zh-Hans" : {
@@ -543,6 +713,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开订阅页面以添加订阅地址"
+          }
+        }
+      }
+    },
+    "Opens core maintenance actions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开内核维护操作"
           }
         }
       }
@@ -637,6 +817,16 @@
         }
       }
     },
+    "Proxy" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理"
+          }
+        }
+      }
+    },
     "Proxy Groups" : {
       "localizations" : {
         "zh-Hans" : {
@@ -667,12 +857,42 @@
         }
       }
     },
+    "REJECT" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拒绝"
+          }
+        }
+      }
+    },
     "Reject" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "拒绝"
+          }
+        }
+      }
+    },
+    "Request timed out." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请求超时。"
+          }
+        }
+      }
+    },
+    "Request was cancelled." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请求已取消。"
           }
         }
       }
@@ -1083,6 +1303,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新失败"
+          }
+        }
+      }
+    },
+    "Update GEO Database" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新 GEO 数据库"
+          }
+        }
+      }
+    },
+    "Update Proxy Providers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新代理集合"
+          }
+        }
+      }
+    },
+    "Update Rule Providers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新规则集合"
           }
         }
       }

@@ -158,7 +158,9 @@ struct SubscriptionMenuBarTests {
             model.mainPanelRows.map(\.id) == [
                 PanelRowID.subscriptions,
                 PanelRowID.groups,
+                PanelRowID.copyProxyCommand,
                 PanelRowID.core,
+                PanelRowID.checkForUpdates,
                 PanelRowID.settings,
                 PanelRowID.quit,
             ])
@@ -181,7 +183,9 @@ struct SubscriptionMenuBarTests {
                 PanelRowID.subscriptions,
                 PanelRowID.subscriptionEmptyImport,
                 PanelRowID.groups,
+                PanelRowID.copyProxyCommand,
                 PanelRowID.core,
+                PanelRowID.checkForUpdates,
                 PanelRowID.settings,
                 PanelRowID.quit,
             ])

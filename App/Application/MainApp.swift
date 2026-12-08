@@ -73,7 +73,9 @@ private func makeServices() -> AppServices {
             LiveMihomoClient(port: port, secret: secret)
         },
         trafficLedgerStore: LiveTrafficLedgerStore(root: root),
-        openLogsFolder: { openDirectory(bundle.logsDirectory) }
+        openLogsFolder: { openDirectory(bundle.logsDirectory) },
+        geoUpdatedAt: { bundle.geoUpdatedAt() },
+        copyToPasteboard: AppServices.systemPasteboardCopy
     )
 }
 
