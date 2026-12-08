@@ -11,6 +11,8 @@ import Testing
 /// an off-screen render has none of.
 @MainActor
 struct SettingsViewRenderTests {
+    private struct Refused: Error {}
+
     @Test func general() throws {
         try render(generalSettings())
     }
@@ -22,6 +24,29 @@ struct SettingsViewRenderTests {
     // `swift test` renders English labels while testing the "简体中文" display string.
     @Test func generalChineseLanguageName() throws {
         try render(generalSettings(languageIdentifier: "zh-Hans"))
+    }
+
+    @Test func generalLaunchAtLoginEnabled() throws {
+        try render(generalSettings(launchAtLogin: MockLaunchAtLoginService(status: .enabled)))
+    }
+
+    @Test func generalLaunchAtLoginRequiresApproval() throws {
+        try render(generalSettings(launchAtLogin: MockLaunchAtLoginService(status: .requiresApproval)))
+    }
+
+    @Test func generalLaunchAtLoginRequiresApprovalDark() throws {
+        try render(
+            generalSettings(launchAtLogin: MockLaunchAtLoginService(status: .requiresApproval)),
+            appearance: .darkAqua
+        )
+    }
+
+    @Test func generalLaunchAtLoginFailed() throws {
+        try render(generalSettingsFailed())
+    }
+
+    @Test func generalLaunchAtLoginFailedDark() throws {
+        try render(generalSettingsFailed(), appearance: .darkAqua)
     }
 
     @Test func coreRunning() throws {
@@ -87,11 +112,21 @@ struct SettingsViewRenderTests {
         )
     )
 
-    private func generalSettings(languageIdentifier: String = "en") -> GeneralSettingsView {
+    private func generalSettings(
+        languageIdentifier: String = "en",
+        launchAtLogin: any LaunchAtLoginService = MockLaunchAtLoginService()
+    ) -> GeneralSettingsView {
         let model = SettingsModel(
-            platform: .mock(),
+            platform: .mock(launchAtLogin: launchAtLogin),
             languageIdentifier: languageIdentifier
         )
+        return GeneralSettingsView(model: model, version: "1.2.0 (345)")
+    }
+
+    private func generalSettingsFailed() -> GeneralSettingsView {
+        let service = MockLaunchAtLoginService(failure: .failed(Refused()))
+        let model = SettingsModel(platform: .mock(launchAtLogin: service))
+        model.launchAtLogin.setEnabled(true)
         return GeneralSettingsView(model: model, version: "1.2.0 (345)")
     }
 
