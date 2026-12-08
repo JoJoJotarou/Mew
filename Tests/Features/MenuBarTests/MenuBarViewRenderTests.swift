@@ -99,18 +99,23 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
-    @Test func heroLayoutSideBySide() async throws {
-        let model = await makeSessionModel(chartStyle: .curve, heroLayout: .sideBySide)
+    @Test func heroCurveIdle() async throws {
+        let model = await makeSessionModel(chartStyle: .curve, sendTrafficSamples: false)
         try renderPanel(model, appearance: .aqua)
     }
 
-    @Test func heroLayoutTodayPrimary() async throws {
-        let model = await makeSessionModel(chartStyle: .curve, heroLayout: .todayPrimary)
+    @Test func heroCurveIdleDark() async throws {
+        let model = await makeSessionModel(chartStyle: .curve, sendTrafficSamples: false)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func heroStepsIdle() async throws {
+        let model = await makeSessionModel(chartStyle: .steps, sendTrafficSamples: false)
         try renderPanel(model, appearance: .aqua)
     }
 
-    @Test func heroLayoutTodayBar() async throws {
-        let model = await makeSessionModel(chartStyle: .curve, heroLayout: .todayWithBar)
+    @Test func heroPulseIdle() async throws {
+        let model = await makeSessionModel(chartStyle: .pulse, sendTrafficSamples: false)
         try renderPanel(model, appearance: .aqua)
     }
 
@@ -167,21 +172,12 @@ struct MenuBarViewRenderTests {
     }
 
     @Test func heroStoppedWithWarning() throws {
-        let expiredSub = makeSubscription(
-            id: "sub-stopped-warn",
-            name: "Tokyo High-Speed",
-            upload: 10_000_000_000,
-            download: 30_000_000_000,
-            total: 200_000_000_000,
-            expire: Self.now.addingTimeInterval(-2 * 86_400),
-            lastUpdated: Self.now.addingTimeInterval(-3 * 86_400)
-        )
         let model = MenuBarModel(
             coreState: { .stopped },
-            subscriptions: { [expiredSub] },
-            activeSubscriptionID: { expiredSub.id },
+            subscriptionsLoadError: { "Could not read subscriptions.json" },
             now: { Self.now }
         )
+        #expect(model.issues.count == 1)
         try renderPanel(model, appearance: .aqua)
     }
 
@@ -391,34 +387,55 @@ struct MenuBarViewRenderTests {
     }
 
     private func makeWarningIssueModel() async -> MenuBarModel {
-        let failedSub = makeSubscription(
+        let deadSnapshot = ProxySnapshot(proxies: [
+            "GLOBAL": ProxyNode(
+                name: "GLOBAL", type: "Selector", history: [], now: "Proxy", all: ["Proxy"], fixed: nil),
+            "Proxy": ProxyNode(
+                name: "Proxy", type: "Selector", history: [], now: "Dead-01",
+                all: ["DIRECT", "Dead-01"], fixed: nil),
+            "DIRECT": ProxyNode(name: "DIRECT", type: "Direct", history: [], now: nil, all: nil, fixed: nil),
+            "Dead-01": ProxyNode(
+                name: "Dead-01",
+                type: "Shadowsocks",
+                history: [DelayPoint(time: "2026-12-08T00:00:00Z", delay: 0)],
+                now: nil,
+                all: nil,
+                fixed: nil
+            ),
+        ])
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: MockMihomoClient(proxies: deadSnapshot), streams: MockMihomoStreams())
+        while session.proxies == nil {
+            await Task.yield()
+        }
+        let sub = makeSubscription(
             id: "sub-warn",
             name: "Tokyo High-Speed",
             upload: 10_000_000_000,
             download: 30_000_000_000,
             total: 200_000_000_000,
             expire: Self.now.addingTimeInterval(30 * 86_400),
-            lastUpdated: Self.now.addingTimeInterval(-3_600),
-            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
+            lastUpdated: Self.now.addingTimeInterval(-3_600)
         )
-        return await makeSessionModel(subscriptions: [failedSub], activeID: failedSub.id)
+        let info = CoreRunningInfo(
+            profile: .subscription(id: sub.id, name: sub.name),
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: []
+        )
+        return MenuBarModel(
+            session: session,
+            coreState: { .running(info) },
+            subscriptions: { [sub] },
+            activeSubscriptionID: { sub.id },
+            now: { Self.now }
+        )
     }
 
     private func makeMultipleIssuesModel() -> MenuBarModel {
-        let expiredSub = makeSubscription(
-            id: "sub-crit",
-            name: "Tokyo High-Speed",
-            upload: 10_000_000_000,
-            download: 30_000_000_000,
-            total: 200_000_000_000,
-            expire: Self.now.addingTimeInterval(-2 * 86_400),
-            lastUpdated: Self.now.addingTimeInterval(-3 * 86_400),
-            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
-        )
-        return MenuBarModel(
+        MenuBarModel(
             coreState: { .failed(.process(.portInUse(port: 7890, use: .mixed))) },
-            subscriptions: { [expiredSub] },
-            activeSubscriptionID: { expiredSub.id },
+            subscriptionsLoadError: { "Could not read subscriptions.json" },
             now: { Self.now }
         )
     }
@@ -454,18 +471,8 @@ struct MenuBarViewRenderTests {
         while session.proxies == nil {
             await Task.yield()
         }
-        let failedSub = makeSubscription(
-            id: "sub-warn-2",
-            name: "Tokyo High-Speed",
-            upload: 10_000_000_000,
-            download: 30_000_000_000,
-            total: 200_000_000_000,
-            expire: Self.now.addingTimeInterval(30 * 86_400),
-            lastUpdated: Self.now.addingTimeInterval(-3_600),
-            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
-        )
         let info = CoreRunningInfo(
-            profile: .subscription(id: failedSub.id, name: failedSub.name),
+            profile: .subscription(id: "sub-warn-2", name: "Tokyo High-Speed"),
             ports: CorePorts(mixed: 7890, controller: 9090),
             mode: .rule,
             overrides: []
@@ -473,8 +480,7 @@ struct MenuBarViewRenderTests {
         return MenuBarModel(
             session: session,
             coreState: { .running(info) },
-            subscriptions: { [failedSub] },
-            activeSubscriptionID: { failedSub.id },
+            subscriptionsLoadError: { "Could not read subscriptions.json" },
             now: { Self.now }
         )
     }
@@ -482,7 +488,7 @@ struct MenuBarViewRenderTests {
     private func makeSessionModel(
         mode: ProxyMode = .rule,
         chartStyle: HeroChartStyle = .curve,
-        heroLayout: HeroTodayLayout = .sideBySide,
+        sendTrafficSamples: Bool = true,
         subscriptions customSubscriptions: [Subscription]? = nil,
         activeID customActiveID: String? = nil
     ) async -> MenuBarModel {
@@ -632,19 +638,20 @@ struct MenuBarViewRenderTests {
             now: { Self.now }
         )
         model.chartStyle = chartStyle
-        model.heroLayout = heroLayout
         model.panelDidOpen()
         while streams.activeTrafficCount == 0 || streams.activeConnectionsCount == 0 {
             await Task.yield()
         }
 
-        for index in 0..<72 {
-            let wave = Double((index * 17 + 5) % 19) / 18.0
-            let up = index == 71 ? 14_200 : Int(4_000 + wave * 280_000)
-            let down = index == 71 ? 1_340_000 : Int(60_000 + wave * 3_400_000)
-            streams.sendTraffic(TrafficSample(up: up, down: down, upTotal: up, downTotal: down))
-            while session.trafficHistory.count < index + 1 {
-                await Task.yield()
+        if sendTrafficSamples {
+            for index in 0..<72 {
+                let wave = Double((index * 17 + 5) % 19) / 18.0
+                let up = index == 71 ? 14_200 : Int(4_000 + wave * 280_000)
+                let down = index == 71 ? 1_340_000 : Int(60_000 + wave * 3_400_000)
+                streams.sendTraffic(TrafficSample(up: up, down: down, upTotal: up, downTotal: down))
+                while session.trafficHistory.count < index + 1 {
+                    await Task.yield()
+                }
             }
         }
         streams.sendConnections(
@@ -669,7 +676,8 @@ struct MenuBarViewRenderTests {
                     makeConnection(id: "c-direct", chains: ["DIRECT"], upload: 10_000, download: 100_000),
                 ]
             ))
-        while session.trafficHistory.count < 72 || session.exitShares.isEmpty {
+        let expectedTrafficCount = sendTrafficSamples ? 72 : 0
+        while session.trafficHistory.count < expectedTrafficCount || session.exitShares.isEmpty {
             await Task.yield()
         }
 
@@ -760,11 +768,11 @@ struct MenuBarViewRenderTests {
             ),
             makeSubscription(
                 id: "sub-5",
-                name: "Osaka Syncing Now",
+                name: "Osaka Perpetual Plan",
                 upload: 5_000_000_000,
                 download: 20_000_000_000,
                 total: 100_000_000_000,
-                expire: Self.now.addingTimeInterval(90 * 86_400),
+                expire: nil,
                 lastUpdated: Self.now.addingTimeInterval(-7_200)
             ),
         ]

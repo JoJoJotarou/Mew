@@ -3,7 +3,7 @@ import Mihomo
 import SwiftUI
 
 enum HeroMetrics {
-    static let plotTop: CGFloat = 100
+    static let plotTop: CGFloat = 84
     static let historyCapacity = CoreSession.defaultHistoryCapacity
 }
 
@@ -181,7 +181,7 @@ struct TrafficChart: View {
         let data = Array(plotted.suffix(columns))
         let firstColumn = columns - data.count
 
-        if data.isEmpty {
+        if isStopped || isStarting {
             let midY = y(ofRow: split) + pitch / 2
             Self.drawZeroBaseline(&context, size: size, midY: midY, dashed: true)
         }
@@ -232,10 +232,25 @@ struct TrafficChart: View {
 
     private func drawLines(_ context: inout GraphicsContext, _ size: CGSize, stepped: Bool) {
         let band = Self.plotBand(for: size)
-        let data = Array(plotted.suffix(HeroMetrics.historyCapacity))
-
-        guard data.count > 1, !data.allSatisfy({ $0.up == 0 && $0.down == 0 }) else {
+        if isStopped || isStarting {
             Self.drawZeroBaseline(&context, size: size, midY: band.midY, dashed: true)
+            return
+        }
+
+        let data = Array(plotted.suffix(HeroMetrics.historyCapacity))
+        let rightInset: CGFloat = 5
+        let usableWidth = max(size.width - rightInset, 1)
+        let uploadColor = Color(nsColor: Palette.upload)
+        let downloadColor = Color(nsColor: Palette.download)
+
+        guard !data.isEmpty, !data.allSatisfy({ $0.up == 0 && $0.down == 0 }) else {
+            Self.drawIdleLines(
+                &context,
+                size: size,
+                midY: band.midY,
+                uploadColor: uploadColor,
+                downloadColor: downloadColor
+            )
             return
         }
 
@@ -243,24 +258,25 @@ struct TrafficChart: View {
 
         let capacity = HeroMetrics.historyCapacity
         let startSlot = capacity - data.count
-        let rightInset: CGFloat = 5
-        let usableWidth = max(size.width - rightInset, 1)
-        let uploadPoints: [CGPoint] = data.enumerated().map { index, sample in
+        var uploadPoints: [CGPoint] = data.enumerated().map { index, sample in
             let x = usableWidth * CGFloat(startSlot + index) / CGFloat(capacity - 1)
             let y = band.midY - band.reach * TrafficScale.level(Double(sample.up))
             return CGPoint(x: x, y: y)
         }
-        let downloadPoints: [CGPoint] = data.enumerated().map { index, sample in
+        var downloadPoints: [CGPoint] = data.enumerated().map { index, sample in
             let x = usableWidth * CGFloat(startSlot + index) / CGFloat(capacity - 1)
             let y = band.midY + band.reach * TrafficScale.level(Double(sample.down))
             return CGPoint(x: x, y: y)
+        }
+        if uploadPoints.count == 1, let singleUp = uploadPoints.first, let singleDown = downloadPoints.first {
+            let step = usableWidth / CGFloat(max(capacity - 1, 1))
+            uploadPoints = [CGPoint(x: max(singleUp.x - step, 0), y: singleUp.y), singleUp]
+            downloadPoints = [CGPoint(x: max(singleDown.x - step, 0), y: singleDown.y), singleDown]
         }
 
         let uploadPath = stepped ? Self.steps(uploadPoints) : Self.smooth(uploadPoints)
         let downloadPath = stepped ? Self.steps(downloadPoints) : Self.smooth(downloadPoints)
 
-        let uploadColor = Color(nsColor: Palette.upload)
-        let downloadColor = Color(nsColor: Palette.download)
         let fillOpacity = stepped ? 0.16 : 0.22
 
         context.drawLayer { layer in
@@ -320,6 +336,61 @@ struct TrafficChart: View {
             }
 
             applyPlotLegibility(&layer, size: size)
+        }
+    }
+
+    private static func drawIdleLines(
+        _ context: inout GraphicsContext,
+        size: CGSize,
+        midY: CGFloat,
+        uploadColor: Color,
+        downloadColor: Color
+    ) {
+        Self.drawZeroBaseline(&context, size: size, midY: midY, dashed: false)
+
+        let startX = Metrics.gutter
+        let endX = max(size.width - Metrics.gutter, startX + 1)
+        let upY = midY - 1.25
+        let downY = midY + 1.25
+
+        let upPath = Path { path in
+            path.move(to: CGPoint(x: startX, y: upY))
+            path.addLine(to: CGPoint(x: endX, y: upY))
+        }
+        let downPath = Path { path in
+            path.move(to: CGPoint(x: startX, y: downY))
+            path.addLine(to: CGPoint(x: endX, y: downY))
+        }
+
+        context.stroke(
+            upPath,
+            with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: uploadColor.opacity(0.06), location: 0),
+                    .init(color: uploadColor.opacity(0.36), location: 1),
+                ]),
+                startPoint: CGPoint(x: startX, y: upY),
+                endPoint: CGPoint(x: endX, y: upY)
+            ),
+            style: StrokeStyle(lineWidth: 1.25, lineCap: .round)
+        )
+        context.stroke(
+            downPath,
+            with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: downloadColor.opacity(0.06), location: 0),
+                    .init(color: downloadColor.opacity(0.36), location: 1),
+                ]),
+                startPoint: CGPoint(x: startX, y: downY),
+                endPoint: CGPoint(x: endX, y: downY)
+            ),
+            style: StrokeStyle(lineWidth: 1.25, lineCap: .round)
+        )
+
+        let dotRadius: CGFloat = 2.0
+        for (y, color) in [(upY, uploadColor), (downY, downloadColor)] {
+            let dot = CGRect(x: endX - dotRadius, y: y - dotRadius, width: dotRadius * 2, height: dotRadius * 2)
+            context.fill(Path(ellipseIn: dot), with: .color(color.opacity(0.72)))
         }
     }
 
@@ -387,18 +458,46 @@ struct TrafficChart: View {
         let pitch: CGFloat = 6
         let barWidth: CGFloat = 3
         let columns = Int(size.width / pitch)
-        let data = Array(plotted.suffix(columns))
         let band = Self.plotBand(for: size)
 
-        guard !data.isEmpty, !data.allSatisfy({ $0.up == 0 && $0.down == 0 }) else {
+        if isStopped || isStarting {
             Self.drawZeroBaseline(&context, size: size, midY: band.midY, dashed: true)
+            return
+        }
+
+        let data = Array(plotted.suffix(columns))
+        let uploadColor = Color(nsColor: Palette.upload)
+        let downloadColor = Color(nsColor: Palette.download)
+
+        guard !data.isEmpty, !data.allSatisfy({ $0.up == 0 && $0.down == 0 }) else {
+            Self.drawZeroBaseline(&context, size: size, midY: band.midY, dashed: false)
+            guard columns > 0 else { return }
+            let insetColumns = max(Int(ceil(Metrics.gutter / pitch)), 0)
+            let firstColumn = min(insetColumns, max(columns - 1, 0))
+            let lastColumn = max(columns - 1 - insetColumns, firstColumn)
+            let span = max(lastColumn - firstColumn, 1)
+            let originX = (size.width - CGFloat(columns) * pitch + pitch - barWidth) / 2
+            let tickHeight: CGFloat = 1.75
+            for column in firstColumn...lastColumn {
+                let x = originX + CGFloat(column) * pitch
+                let t = Double(column - firstColumn) / Double(span)
+                let opacity = 0.14 + 0.24 * t
+                let upTick = CGRect(x: x, y: band.midY - 1.5 - tickHeight, width: barWidth, height: tickHeight)
+                let downTick = CGRect(x: x, y: band.midY + 1.5, width: barWidth, height: tickHeight)
+                context.fill(
+                    Path(roundedRect: upTick, cornerRadius: tickHeight / 2, style: .continuous),
+                    with: .color(uploadColor.opacity(opacity))
+                )
+                context.fill(
+                    Path(roundedRect: downTick, cornerRadius: tickHeight / 2, style: .continuous),
+                    with: .color(downloadColor.opacity(opacity))
+                )
+            }
             return
         }
 
         Self.drawZeroBaseline(&context, size: size, midY: band.midY, dashed: false)
 
-        let uploadColor = Color(nsColor: Palette.upload)
-        let downloadColor = Color(nsColor: Palette.download)
         let originX = size.width - CGFloat(data.count) * pitch + (pitch - barWidth) / 2
         for (index, sample) in data.enumerated() {
             let x = originX + CGFloat(index) * pitch

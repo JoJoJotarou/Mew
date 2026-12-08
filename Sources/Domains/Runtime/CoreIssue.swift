@@ -27,7 +27,6 @@ public struct CoreIssue: Identifiable, Equatable, Hashable, Sendable {
     public enum Action: Equatable, Hashable, Sendable {
         case openSettings
         case openSubscriptions
-        case retrySubscriptionUpdate(id: String)
         case restartCore
     }
 
@@ -39,11 +38,6 @@ public struct CoreIssue: Identifiable, Equatable, Hashable, Sendable {
         case profileCompositionFailed
         case coreStartFailed
         case subscriptionLoadFailed
-        case subscriptionUpdateFailed(id: String, name: String)
-        case subscriptionExpired(id: String, name: String)
-        case subscriptionExhausted(id: String, name: String)
-        case subscriptionExpiringSoon(id: String, name: String)
-        case subscriptionLowTraffic(id: String, name: String)
         case activeGroupAllTimedOut(groupName: String)
 
         /// Deterministic identifier for SwiftUI `ForEach`, keyboard focus, and test assertions.
@@ -61,16 +55,6 @@ public struct CoreIssue: Identifiable, Equatable, Hashable, Sendable {
                 "core.startFailed"
             case .subscriptionLoadFailed:
                 "subscription.loadFailed"
-            case .subscriptionUpdateFailed(let id, _):
-                "subscription.updateFailed.\(id)"
-            case .subscriptionExpired(let id, _):
-                "subscription.expired.\(id)"
-            case .subscriptionExhausted(let id, _):
-                "subscription.exhausted.\(id)"
-            case .subscriptionExpiringSoon(let id, _):
-                "subscription.expiringSoon.\(id)"
-            case .subscriptionLowTraffic(let id, _):
-                "subscription.lowTraffic.\(id)"
             case .activeGroupAllTimedOut(let groupName):
                 "proxyGroup.allTimedOut.\(groupName)"
             }

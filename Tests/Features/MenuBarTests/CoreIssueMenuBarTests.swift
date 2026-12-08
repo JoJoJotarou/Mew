@@ -82,7 +82,6 @@ struct CoreIssueMenuBarTests {
         #expect(
             model.issues.map(\.kind) == [
                 .subscriptionLoadFailed,
-                .subscriptionUpdateFailed(id: "sub-1", name: "Tokyo"),
                 .activeGroupAllTimedOut(groupName: "Proxy"),
             ]
         )
@@ -90,10 +89,10 @@ struct CoreIssueMenuBarTests {
 
         // Action-less issue rows are disabled for keyboard focus.
         let flyoutRows = model.flyoutRows(for: .issues)
-        #expect(flyoutRows.map(\.isEnabled) == [true, true, false])
+        #expect(flyoutRows.map(\.isEnabled) == [true, false])
     }
 
-    @Test func mapsAllSubscriptionWarningKindsAndExcludesHealthyOrUntestedStates() async {
+    @Test func excludesSubscriptionBadgeWarningsFromHeroAndSurfacesCoreFailures() async {
         final class Inputs {
             var coreState: CoreState = .stopped
             var sub: Subscription
@@ -113,32 +112,29 @@ struct CoreIssueMenuBarTests {
         #expect(model.issues.isEmpty)
         #expect(!model.hasBlockingIssue)
 
-        // Expired
-        inputs.sub = makeSubscription(expire: Self.now.addingTimeInterval(-60))
-        #expect(model.issues.map(\.kind) == [.subscriptionExpired(id: "sub-1", name: "Tokyo")])
+        // Subscription badge alerts stay exclusively on the Subscription row (never duplicated in Hero).
+        inputs.sub = makeSubscription(
+            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-60), reason: .timedOut)
+        )
+        #expect(model.issues.isEmpty)
         #expect(!model.hasBlockingIssue)
 
-        // Expiring soon
-        inputs.sub = makeSubscription(expire: Self.now.addingTimeInterval(3 * 86_400))
-        #expect(model.issues.map(\.kind) == [.subscriptionExpiringSoon(id: "sub-1", name: "Tokyo")])
-
-        // Low traffic (10% left)
-        inputs.sub = makeSubscription(upload: 90_000_000_000, download: 0, total: 100_000_000_000)
-        #expect(model.issues.map(\.kind) == [.subscriptionLowTraffic(id: "sub-1", name: "Tokyo")])
-
-        // Exhausted (0% left)
-        inputs.sub = makeSubscription(upload: 100_000_000_000, download: 0, total: 100_000_000_000)
-        #expect(model.issues.map(\.kind) == [.subscriptionExhausted(id: "sub-1", name: "Tokyo")])
-
-        // Updating clears transient badge warning until update finishes.
-        inputs.updatingIDs = ["sub-1"]
+        inputs.sub = makeSubscription(expire: Self.now.addingTimeInterval(-60))
         #expect(model.issues.isEmpty)
-        inputs.updatingIDs = []
 
-        // Core failure produces blocking issue.
+        inputs.sub = makeSubscription(expire: Self.now.addingTimeInterval(3 * 86_400))
+        #expect(model.issues.isEmpty)
+
+        inputs.sub = makeSubscription(upload: 90_000_000_000, download: 0, total: 100_000_000_000)
+        #expect(model.issues.isEmpty)
+
+        inputs.sub = makeSubscription(upload: 100_000_000_000, download: 0, total: 100_000_000_000)
+        #expect(model.issues.isEmpty)
+
+        // Core failure produces a blocking issue.
         inputs.coreState = .failed(.samePort(7890))
         #expect(model.hasBlockingIssue)
-        #expect(model.issues.first?.kind == .invalidPort)
+        #expect(model.issues.map(\.kind) == [.invalidPort])
     }
 
     @Test func allTimedOutRequiresRunningCoreAndEveryTestableNodeTimedOut() async {
@@ -190,12 +186,10 @@ struct CoreIssueMenuBarTests {
     @Test func performIssueActionRoutesAllActionKinds() async {
         var openedSettings = 0
         var openedMain = 0
-        var retriedIDs: [String] = []
         var restarts = 0
 
         let model = MenuBarModel(
             coreState: { .failed(.process(.portInUse(port: 7890, use: .mixed))) },
-            onUpdateSubscription: { id in retriedIDs.append(id) },
             onRestartCore: { restarts += 1 },
             onOpenMainWindow: { openedMain += 1 },
             onOpenSettings: { openedSettings += 1 }
@@ -213,12 +207,6 @@ struct CoreIssueMenuBarTests {
 
         model.panelDidOpen()
         model.openFlyout(.issues, anchorOffset: 9)
-        model.performIssueAction(.retrySubscriptionUpdate(id: "sub-42"))
-        await Task.yield()
-        #expect(retriedIDs == ["sub-42"])
-        #expect(model.activeFlyout == nil)
-
-        model.openFlyout(.issues, anchorOffset: 9)
         model.performIssueAction(.restartCore)
         #expect(restarts == 1)
         #expect(model.activeFlyout == nil)
@@ -232,18 +220,12 @@ struct CoreIssueMenuBarTests {
 
     @Test func issuesFlyoutSupportsKeyboardNavigationActivationAndEscDismissal() async {
         var openedSettings = 0
-        var retriedIDs: [String] = []
-        let failedSub = makeSubscription(
-            id: "sub-1",
-            name: "Tokyo",
-            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-60), reason: .timedOut)
-        )
+        var openedMain = 0
         let model = MenuBarModel(
             coreState: { .failed(.process(.portInUse(port: 7890, use: .mixed))) },
-            subscriptions: { [failedSub] },
-            activeSubscriptionID: { failedSub.id },
+            subscriptionsLoadError: { "corrupt store" },
             now: { Self.now },
-            onUpdateSubscription: { id in retriedIDs.append(id) },
+            onOpenMainWindow: { openedMain += 1 },
             onOpenSettings: { openedSettings += 1 }
         )
 
@@ -256,16 +238,16 @@ struct CoreIssueMenuBarTests {
         #expect(model.keyboard.isFlyoutOpen)
         #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.issue("core.portInUse.7890"))
 
-        // ↓ moves focus to second issue, Return activates retry and closes flyout.
+        // ↓ moves focus to second issue (store load failure), Return opens subscriptions and closes panel.
         #expect(model.moveFocusDown())
-        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.issue("subscription.updateFailed.sub-1"))
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.issue("subscription.loadFailed"))
         #expect(model.activateFocusedRow())
-        await Task.yield()
-        #expect(retriedIDs == ["sub-1"])
-        #expect(model.activeFlyout == nil)
-        #expect(model.isPanelOpen)
+        #expect(openedMain == 1)
+        #expect(!model.isPanelOpen)
 
         // Reopen via keyboard → and verify Esc closes flyout first, then closes panel.
+        model.panelDidOpen()
+        #expect(model.moveFocusDown())
         #expect(model.openFocusedSubmenu())
         #expect(model.escape())
         #expect(model.activeFlyout == nil)
@@ -284,18 +266,12 @@ struct CoreIssueMenuBarTests {
     }
 
     @Test func singleActionableIssueActivatesInlineFromKeyboardAndActionlessIssueIsOmitted() async {
-        var retriedIDs: [String] = []
-        let failedSub = makeSubscription(
-            id: "sub-1",
-            name: "Tokyo",
-            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-60), reason: .timedOut)
-        )
+        var openedMain = 0
         let singleActionable = MenuBarModel(
             coreState: { .running(Self.runningInfo) },
-            subscriptions: { [failedSub] },
-            activeSubscriptionID: { failedSub.id },
+            subscriptionsLoadError: { "corrupt store" },
             now: { Self.now },
-            onUpdateSubscription: { id in retriedIDs.append(id) }
+            onOpenMainWindow: { openedMain += 1 }
         )
         singleActionable.panelDidOpen()
         #expect(singleActionable.mainPanelRows.first?.id == PanelRowID.issues)
@@ -303,8 +279,7 @@ struct CoreIssueMenuBarTests {
         #expect(singleActionable.moveFocusDown())
         #expect(!singleActionable.openFocusedSubmenu())  // Single inline action, no flyout
         #expect(singleActionable.activateFocusedRow())
-        await Task.yield()
-        #expect(retriedIDs == ["sub-1"])
+        #expect(openedMain == 1)
 
         // A lone action-less warning (all timed out) does not add an interactive row.
         let deadSnapshot = ProxySnapshot(proxies: [

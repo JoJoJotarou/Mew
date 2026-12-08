@@ -138,6 +138,24 @@ struct SubscriptionMenuBarTests {
             SubscriptionFormatting.relativeTimeString(since: Self.now.addingTimeInterval(-2 * 86_400), now: Self.now)
                 == String(localized: "\(2) days ago", bundle: .module)
         )
+
+        // Subscription with quota and no expiry date reports "No expiry".
+        let perpetual = makeSubscription(
+            id: "perpetual",
+            name: "Perpetual Plan",
+            upload: 5_000_000_000,
+            download: 20_000_000_000,
+            total: 100_000_000_000,
+            expire: nil,
+            lastUpdated: Self.now.addingTimeInterval(-30)
+        )
+        let perpetualValue = SubscriptionFormatting.accessibilityValue(
+            for: perpetual,
+            isUpdating: false,
+            now: Self.now
+        )
+        #expect(perpetualValue.contains("25 GB / 100 GB"))
+        #expect(perpetualValue.contains(String(localized: "No expiry", bundle: .module)))
     }
 
     @Test func emptyStateWithoutClipboardURLOpensMainWindowAndRejectsNonHTTPSClipboard() {

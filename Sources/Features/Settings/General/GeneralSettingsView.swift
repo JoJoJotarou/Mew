@@ -49,15 +49,6 @@ struct GeneralSettingsView: View {
                 } label: {
                     Text("Traffic Chart", bundle: .module)
                 }
-                #if DEBUG
-                    Picker(selection: $model.heroLayout) {
-                        ForEach(HeroTodayLayout.allCases, id: \.self) { layout in
-                            Self.name(of: layout).tag(layout)
-                        }
-                    } label: {
-                        Text("Hero Layout (Debug)", bundle: .module)
-                    }
-                #endif
             }
 
             Section {
@@ -106,16 +97,6 @@ struct GeneralSettingsView: View {
         case .flightArc: Text("Flight Arc", bundle: .module)
         }
     }
-
-    #if DEBUG
-        private static func name(of heroLayout: HeroTodayLayout) -> Text {
-            switch heroLayout {
-            case .sideBySide: Text("Side-by-Side ①", bundle: .module)
-            case .todayPrimary: Text("Today Primary ②", bundle: .module)
-            case .todayWithBar: Text("Today + Exit Bar ③", bundle: .module)
-            }
-        }
-    #endif
 
     /// The app's own row in Language & Region › Applications: macOS switches an app's
     /// language there (from the languages `CFBundleLocalizations` lists) and relaunches it.

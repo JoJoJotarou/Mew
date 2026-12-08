@@ -341,24 +341,22 @@ struct SubscriptionEntry: View {
         } else {
             HStack(spacing: 0) {
                 if let quota {
-                    Text(verbatim: quota + (expire != nil ? " · " : ""))
+                    Text(verbatim: quota + " · ")
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
                 if let expire {
                     let alert = SubscriptionFormatting.expiryAlert(expire, now: now)
                     let dateString = SubscriptionFormatting.expiryDateText(expire)
-                    HStack(spacing: 2) {
-                        if let alert {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(Typography.smallMark)
-                                .foregroundStyle(alert.color)
-                        }
-                        expiryText(dateString: dateString, alert: alert)
-                            .foregroundStyle(alert?.color ?? .secondary)
-                            .lineLimit(1)
-                    }
-                    .fixedSize()
+                    expiryText(dateString: dateString, alert: alert)
+                        .foregroundStyle(alert?.color ?? .secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                } else {
+                    Text("No expiry", bundle: .module)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
         }

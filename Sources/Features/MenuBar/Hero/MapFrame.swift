@@ -140,7 +140,7 @@ struct FlightArcMap: View {
     static let bottomFeatherInset: CGFloat = 14
 
     static func plotRect(in size: CGSize) -> CGRect {
-        let top: CGFloat = 92
+        let top: CGFloat = 84
         let bottom = max(size.height - bottomFeatherInset, top + 1)
         return CGRect(x: 0, y: top, width: size.width, height: bottom - top)
     }

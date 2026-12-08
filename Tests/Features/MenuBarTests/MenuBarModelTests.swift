@@ -593,19 +593,57 @@ struct MenuBarModelTests {
         await Task.yield()
         #expect(client.selectCalls.isEmpty)
 
-        // Selecting in URLTest calls session.select.
+        // Clicking the already-pinned node in a URLTest group toggles off the pin (unpins).
+        model.selectMember("NodeB", inGroup: "Auto")
+        while client.unpinCalls.isEmpty {
+            await Task.yield()
+        }
+        #expect(client.selectCalls.isEmpty)
+        #expect(client.unpinCalls == ["Auto"])
+
+        // Selecting a different member in URLTest calls session.select.
         model.selectMember("NodeA", inGroup: "Auto")
         while client.selectCalls.isEmpty {
             await Task.yield()
         }
         #expect(client.selectCalls == [MockMihomoClient.SelectCall(proxy: "NodeA", group: "Auto")])
 
-        // Unpinning pinned URLTest calls session.unpin.
+        // Explicit unpinning on pinned URLTest calls session.unpin.
         model.unpinGroup("Auto")
-        while client.unpinCalls.isEmpty {
+        while client.unpinCalls.count < 2 {
             await Task.yield()
         }
-        #expect(client.unpinCalls == ["Auto"])
+        #expect(client.unpinCalls == ["Auto", "Auto"])
+
+        // pickPath prefers `fixed` when a pinned timed-out node differs from `now`.
+        let pinnedTimeoutSnapshot = ProxySnapshot(proxies: [
+            "GLOBAL": makeGroup("GLOBAL", type: "Selector", all: ["Auto"], now: "Auto"),
+            "Auto": makeGroup("Auto", type: "URLTest", all: ["NodeA", "Dead"], now: "", fixed: "Dead"),
+            "NodeA": makeNode("NodeA", delay: 30),
+            "Dead": makeNode("Dead", delay: 0),
+        ])
+        let timeoutSession = CoreSession(clock: MockClock())
+        timeoutSession.attach(client: MockMihomoClient(proxies: pinnedTimeoutSnapshot), streams: MockMihomoStreams())
+        while timeoutSession.proxies == nil {
+            await Task.yield()
+        }
+        let timeoutModel = MenuBarModel(session: timeoutSession, coreState: { .running(info) })
+        #expect(timeoutModel.pickPath(of: "Auto") == ["Dead"])
+
+        // Empty `fixed: ""` is normalized as unpinned across isGroupPinned and pickPath.
+        let emptyFixedSnapshot = ProxySnapshot(proxies: [
+            "GLOBAL": makeGroup("GLOBAL", type: "Selector", all: ["Auto"], now: "Auto"),
+            "Auto": makeGroup("Auto", type: "URLTest", all: ["NodeA"], now: "NodeA", fixed: ""),
+            "NodeA": makeNode("NodeA", delay: 30),
+        ])
+        let emptyFixedSession = CoreSession(clock: MockClock())
+        emptyFixedSession.attach(client: MockMihomoClient(proxies: emptyFixedSnapshot), streams: MockMihomoStreams())
+        while emptyFixedSession.proxies == nil {
+            await Task.yield()
+        }
+        let emptyFixedModel = MenuBarModel(session: emptyFixedSession, coreState: { .running(info) })
+        #expect(!emptyFixedModel.isGroupPinned("Auto"))
+        #expect(emptyFixedModel.pickPath(of: "Auto") == ["NodeA"])
     }
 
     @Test func testAllSkipsBuiltInsAndGroupsBoundsConcurrencyUpdatesProgressivelyAndCancels() async {

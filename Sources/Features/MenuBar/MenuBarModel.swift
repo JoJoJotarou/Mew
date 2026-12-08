@@ -286,9 +286,6 @@ public final class MenuBarModel {
 
     private var fallbackNodeOrder: NodeOrder = .subscription
     private var fallbackChartStyle: HeroChartStyle = .curve
-    #if DEBUG
-        private var fallbackHeroLayout: HeroTodayLayout = .sideBySide
-    #endif
     private var testedLatencies: [String: RecordedLatency] = [:]
     private var latenciesBeforeTests: [String: ProxyLatency]?
 
@@ -549,6 +546,9 @@ public final class MenuBarModel {
     }
 
     /// Active abnormal conditions ordered with `.blocking` before `.warning`.
+    ///
+    /// Subscription update failures, expiry, and low traffic remain exclusively on the
+    /// Subscription row badge so the Hero status line stays free of duplicate alerts.
     public var issues: [CoreIssue] {
         var collected = CoreIssue.from(coreState: coreState)
 
@@ -561,58 +561,6 @@ public final class MenuBarModel {
                     action: .openSubscriptions
                 )
             )
-        }
-
-        if let active = activeSubscription {
-            let isUpdating = updatingSubscriptionIDs.contains(active.id)
-            if let badge = SubscriptionFormatting.badge(for: active, isUpdating: isUpdating, now: now) {
-                switch badge {
-                case .updating:
-                    break
-                case .failed:
-                    collected.append(
-                        CoreIssue(
-                            severity: .warning,
-                            source: .subscription,
-                            kind: .subscriptionUpdateFailed(id: active.id, name: active.name),
-                            action: .retrySubscriptionUpdate(id: active.id)
-                        )
-                    )
-                case .expired:
-                    collected.append(
-                        CoreIssue(
-                            severity: .warning,
-                            source: .subscription,
-                            kind: .subscriptionExpired(id: active.id, name: active.name),
-                            action: .openSubscriptions
-                        )
-                    )
-                case .expiresSoon:
-                    collected.append(
-                        CoreIssue(
-                            severity: .warning,
-                            source: .subscription,
-                            kind: .subscriptionExpiringSoon(id: active.id, name: active.name),
-                            action: .openSubscriptions
-                        )
-                    )
-                case .lowTraffic(let percentLeft):
-                    let remaining = active.usage.flatMap(SubscriptionFormatting.remainingFraction)
-                    let isExhausted = (remaining.map { $0 <= 0 } ?? false) || percentLeft == 0
-                    let kind: CoreIssue.Kind =
-                        isExhausted
-                        ? .subscriptionExhausted(id: active.id, name: active.name)
-                        : .subscriptionLowTraffic(id: active.id, name: active.name)
-                    collected.append(
-                        CoreIssue(
-                            severity: .warning,
-                            source: .subscription,
-                            kind: kind,
-                            action: .openSubscriptions
-                        )
-                    )
-                }
-            }
         }
 
         if isCoreRunning, let groupName = activeGroupWithAllNodesTimedOut() {
@@ -654,11 +602,6 @@ public final class MenuBarModel {
             requestOpenSettings()
         case .openSubscriptions:
             requestOpenMainWindow()
-        case .retrySubscriptionUpdate(let id):
-            if activeFlyout?.kind == .issues {
-                closeFlyout()
-            }
-            updateSubscription(id)
         case .restartCore:
             if activeFlyout?.kind == .issues {
                 closeFlyout()
@@ -876,23 +819,6 @@ public final class MenuBarModel {
         }
     }
 
-    #if DEBUG
-        /// Debug-only Hero Today layout selector (Q4 comparison, defaults to `.sideBySide`).
-        public var heroLayout: HeroTodayLayout {
-            get {
-                guard let preferences else { return fallbackHeroLayout }
-                return HeroTodayLayout(rawValue: preferences[.heroLayout]) ?? .sideBySide
-            }
-            set {
-                if let preferences {
-                    preferences[.heroLayout] = newValue.rawValue
-                } else {
-                    fallbackHeroLayout = newValue
-                }
-            }
-        }
-    #endif
-
     // MARK: Hero live traffic & exits
 
     /// Ordered throughput samples (oldest to newest, max 72) for the Hero chart.
@@ -1005,8 +931,7 @@ public final class MenuBarModel {
         var path: [String] = []
         var currentName = groupName
         while let currentGroup = group(named: currentName),
-            let next = currentGroup.now,
-            !next.isEmpty,
+            let next = currentGroup.activeMember,
             !path.contains(next),
             next != groupName
         {
@@ -1095,7 +1020,8 @@ public final class MenuBarModel {
         listedMembers(ofGroup: groupName).count(where: isTestableNode)
     }
 
-    /// Selects `member` in `groupName` through `CoreSession`.
+    /// Selects `member` in `groupName` through `CoreSession`, or unpins `groupName`
+    /// when clicking the node that is already pinned in an automatic group.
     public func selectMember(_ member: String, inGroup groupName: String) {
         guard isCoreRunning,
             let session,
@@ -1106,6 +1032,10 @@ public final class MenuBarModel {
             (group.all ?? []).contains(member)
         else {
             Log.menuBar.error("cannot select \(member, privacy: .private) in \(groupName, privacy: .private)")
+            return
+        }
+        if kind.canPin, group.pinnedMember == member {
+            unpinGroup(groupName)
             return
         }
         actionTask?.cancel()
@@ -1126,7 +1056,7 @@ public final class MenuBarModel {
         guard let group = group(named: groupName),
             let kind = ProxyGroupKind(mihomoType: group.type)
         else { return false }
-        return kind.canPin && group.fixed != nil
+        return kind.canPin && group.pinnedMember != nil
     }
 
     /// Clears a pinned selection on `groupName` (`DELETE /proxies/{group}`) through `CoreSession`.
@@ -1137,7 +1067,7 @@ public final class MenuBarModel {
             let group = group(named: groupName),
             let kind = ProxyGroupKind(mihomoType: group.type),
             kind.canPin,
-            group.fixed != nil
+            group.pinnedMember != nil
         else {
             Log.menuBar.error("cannot unpin \(groupName, privacy: .private)")
             return

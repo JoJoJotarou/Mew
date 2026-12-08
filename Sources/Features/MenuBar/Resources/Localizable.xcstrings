@@ -1,46 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ has expired." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 已过期。"
-          }
-        }
-      }
-    },
-    "%@ has no traffic left." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 剩余流量已耗尽。"
-          }
-        }
-      }
-    },
-    "%@ is expiring soon." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 即将到期。"
-          }
-        }
-      }
-    },
-    "%@ is running low on traffic." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 剩余流量较低。"
-          }
-        }
-      }
-    },
     "%@ left" : {
       "localizations" : {
         "zh-Hans" : {
@@ -289,6 +249,16 @@
         }
       }
     },
+    "Click to resume automatic selection" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击以恢复自动选择"
+          }
+        }
+      }
+    },
     "Close All Connections" : {
       "localizations" : {
         "zh-Hans" : {
@@ -479,16 +449,6 @@
         }
       }
     },
-    "Exit distribution" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "出口分布"
-          }
-        }
-      }
-    },
     "Expanded" : {
       "localizations" : {
         "zh-Hans" : {
@@ -563,16 +523,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "失败"
-          }
-        }
-      }
-    },
-    "Failed to update %@." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未能更新 %@。"
           }
         }
       }
@@ -753,6 +703,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "暂无启用配置"
+          }
+        }
+      }
+    },
+    "No expiry" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "长期有效"
           }
         }
       }
@@ -1087,16 +1047,6 @@
         }
       }
     },
-    "Retry" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重试"
-          }
-        }
-      }
-    },
     "Return to the list of proxy groups" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1243,56 +1193,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "订阅"
-          }
-        }
-      }
-    },
-    "Subscription expired" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "订阅已过期"
-          }
-        }
-      }
-    },
-    "Subscription expiring soon" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "订阅即将到期"
-          }
-        }
-      }
-    },
-    "Subscription quota exhausted" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "订阅流量已用尽"
-          }
-        }
-      }
-    },
-    "Subscription traffic low" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "订阅流量不足"
-          }
-        }
-      }
-    },
-    "Subscription update failed" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "订阅更新失败"
           }
         }
       }
@@ -1477,16 +1377,6 @@
         }
       }
     },
-    "Today" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "今日"
-          }
-        }
-      }
-    },
     "Today %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1497,12 +1387,12 @@
         }
       }
     },
-    "Today · %@" : {
+    "Today: ↑ %@ · ↓ %@" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "今日 · %@"
+            "value" : "今日：↑ %1$@ · ↓ %2$@"
           }
         }
       }

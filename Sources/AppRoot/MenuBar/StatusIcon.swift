@@ -132,13 +132,14 @@ enum StatusIcon {
     }
 
     private static func drawErrorBadge(in rect: CGRect, scale: CGFloat, context: CGContext) {
-        let center = CGPoint(x: rect.maxX - 3.6 * scale, y: rect.minY + 3.6 * scale)
-        let badgeRadius = 3.45 * scale
-        let haloRadius = 4.45 * scale
+        // Match `.active`'s exact center and knockout footprint so both cat eyes stay unobstructed.
+        let center = CGPoint(x: rect.maxX - 3.0 * scale, y: rect.minY + 3.0 * scale)
+        let badgeRadius = 2.6 * scale
+        let knockoutRadius = 3.5 * scale
 
         context.setBlendMode(.destinationOut)
         context.setFillColor(NSColor.black.cgColor)
-        context.fillEllipse(in: ellipseRect(center: center, radius: haloRadius))
+        context.fillEllipse(in: ellipseRect(center: center, radius: knockoutRadius))
 
         context.setBlendMode(.normal)
         context.setFillColor(NSColor.black.cgColor)
@@ -146,12 +147,12 @@ enum StatusIcon {
 
         context.setBlendMode(.destinationOut)
         context.setFillColor(NSColor.black.cgColor)
-        let markWidth = 1.25 * scale
+        let markWidth = 1.0 * scale
         let stemRect = CGRect(
             x: center.x - markWidth / 2,
-            y: center.y + 0.1 * scale,
+            y: center.y - 0.05 * scale,
             width: markWidth,
-            height: 2.15 * scale
+            height: 1.7 * scale
         )
         let stemPath = CGPath(
             roundedRect: stemRect,
@@ -162,7 +163,7 @@ enum StatusIcon {
         context.addPath(stemPath)
         context.fillPath()
 
-        let dotCenter = CGPoint(x: center.x, y: center.y - 1.5 * scale)
+        let dotCenter = CGPoint(x: center.x, y: center.y - 1.15 * scale)
         context.fillEllipse(in: ellipseRect(center: dotCenter, radius: markWidth / 2))
     }
 

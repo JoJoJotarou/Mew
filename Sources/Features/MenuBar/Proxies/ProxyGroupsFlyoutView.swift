@@ -20,8 +20,8 @@ struct ProxyGroupsFlyoutView: View {
                 } else {
                     ForEach(model.proxyGroups, id: \.name) { group in
                         let kind = ProxyGroupKind(mihomoType: group.type) ?? .select
-                        let isPinned = kind.canPin && group.fixed != nil
-                        let pickedName = kind.acceptsPick ? group.now : nil
+                        let isPinned = kind.canPin && group.pinnedMember != nil
+                        let pickedName = kind.acceptsPick ? group.activeMember : nil
                         let latency = kind.acceptsPick ? model.latency(of: group.name) : nil
                         let isFocused =
                             model.keyboard.isFlyoutOpen
