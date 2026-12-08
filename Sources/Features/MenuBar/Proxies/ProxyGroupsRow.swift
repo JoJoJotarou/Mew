@@ -42,6 +42,8 @@ struct ProxyGroupsRow: View {
         .disabled(!model.isCoreRunning)
         .accessibilityAddTraits(isOpen ? .isSelected : [])
         .accessibilityValue(accessibilityValue(isOpen: isOpen, count: groupCount))
+        .accessibilityHint(Text("Opens proxy groups", bundle: .module))
+        .help(Text("Show proxy groups and pick nodes", bundle: .module))
     }
 
     @ViewBuilder
@@ -54,14 +56,16 @@ struct ProxyGroupsRow: View {
     }
 
     private func accessibilityValue(isOpen: Bool, count: Int) -> Text {
-        if isOpen {
-            return Text("Expanded", bundle: .module)
-        }
         guard model.isCoreRunning else {
-            return Text(verbatim: "")
+            return Text("Unavailable", bundle: .module)
         }
-        return count == 1
+        let summary =
+            count == 1
             ? Text("1 group", bundle: .module)
             : Text("\(count) groups", bundle: .module)
+        if isOpen {
+            return summary + Text(verbatim: ", ") + Text("Expanded", bundle: .module)
+        }
+        return summary
     }
 }

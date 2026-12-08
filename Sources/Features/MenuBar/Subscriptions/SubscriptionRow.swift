@@ -103,6 +103,7 @@ struct SubscriptionRow: View {
             }
         }
         .buttonStyle(PanelRowButtonStyle(isFocused: isAddFocused))
+        .accessibilityHint(Text("Open Subscriptions in the main window", bundle: .module))
         .help(Text("Open Subscriptions to add a subscription URL", bundle: .module))
 
         if let clipboardURL = model.clipboardSubscriptionURL {
@@ -148,6 +149,7 @@ struct SubscriptionRow: View {
         }
         .buttonStyle(PanelRowButtonStyle(isFocused: isFocused))
         .disabled(model.isImportingFromClipboard)
+        .accessibilityHint(Text("Imports the subscription URL from the clipboard", bundle: .module))
         .help(Text(verbatim: model.clipboardImportError ?? url.absoluteString))
     }
 
@@ -168,14 +170,15 @@ struct SubscriptionRow: View {
     }
 
     private func activeAccessibilityValue(current: Subscription?, isOpen: Bool, isUpdating: Bool) -> Text {
-        if isOpen {
-            return Text("Expanded", bundle: .module)
-        }
         guard let current else {
-            return Text(verbatim: "—")
+            return isOpen ? Text("Expanded", bundle: .module) : Text(verbatim: "—")
         }
         let summary = SubscriptionFormatting.accessibilityValue(for: current, isUpdating: isUpdating, now: model.now)
-        return Text(verbatim: "\(current.name), \(summary)")
+        let base = Text(verbatim: "\(current.name), \(summary)")
+        if isOpen {
+            return base + Text(verbatim: ", ") + Text("Expanded", bundle: .module)
+        }
+        return base
     }
 }
 

@@ -175,7 +175,7 @@ public struct HeroView: View {
             PanelIconButton(
                 systemName: "macwindow",
                 label: Text("Open Main Window", bundle: .module),
-                tooltip: Text("Open Main Window", bundle: .module),
+                tooltip: Text("Open the main window to manage subscriptions", bundle: .module),
                 action: { model.requestOpenMainWindow() }
             )
             .layoutPriority(2)
@@ -199,6 +199,7 @@ public struct HeroView: View {
         let accessibilityTitle = "\(primary.severity.localizedLabel): \(title)"
 
         if totalCount > 1 {
+            let isOpen = model.activeFlyout?.kind == .issues
             Button {
                 model.toggleFlyout(.issues, anchorOffset: issuesAnchorOffset)
             } label: {
@@ -212,12 +213,15 @@ public struct HeroView: View {
             .focusable(false)
             .layoutPriority(0)
             .accessibilityLabel(Text(verbatim: accessibilityTitle))
+            .accessibilityAddTraits(isOpen ? .isSelected : [])
+            .accessibilityValue(isOpen ? Text("Expanded", bundle: .module) : Text(verbatim: ""))
+            .accessibilityHint(Text("Show all issues", bundle: .module))
             .help(Text(verbatim: detail))
 
             MoreIssuesPillButton(
                 label: moreIssuesPillLabel(extraCount: totalCount - 1),
                 severity: primary.severity,
-                isOpen: model.activeFlyout?.kind == .issues,
+                isOpen: isOpen,
                 isKeyboardFocused: isKeyboardFocused,
                 action: { model.toggleFlyout(.issues, anchorOffset: issuesAnchorOffset) }
             )
@@ -733,6 +737,7 @@ private struct CriticalInlineButtonStyle: ButtonStyle {
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
         configuration.label
             .font(Typography.inlineButton)
             .foregroundStyle(Color(nsColor: Palette.onCritical))
@@ -740,17 +745,19 @@ private struct CriticalInlineButtonStyle: ButtonStyle {
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background {
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(
-                        Color(nsColor: Palette.critical).opacity(configuration.isPressed ? 0.8 : (isHovered ? 0.9 : 1)))
+                shape.fill(Color(nsColor: Palette.critical))
             }
             .overlay {
-                if isKeyboardFocused {
-                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                if configuration.isPressed {
+                    shape.fill(Color(nsColor: .labelColor).opacity(0.16))
+                } else if isHovered {
+                    shape.fill(Color(nsColor: .labelColor).opacity(0.08))
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay {
+                FocusRingOverlay(shape: shape, isFocused: isKeyboardFocused)
+            }
+            .contentShape(shape)
             .onHover { isHovered = $0 }
             .focusable(false)
     }
@@ -772,15 +779,16 @@ private struct MoreIssuesPillButton: View {
                 .lineLimit(1)
                 .padding(.horizontal, 7)
                 .frame(height: 18)
-                .background(
-                    severity.color.opacity(isOpen ? 0.82 : (isHovered ? 0.9 : 1)),
-                    in: .capsule
-                )
+                .background(severity.color, in: .capsule)
                 .overlay {
-                    if isKeyboardFocused {
-                        Capsule()
-                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                    if isOpen {
+                        Capsule().fill(Color(nsColor: .labelColor).opacity(0.16))
+                    } else if isHovered {
+                        Capsule().fill(Color(nsColor: .labelColor).opacity(0.08))
                     }
+                }
+                .overlay {
+                    FocusRingOverlay(shape: Capsule(), isFocused: isKeyboardFocused)
                 }
                 .fixedSize()
         }
@@ -802,11 +810,13 @@ private struct InlineIssueActionButton: View {
     @State private var isHovered = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
         Button(action: action) {
             HStack(spacing: 2) {
                 Text(verbatim: label)
                 Image(systemName: "chevron.right")
                     .font(Typography.smallMark)
+                    .accessibilityHidden(true)
             }
             .font(Typography.inlineButton)
             .foregroundStyle(Color.accentColor)
@@ -816,17 +826,11 @@ private struct InlineIssueActionButton: View {
             .frame(height: 18)
             .background {
                 if isHovered || isKeyboardFocused {
-                    RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
-                        .fill(
-                            Color(nsColor: isKeyboardFocused ? .selectedContentBackgroundColor : .tertiarySystemFill)
-                                .opacity(isKeyboardFocused ? 0.22 : 1))
+                    shape.fill(Color(nsColor: .secondarySystemFill))
                 }
             }
             .overlay {
-                if isKeyboardFocused {
-                    RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1)
-                }
+                FocusRingOverlay(shape: shape, isFocused: isKeyboardFocused)
             }
             .contentShape(.rect)
         }

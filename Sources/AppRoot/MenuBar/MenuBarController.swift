@@ -612,6 +612,8 @@ public final class MenuBarController: NSObject {
             return model.goBackFromKeyboard()
         case 36, 76:  // Return, Keypad Enter
             return model.activateFocusedRow()
+        case 49:  // Space — secondary hover action on focused flyout row (test node / update subscription)
+            return model.performSecondaryActionOnFocusedRow()
         default:
             return false
         }

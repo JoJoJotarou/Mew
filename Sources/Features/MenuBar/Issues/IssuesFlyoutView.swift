@@ -32,9 +32,11 @@ struct IssuesFlyoutView: View {
             .padding(.bottom, IssuesFlyoutLayout.bottomPadding)
             .scrollBarWithoutTrack()
         }
-        .onChange(of: issues.isEmpty) { _, isEmpty in
-            if isEmpty {
+        .onChange(of: issues.count) { _, count in
+            if count == 0 {
                 model.closeFlyout()
+            } else {
+                model.notifyIssuesFlyoutLayoutChanged()
             }
         }
     }

@@ -179,6 +179,25 @@ struct DisclosureChevron: View {
     }
 }
 
+/// Accent-independent high-contrast keyboard focus ring matching `NSColor.keyboardFocusIndicatorColor`
+/// with a subtle contrasting hairline so focus stays legible under every macOS accent color.
+struct FocusRingOverlay<S: InsettableShape>: View {
+    let shape: S
+    let isFocused: Bool
+
+    var body: some View {
+        if isFocused {
+            ZStack {
+                shape
+                    .strokeBorder(Color(nsColor: .labelColor).opacity(0.28), lineWidth: 2.5)
+                shape
+                    .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 1.5)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 /// Compact 20x20 icon button with `Radius.iconButtonWash` hover background.
 struct PanelIconButton: View {
     let systemName: String

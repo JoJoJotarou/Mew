@@ -151,10 +151,12 @@ private struct NodeListHeader: View {
     let canTestAll: Bool
 
     var body: some View {
+        let isFlyoutOpen = model.keyboard.isFlyoutOpen
+        let focusedID = model.keyboard.flyoutFocusedRowID
         HStack(spacing: 4) {
             HeaderIconButton(
                 label: Text("Back to Proxy Groups", bundle: .module),
-                tooltip: Text("Back to Proxy Groups", bundle: .module),
+                tooltip: Text("Return to the list of proxy groups", bundle: .module),
                 action: { model.popGroup() }
             ) {
                 Image(systemName: "chevron.left")
@@ -183,18 +185,23 @@ private struct NodeListHeader: View {
                 HeaderIconButton(
                     label: Text("Resume Auto", bundle: .module),
                     tooltip: Text("Pinned. Click to let the group choose automatically", bundle: .module),
+                    isKeyboardFocused: isFlyoutOpen && focusedID == PanelRowID.nodeHeaderUnpin,
                     action: { model.unpinGroup(groupName) }
                 ) {
                     Image(systemName: "pin.slash")
                 }
             }
 
-            NodeOrderButton(model: model)
+            NodeOrderButton(
+                model: model,
+                isKeyboardFocused: isFlyoutOpen && focusedID == PanelRowID.nodeHeaderSort
+            )
 
             HeaderIconButton(
                 label: Text("Test All Delays", bundle: .module),
                 tooltip: Text("Test delay for all nodes in this group", bundle: .module),
                 isBusy: model.isTestingAll,
+                isKeyboardFocused: isFlyoutOpen && focusedID == PanelRowID.nodeHeaderTestAll,
                 action: { model.testAll(inGroup: groupName) }
             ) {
                 Image(systemName: "bolt")
@@ -221,12 +228,14 @@ enum HeaderButtonMetrics {
 /// Sort-order cycle icon button shared across group and Global node list headers.
 struct NodeOrderButton: View {
     let model: MenuBarModel
+    var isKeyboardFocused = false
 
     var body: some View {
         let order = model.nodeOrder
         HeaderIconButton(
             label: Text(verbatim: order.stateLabel),
-            tooltip: Text(verbatim: order.stateLabel),
+            tooltip: Text(verbatim: order.tooltipLabel),
+            isKeyboardFocused: isKeyboardFocused,
             action: model.cycleNodeOrder
         ) {
             if let systemImage = order.systemImage {
@@ -235,6 +244,7 @@ struct NodeOrderButton: View {
                 AlphabeticalSortGlyph()
             }
         }
+        .accessibilityHint(Text(verbatim: order.tooltipLabel))
     }
 }
 
@@ -243,6 +253,7 @@ struct HeaderIconButton<Glyph: View>: View {
     let label: Text
     let tooltip: Text
     var isBusy = false
+    var isKeyboardFocused = false
     let action: () -> Void
     @ViewBuilder let glyph: () -> Glyph
 
@@ -250,6 +261,7 @@ struct HeaderIconButton<Glyph: View>: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
         Button(action: action) {
             ZStack {
                 if isBusy {
@@ -263,17 +275,19 @@ struct HeaderIconButton<Glyph: View>: View {
             }
             .frame(width: Metrics.iconButton, height: Metrics.iconButton)
             .background {
-                if isHovered && !isBusy {
-                    RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
-                        .fill(Color(nsColor: .secondarySystemFill))
+                if (isHovered || isKeyboardFocused) && !isBusy {
+                    shape.fill(Color(nsColor: .secondarySystemFill))
                 }
+            }
+            .overlay {
+                FocusRingOverlay(shape: shape, isFocused: isKeyboardFocused && !isBusy)
             }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .focusable(false)
         .disabled(isBusy)
-        .opacity(isEnabled ? 1 : 0.5)
+        .opacity(isEnabled || isBusy ? 1 : 0.5)
         .onHover { isHovered = $0 }
         .accessibilityLabel(label)
         .help(tooltip)
@@ -310,6 +324,7 @@ struct MemberSearchField: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Clear", bundle: .module))
+                .help(Text("Clear the node filter", bundle: .module))
             }
         }
         .padding(.horizontal, 8)
@@ -385,7 +400,7 @@ struct ProxyNodeRow: View, Equatable {
             if showsTestButton {
                 HeaderIconButton(
                     label: Text("Test Delay", bundle: .module),
-                    tooltip: Text("Test Delay", bundle: .module),
+                    tooltip: Text("Measure this node’s response latency", bundle: .module),
                     action: onTest
                 ) {
                     Image(systemName: "bolt")
@@ -398,9 +413,7 @@ struct ProxyNodeRow: View, Equatable {
         .accessibilityLabel(ProxyName.text(name))
         .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityAction(named: Text("Test Delay", bundle: .module)) {
-            if canTest { onTest() }
-        }
+        .optionalTestDelayAction(enabled: canTest, action: onTest)
         .help(Text(verbatim: tooltipText))
     }
 
@@ -484,5 +497,16 @@ private struct NodeRowButtonStyle: ButtonStyle {
                 }
             }
             .focusable(false)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    fileprivate func optionalTestDelayAction(enabled: Bool, action: @escaping () -> Void) -> some View {
+        if enabled {
+            accessibilityAction(named: Text("Test Delay", bundle: .module), action)
+        } else {
+            self
+        }
     }
 }

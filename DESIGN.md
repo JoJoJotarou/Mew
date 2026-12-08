@@ -184,8 +184,8 @@ Use continuous (squircle) corners everywhere, from this scale only:
 
 | Badge | Look |
 | --- | --- |
-| Status (update version, plan alert) | a capsule filled with the status color (accent, warning, critical), its text in that color's on-color |
-| Group type | one letter (S/U/F/L/R) on a 16 pt square in `secondarySystemFill`; inverted (label-colored square) when the group is pinned to one node |
+| Status (update version, plan alert) | a capsule filled at full opacity with the status color (accent, warning, critical), its text in that color's on-color; interactive states use a subtle label-colored overlay so contrast stays above the palette floor |
+| Group type | one letter (S/U/F/L) on a 16 pt square in `secondarySystemFill`; inverted (label-colored square) when the group is pinned to one node |
 
 ## Motion & Micro-interaction
 
@@ -236,7 +236,7 @@ Use the terms mihomo and its established clients use.
 
 | Component | Rule |
 | --- | --- |
-| Hero | Full-bleed. Status line: the running (good) or stopped (critical) dot, or a non-color severity glyph with the top abnormal issue (inline action for a single actionable issue; a `+N more` pill opening the Issues flyout when more than one issue is active; panel height stays fixed), then the main-window button at the trailing corner. Title is the exit place; speeds below it. The chart fills the plot band and fades to about 30% under the text rows, so secondary text keeps its contrast |
+| Hero | Full-bleed. Status line: when healthy, the running (good) or starting (fair) dot with its state word; when running/starting with abnormal issues, a non-color severity glyph with the top issue (inline action for a single actionable issue; a `+N more` pill opening the Issues flyout when more than one issue is active); on core failure, the blocking glyph with "Error" (plus `+N more` when additional issues exist) so the alert headline below is not duplicated; when stopped, the critical dot with "Stopped" (plus an issue-count pill if issues exist), keeping panel height fixed at 164 pt; then the main-window button at the trailing corner. Title is the exit place; speeds below it. The chart fills the plot band and fades to about 30% under the text rows, so secondary text keeps its contrast |
 | Hero, stopped or port in use | The alert title, one 12 pt line saying what to do (it may wrap to two lines), and one filled critical button such as "Open Settings" that never truncates |
 | Issues flyout | Opened from the Hero status line pill (mouse or keyboard). Lists active blocking and warning issues ordered by severity, each with a non-color severity glyph, title, detail line, and optional right-aligned remediation action |
 | Traffic chart | Five styles: dot matrix, curve, 90° steps, mirrored pulse, flight arc. In the four plotted styles upload grows up and download grows down; the flight arc draws routes on a map. With no data, draw the zero line where the live chart puts it |
@@ -264,9 +264,13 @@ Use the terms mihomo and its established clients use.
   a hint and an expanded value, the current pick as selected, a group's type and pinned state in
   its label, the usage ring and charts as values in words.
 - Make the panel and flyouts work from the keyboard alone: ↑ and ↓ move, Return activates, →
-  opens a flyout, ← goes back, Esc goes back and then closes.
+  opens a flyout (or steps a focused segmented control), ← goes back (or steps back), Space triggers
+  a focused row's secondary hover action (delay test, subscription update), and Esc goes back and
+  then closes.
 - Show an action that appears on hover (test delay, update) on the keyboard-focused row too, and
   offer it as a VoiceOver action.
+- Use `secondarySystemFill` for the 6 pt icon-button hover wash across header, status and inline
+  action buttons.
 
 ## Departures from the HIG
 

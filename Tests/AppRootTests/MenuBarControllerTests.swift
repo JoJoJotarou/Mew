@@ -490,7 +490,8 @@ struct MenuBarControllerTests {
         let model = MenuBarModel(session: session, coreState: { .running(runningInfo) })
         let (controller, _) = openController(model)
 
-        // Move focus to GlobalNodeRow (2nd row) and open .global flyout with →.
+        // Move focus past Outbound Mode (1st) and Subscriptions (2nd) to GlobalNodeRow (3rd) and open .global flyout with →.
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: controller.window))  // ↓ outboundMode
         #expect(controller.handleKey(try keyDown(keyCode: 125), in: controller.window))  // ↓ subscriptions
         #expect(controller.handleKey(try keyDown(keyCode: 125), in: controller.window))  // ↓ globalNode
         #expect(model.keyboard.focusedRowID == PanelRowID.globalNode)
@@ -510,7 +511,7 @@ struct MenuBarControllerTests {
         flyout.makeFirstResponder(searchEditor)
         try #require(flyout.firstResponder is NSTextView)
 
-        // Filter to JP-01, then ↓ and Return select it in GLOBAL.
+        // Filter to JP-01, then ↓ and Return select it in GLOBAL; Space triggers single-node test when not editing.
         model.memberQuery = "JP"
         #expect(controller.handleKey(try keyDown(keyCode: 125), in: flyout))  // ↓
         #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.node("JP-01"))
@@ -519,6 +520,14 @@ struct MenuBarControllerTests {
             await Task.yield()
         }
         #expect(client.selectCalls.last == MockMihomoClient.SelectCall(proxy: "JP-01", group: "GLOBAL"))
+
+        // Clear text editor first responder and verify Space triggers delay test on focused node.
+        flyout.makeFirstResponder(nil)
+        #expect(controller.handleKey(try keyDown(characters: " ", keyCode: 49), in: flyout))  // Space
+        while client.delayCalls.isEmpty {
+            await Task.yield()
+        }
+        #expect(client.delayCalls.last?.proxy == "JP-01")
 
         // Esc clears search query first, then closes the .global flyout, then closes the panel.
         #expect(controller.handleKey(try keyDown(keyCode: 53), in: flyout))

@@ -7,6 +7,7 @@ struct PanelSegmentedControl<Value: Hashable>: View {
     let options: [Value]
     @Binding var selection: Value
     let accessibilityLabel: Text
+    var isKeyboardFocused: Bool = false
     let label: (Value) -> Text
 
     @Namespace private var thumb
@@ -36,7 +37,7 @@ struct PanelSegmentedControl<Value: Hashable>: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(SegmentButtonStyle())
-                // PanelKeyboardNavigator owns panel keyboard focus; VoiceOver uses accessibilityAdjustableAction.
+                // PanelKeyboardNavigator owns panel keyboard focus; VoiceOver uses accessibilityRepresentation.
                 .focusable(false)
             }
         }
@@ -46,25 +47,24 @@ struct PanelSegmentedControl<Value: Hashable>: View {
             Color(nsColor: .tertiarySystemFill),
             in: .rect(cornerRadius: Radius.control, style: .continuous)
         )
+        .overlay {
+            FocusRingOverlay(
+                shape: RoundedRectangle(cornerRadius: Radius.control, style: .continuous),
+                isFocused: isKeyboardFocused
+            )
+        }
         .compositingGroup()
         .opacity(isEnabled ? 1 : 0.5)
         .animation(reduceMotion ? nil : Motion.expand, value: selection)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(label(selection))
-        .accessibilityAdjustableAction { direction in
-            guard isEnabled, let currentIndex = options.firstIndex(of: selection) else { return }
-            let nextIndex: Int =
-                switch direction {
-                case .increment:
-                    options.index(after: currentIndex)
-                case .decrement:
-                    options.index(before: currentIndex)
-                @unknown default:
-                    currentIndex
+        .accessibilityRepresentation {
+            Picker(selection: $selection) {
+                ForEach(options, id: \.self) { option in
+                    label(option).tag(option)
                 }
-            guard options.indices.contains(nextIndex) else { return }
-            selection = options[nextIndex]
+            } label: {
+                accessibilityLabel
+            }
+            .pickerStyle(.segmented)
         }
     }
 }

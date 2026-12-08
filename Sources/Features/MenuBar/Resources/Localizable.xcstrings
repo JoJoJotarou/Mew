@@ -179,16 +179,6 @@
         }
       }
     },
-    "Back" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "返回"
-          }
-        }
-      }
-    },
     "Back to Proxy Groups" : {
       "localizations" : {
         "zh-Hans" : {
@@ -279,6 +269,16 @@
         }
       }
     },
+    "Clear the node filter" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除节点筛选条件"
+          }
+        }
+      }
+    },
     "Cleared" : {
       "localizations" : {
         "zh-Hans" : {
@@ -359,16 +359,6 @@
         }
       }
     },
-    "Core Settings…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "内核设置…"
-          }
-        }
-      }
-    },
     "Core failed to start" : {
       "localizations" : {
         "zh-Hans" : {
@@ -419,12 +409,12 @@
         }
       }
     },
-    "DIRECT" : {
+    "Cycle sort order (%@)" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直连"
+            "value" : "切换排序方式（当前：%@）"
           }
         }
       }
@@ -455,6 +445,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载"
+          }
+        }
+      }
+    },
+    "Download the latest configuration for this subscription" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载该订阅的最新配置"
           }
         }
       }
@@ -577,16 +577,6 @@
         }
       }
     },
-    "Fallback" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "故障转移"
-          }
-        }
-      }
-    },
     "Global" : {
       "localizations" : {
         "zh-Hans" : {
@@ -667,6 +657,16 @@
         }
       }
     },
+    "Imports the subscription URL from the clipboard" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从剪贴板导入订阅链接"
+          }
+        }
+      }
+    },
     "Invalid port configuration" : {
       "localizations" : {
         "zh-Hans" : {
@@ -723,6 +723,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "管理订阅…"
+          }
+        }
+      }
+    },
+    "Measure this node’s response latency" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测量该节点的响应延迟"
           }
         }
       }
@@ -857,6 +867,16 @@
         }
       }
     },
+    "Open the main window to manage subscriptions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开主窗口以管理订阅"
+          }
+        }
+      }
+    },
     "Opens core maintenance actions" : {
       "localizations" : {
         "zh-Hans" : {
@@ -883,6 +903,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开该组的节点列表"
+          }
+        }
+      }
+    },
+    "Opens proxy groups" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开代理组列表"
           }
         }
       }
@@ -967,16 +997,6 @@
         }
       }
     },
-    "Proxy" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "代理"
-          }
-        }
-      }
-    },
     "Proxy Groups" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1003,16 +1023,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请退出占用该端口的应用，或在设置中更改端口。"
-          }
-        }
-      }
-    },
-    "REJECT" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拒绝"
           }
         }
       }
@@ -1087,6 +1097,16 @@
         }
       }
     },
+    "Return to the list of proxy groups" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回代理组列表"
+          }
+        }
+      }
+    },
     "Rule" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1143,6 +1163,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "查看全部异常"
+          }
+        }
+      }
+    },
+    "Show proxy groups and pick nodes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看代理组并切换节点"
           }
         }
       }

@@ -30,6 +30,8 @@ struct ControlsSection: View {
             controlRow(icon: "arrow.triangle.branch") {
                 Text("Outbound Mode", bundle: .module)
             } control: { label in
+                let isModeFocused =
+                    !model.keyboard.isFlyoutOpen && model.keyboard.mainFocusedRowID == PanelRowID.outboundMode
                 PanelSegmentedControl(
                     options: ProxyMode.allCases,
                     selection: Binding(
@@ -37,6 +39,7 @@ struct ControlsSection: View {
                         set: { model.selectMode($0) }
                     ),
                     accessibilityLabel: label,
+                    isKeyboardFocused: isModeFocused,
                     label: Self.modeLabel
                 )
                 .frame(width: Metrics.segmentedControlWidth)
@@ -73,6 +76,7 @@ struct ControlsSection: View {
                 .labelsHidden()
                 .focusable(false)
                 .disabled(true)
+                .opacity(0.5)
                 .accessibilityValue(Text("Unavailable", bundle: .module))
                 .accessibilityHint(Text(verbatim: reason))
         }
