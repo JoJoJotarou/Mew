@@ -230,13 +230,22 @@ private struct AddSubscriptionSheet: View {
                 }
                 .disabled(isAdding)
 
-                TextField(
-                    text: $name,
-                    prompt: Text("Derived from host if left blank", bundle: .module)
-                ) {
+                LabeledContent {
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField(text: $name) {
+                            Text("Name", bundle: .module)
+                        }
+                        .labelsHidden()
+                        .disabled(isAdding)
+
+                        Text("Leave blank to use the name from the subscription, or its domain.", bundle: .module)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } label: {
                     Text("Name", bundle: .module)
                 }
-                .disabled(isAdding)
             }
             .formStyle(.columns)
 

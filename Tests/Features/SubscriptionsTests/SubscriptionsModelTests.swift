@@ -157,6 +157,62 @@ struct SubscriptionsModelTests {
         #expect(activeChangeCount == 1)
     }
 
+    @Test func addNamePriorityUserThenServerThenFragmentThenHost() async {
+        // 1. User-entered name wins over server Content-Disposition and URL fragment.
+        let serverUpdater = MockSubscriptionUpdater { sub in
+            var next = sub
+            if next.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                next.name = "ServerAirport"
+            }
+            next.lastUpdated = Date(timeIntervalSince1970: 1_800_000_000)
+            return .success(next)
+        }
+        let (model1, store1, _, _) = makeModel(updater: serverUpdater)
+        model1.load()
+
+        #expect(await model1.add(urlString: "https://sub.example.com/sub#FragName", name: "  UserAirport  ") == nil)
+        #expect(store1.subscriptions.last?.name == "UserAirport")
+
+        // 2. Server Content-Disposition wins over URL #fragment when user name is blank.
+        #expect(await model1.add(urlString: "https://sub.example.com/sub#FragName", name: "  ") == nil)
+        #expect(store1.subscriptions.last?.name == "ServerAirport")
+
+        // 3. URL #fragment (decoded & trimmed) wins over URL host when server provides no name.
+        let noNameUpdater = MockSubscriptionUpdater()
+        let (model2, store2, _, _) = makeModel(updater: noNameUpdater)
+        model2.load()
+
+        #expect(await model2.add(urlString: "https://sub.example.com/sub#%E7%9A%AE%E5%8D%A1%E4%B8%98", name: "") == nil)
+        #expect(store2.subscriptions.last?.name == "皮卡丘")
+
+        // 4. Blank fragment falls back to URL host.
+        #expect(await model2.add(urlString: "https://fallback.example.com/sub#", name: "") == nil)
+        #expect(store2.subscriptions.last?.name == "fallback.example.com")
+    }
+
+    @Test func updatingExistingSubscriptionsPreservesNamesWhenUpdaterSuppliesOne() async {
+        let existingA = Subscription(name: "Custom A", url: URL(string: "https://a.example.com/sub")!)
+        let existingB = Subscription(name: "Custom B", url: URL(string: "https://b.example.com/sub")!)
+        let renamingUpdater = MockSubscriptionUpdater { sub in
+            var next = sub
+            next.name = "Upstream Overwrite"
+            next.lastUpdated = Date(timeIntervalSince1970: 1_800_000_000)
+            return .success(next)
+        }
+        let (model, store, _, _) = makeModel(
+            subscriptions: [existingA, existingB],
+            updater: renamingUpdater
+        )
+        model.load()
+
+        await model.update(id: existingA.id)
+        #expect(store.subscriptions.first(where: { $0.id == existingA.id })?.name == "Custom A")
+
+        await model.updateAll()
+        #expect(store.subscriptions.first(where: { $0.id == existingA.id })?.name == "Custom A")
+        #expect(store.subscriptions.first(where: { $0.id == existingB.id })?.name == "Custom B")
+    }
+
     @Test func addRejectsNonHTTPSAndFetchFailureWithoutSaving() async {
         let updater = MockSubscriptionUpdater { sub in
             var failed = sub

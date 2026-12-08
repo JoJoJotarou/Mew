@@ -220,7 +220,8 @@ struct SettingsModelTests {
             mode: .rule,
             overrides: []
         )
-        #expect(CoreStatusText.status(.running(standbyInfo)) == "Running (Port 7890) · Standby")
+        #expect(CoreStatusText.status(.running(standbyInfo)) == "Running")
+        #expect(CoreStatusText.profile(.standby) == "Standby")
 
         let subInfo = CoreRunningInfo(
             profile: .subscription(id: "sub-1", name: "Airport"),
@@ -228,103 +229,101 @@ struct SettingsModelTests {
             mode: .global,
             overrides: []
         )
-        #expect(CoreStatusText.status(.running(subInfo)) == "Running (Port 7891) · Airport")
+        #expect(CoreStatusText.status(.running(subInfo)) == "Running")
+        #expect(CoreStatusText.profile(.subscription(id: "sub-1", name: "Airport")) == "Airport")
 
+        let portInUse = CoreFailure.process(.portInUse(port: 7890, use: .mixed))
+        #expect(CoreStatusText.status(.failed(portInUse)) == "Error")
+        #expect(CoreStatusText.failure(portInUse) == "Mixed port 7890 is already in use by another app.")
         #expect(
-            CoreStatusText.status(.failed(.process(.portInUse(port: 7890, use: .mixed))))
-                == "Mixed port 7890 is already in use by another app.")
-        #expect(
-            CoreStatusText.status(.failed(.process(.portInUse(port: 9090, use: .controller))))
+            CoreStatusText.failure(.process(.portInUse(port: 9090, use: .controller)))
                 == "Controller port 9090 is already in use by another app.")
         #expect(
-            CoreStatusText.status(.failed(.process(.missing(.core, path: "/bin/mihomo"))))
+            CoreStatusText.failure(.process(.missing(.core, path: "/bin/mihomo")))
                 == "The bundled mihomo core is missing from the app.")
         #expect(
-            CoreStatusText.status(.failed(.process(.missing(.supervisor, path: "/bin/sup"))))
+            CoreStatusText.failure(.process(.missing(.supervisor, path: "/bin/sup")))
                 == "The bundled core supervisor is missing from the app.")
         #expect(
-            CoreStatusText.status(.failed(.process(.missing(.geoData, path: "/geo"))))
+            CoreStatusText.failure(.process(.missing(.geoData, path: "/geo")))
                 == "Bundled GEO data files are missing from the app.")
         #expect(
-            CoreStatusText.status(.failed(.process(.launchFailed("permission denied"))))
+            CoreStatusText.failure(.process(.launchFailed("permission denied")))
                 == "Core failed to launch: permission denied")
         #expect(
-            CoreStatusText.status(.failed(.process(.notReady(reason: "timeout", log: []))))
+            CoreStatusText.failure(.process(.notReady(reason: "timeout", log: [])))
                 == "Core did not become ready: timeout")
         #expect(
-            CoreStatusText.status(.failed(.process(.exitedDuringStart(status: 2, log: []))))
+            CoreStatusText.failure(.process(.exitedDuringStart(status: 2, log: [])))
                 == "Core exited unexpectedly during startup (status 2).")
         #expect(
-            CoreStatusText.status(.failed(.process(.cancelled)))
+            CoreStatusText.failure(.process(.cancelled))
                 == "Core startup was cancelled.")
 
         #expect(
-            CoreStatusText.status(.failed(.samePort(7890)))
+            CoreStatusText.failure(.samePort(7890))
                 == "Mixed and controller ports cannot both be 7890.")
         #expect(
-            CoreStatusText.status(.failed(.invalidPort(0, use: .mixed)))
+            CoreStatusText.failure(.invalidPort(0, use: .mixed))
                 == "Mixed port 0 is invalid. Choose a port from 1 to 65535.")
         #expect(
-            CoreStatusText.status(.failed(.invalidPort(0, use: .controller)))
+            CoreStatusText.failure(.invalidPort(0, use: .controller))
                 == "Controller port 0 is invalid. Choose a port from 1 to 65535.")
         #expect(
-            CoreStatusText.status(.failed(.verificationFailed("mismatch")))
+            CoreStatusText.failure(.verificationFailed("mismatch"))
                 == "Core configuration check failed: mismatch")
         #expect(
-            CoreStatusText.status(
-                .failed(.profileReadFailed(.unreadable(path: "profiles/a/subscription.yaml", problem: "missing"))))
+            CoreStatusText.failure(
+                .profileReadFailed(.unreadable(path: "profiles/a/subscription.yaml", problem: "missing")))
                 == "Profile data could not be read (profiles/a/subscription.yaml): missing")
         #expect(
-            CoreStatusText.status(
-                .failed(.profileReadFailed(.corrupt(path: "subscriptions.json", problem: "bad json"))))
+            CoreStatusText.failure(.profileReadFailed(.corrupt(path: "subscriptions.json", problem: "bad json")))
                 == "Profile data is damaged (subscriptions.json): bad json")
         #expect(
-            CoreStatusText.status(.failed(.profileReadFailed(.invalidID("../bad"))))
+            CoreStatusText.failure(.profileReadFailed(.invalidID("../bad")))
                 == "Profile ID \"../bad\" is invalid.")
         #expect(
-            CoreStatusText.status(.failed(.profileReadFailed(.duplicateID("dup"))))
+            CoreStatusText.failure(.profileReadFailed(.duplicateID("dup")))
                 == "Two subscriptions share the ID \"dup\".")
         #expect(
-            CoreStatusText.status(
-                .failed(.profileReadFailed(.unwritable(path: "subscriptions.json", problem: "denied"))))
+            CoreStatusText.failure(.profileReadFailed(.unwritable(path: "subscriptions.json", problem: "denied")))
                 == "Profile data could not be saved (subscriptions.json): denied")
 
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.notYAML(problem: "bad syntax", line: 3))))
+            CoreStatusText.failure(.compositionFailed(.notYAML(problem: "bad syntax", line: 3)))
                 == "Profile YAML is invalid on line 3: bad syntax")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.notYAML(problem: "bad syntax", line: nil))))
+            CoreStatusText.failure(.compositionFailed(.notYAML(problem: "bad syntax", line: nil)))
                 == "Profile YAML is invalid: bad syntax")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.rootNotMapping)))
+            CoreStatusText.failure(.compositionFailed(.rootNotMapping))
                 == "Profile configuration must be a YAML mapping.")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.duplicateKey(path: ["rules"], line: 5))))
+            CoreStatusText.failure(.compositionFailed(.duplicateKey(path: ["rules"], line: 5)))
                 == "Profile configuration has a duplicate key at rules (line 5).")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.duplicateKey(path: ["rules"], line: nil))))
+            CoreStatusText.failure(.compositionFailed(.duplicateKey(path: ["rules"], line: nil)))
                 == "Profile configuration has a duplicate key at rules.")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.nonStringKey(path: ["a", "b"]))))
+            CoreStatusText.failure(.compositionFailed(.nonStringKey(path: ["a", "b"])))
                 == "Profile configuration has a non-string key at a.b.")
         #expect(
-            CoreStatusText.status(
-                .failed(.compositionFailed(.fileProvider(section: "proxy-providers", name: "local"))))
+            CoreStatusText.failure(.compositionFailed(.fileProvider(section: "proxy-providers", name: "local")))
                 == "Profile uses an unsupported local file provider (proxy-providers: local).")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.invalidProfileID("../bad"))))
+            CoreStatusText.failure(.compositionFailed(.invalidProfileID("../bad")))
                 == "Profile ID \"../bad\" is invalid.")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.unserializable(problem: "invalid"))))
+            CoreStatusText.failure(.compositionFailed(.unserializable(problem: "invalid")))
                 == "Profile configuration could not be serialized: invalid")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.tooLarge(limit: 50000))))
+            CoreStatusText.failure(.compositionFailed(.tooLarge(limit: 50000)))
                 == "Profile configuration exceeds the 50000-node limit.")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.invalidMerge(path: ["proxies"]))))
+            CoreStatusText.failure(.compositionFailed(.invalidMerge(path: ["proxies"])))
                 == "Profile configuration has an invalid YAML merge at proxies.")
         #expect(
-            CoreStatusText.status(.failed(.compositionFailed(.unsupportedTag(path: ["dns"]))))
+            CoreStatusText.failure(.compositionFailed(.unsupportedTag(path: ["dns"])))
                 == "Profile configuration has an unsupported YAML tag at dns.")
 
         #expect(

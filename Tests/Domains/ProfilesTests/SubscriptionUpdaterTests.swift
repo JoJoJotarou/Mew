@@ -183,4 +183,23 @@ struct SubscriptionUpdaterTests {
         #expect(recovered.consecutiveFailures == 0)
         #expect(recovered.lastUpdated == epoch)
     }
+
+    @Test func populatesNameFromContentDispositionOnlyWhenBlank() async throws {
+        sandbox.server.reply(
+            "/sub",
+            .response(
+                status: 200,
+                headers: [
+                    "Content-Disposition": "attachment; filename*=UTF-8''%E7%9A%AE%E5%8D%A1%E4%B8%98%E4%BA%91.yaml"
+                ],
+                body: profile))
+
+        let blankSub = Subscription(name: "  ", url: sandbox.server.url("/sub"))
+        let populated = try await sandbox.updater().update(blankSub)
+        #expect(populated.name == "皮卡丘云")
+
+        let namedSub = Subscription(name: "My Custom Name", url: sandbox.server.url("/sub"))
+        let preserved = try await sandbox.updater().update(namedSub)
+        #expect(preserved.name == "My Custom Name")
+    }
 }
