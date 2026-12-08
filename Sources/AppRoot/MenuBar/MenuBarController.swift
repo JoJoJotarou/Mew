@@ -519,11 +519,32 @@ public final class MenuBarController: NSObject {
             return true
         }
 
-        if window?.firstResponder is NSTextView {
-            return false
+        let relevantModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+        if relevantModifiers == .command,
+            event.charactersIgnoringModifiers?.lowercased() == "f",
+            model.requestSearchFocus()
+        {
+            return true
         }
 
-        let relevantModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if window?.firstResponder is NSTextView {
+            guard model.showsActiveNodeSearch, relevantModifiers.isEmpty else {
+                return false
+            }
+            switch event.keyCode {
+            case 126:  // Up arrow
+                return model.moveFocusUp()
+            case 125:  // Down arrow
+                return model.moveFocusDown()
+            case 36, 76:  // Return, Keypad Enter
+                guard model.keyboard.flyoutFocusedRowID != nil else { return false }
+                return model.activateFocusedRow()
+            default:
+                return false
+            }
+        }
+
         guard relevantModifiers.isEmpty else { return false }
 
         switch event.keyCode {

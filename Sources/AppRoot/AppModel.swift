@@ -13,6 +13,7 @@ import SubscriptionsFeature
 @Observable
 public final class AppModel {
     public let core: CoreController
+    public let session: CoreSession
     public let settings: SettingsModel
     public let subscriptions: SubscriptionsModel
     public let menuBar: MenuBarModel
@@ -24,12 +25,15 @@ public final class AppModel {
     @ObservationIgnored private var isStopping = false
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
+    @ObservationIgnored private weak var attachedClientObject: AnyObject?
 
     public init(services: AppServices) {
         let core = CoreController(process: services.coreProcess)
+        let session = CoreSession(clock: services.platform.clock)
         let callbacks = CallbackBox()
         self.services = services
         self.core = core
+        self.session = session
         self.settings = SettingsModel(
             platform: services.platform,
             coreState: { [weak core] in core?.state ?? .stopped },
@@ -48,6 +52,8 @@ public final class AppModel {
             preferences[.outboundMode] = mode.rawValue
         }
         self.menuBar = MenuBarModel(
+            session: session,
+            preferences: preferences,
             coreState: { [weak core] in core?.state ?? .stopped },
             outboundMode: {
                 Self.savedOutboundMode(from: preferences)
@@ -62,6 +68,7 @@ public final class AppModel {
         callbacks.selectMode = { [weak self] mode in
             await self?.setOutboundMode(mode)
         }
+        observeCoreSession()
     }
 
     /// Registers window-opening actions from the SwiftUI `App` scene before any window or panel appears.
@@ -127,12 +134,14 @@ public final class AppModel {
                 Log.app.error("reading active subscription failed: \(String(describing: error), privacy: .private)")
                 guard !Task.isCancelled else { return }
                 await core.fail(with: .profileReadFailed(error))
+                syncCoreSession()
                 return
             }
         }
 
         guard !Task.isCancelled else { return }
         await core.apply(profile: profile, settings: coreSettings)
+        syncCoreSession()
     }
 
     /// Switches the running core's outbound mode via `PATCH /configs`; persistence is
@@ -148,7 +157,7 @@ public final class AppModel {
         }
     }
 
-    /// Cancels any scheduled core reload and stops the running core cleanly.
+    /// Cancels any scheduled core reload, detaches `CoreSession`, and stops the running core cleanly.
     public func stop() async {
         isStopping = true
         reloadGeneration &+= 1
@@ -156,7 +165,39 @@ public final class AppModel {
         reloadTask = nil
         task?.cancel()
         await task?.value
+        attachedClientObject = nil
+        session.detach()
         await core.stop()
+    }
+
+    private func observeCoreSession() {
+        withObservationTracking {
+            syncCoreSession()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.observeCoreSession()
+            }
+        }
+    }
+
+    private func syncCoreSession() {
+        let state = core.state
+        let client = core.client
+        guard !isStopping, case .running = state, let client else {
+            attachedClientObject = nil
+            if session.isAttached {
+                session.detach()
+            }
+            return
+        }
+
+        let isClassClient = type(of: client) is AnyClass
+        let clientObject = isClassClient ? (client as AnyObject) : nil
+        let isNewClient = isClassClient && clientObject !== attachedClientObject
+        if !session.isAttached || isNewClient {
+            attachedClientObject = clientObject
+            session.attach(client: client, streams: core.streams)
+        }
     }
 
     private static func savedOutboundMode(from preferences: any PreferencesStore) -> ProxyMode {

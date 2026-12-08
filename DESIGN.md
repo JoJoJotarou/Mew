@@ -242,7 +242,7 @@ Use the terms mihomo and its established clients use.
 | Control rows | System Proxy (switch), TUN Mode (switch), then Outbound Mode (segmented control Rule / Global / Direct, exposed to VoiceOver as one picker); icon, label, control; they never highlight on hover, because they are settings, not actions. Turning TUN on without the helper approved opens System Settings and the switch stays off |
 | Subscription row | Icon, fixed label "Subscription", then the current subscription's name · usage and ›. Opens a flyout; status shows as a badge |
 | Proxy Groups row | Opens a flyout of groups; a group pushes its node list in place inside that flyout |
-| Group row | Type badge at the gutter, name … state (truncates first), delay, ›. The state is the current pick; "Follows <group>" when the pick is another group; "A → B → C" for a relay; nothing, and no delay, for load balance |
+| Group row | Type badge at the gutter, name … state (truncates first), delay, ›. The state is the current pick (shown directly, including when the pick is another group); nothing, and no delay, for load balance |
 | Group's node list header | ‹ back; the name (13 medium) then the type word and, while search is hidden, the member count (12 secondary, as "Selector · 6"); glyph actions: unpin (pinned groups only), sort order, test all. Below it a search row whose placeholder carries the count, hidden below a member count set in Settings (default 10) |
 | Global node list header | One row: search, sort order, test all; no back and no title, because it is the top level |
 | Node row | One line: name, delay. The current pick has a 3 × 14 pt accent bar inside the row's highlight, centered between the highlight's edge and the name. Protocol and UDP show in the tooltip |

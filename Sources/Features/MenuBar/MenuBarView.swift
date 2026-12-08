@@ -1,5 +1,6 @@
 import AppKit
 import DesignSystem
+import Profiles
 import Runtime
 import SwiftUI
 
@@ -91,12 +92,10 @@ public struct MenuBarView: View {
                 icon: "rectangle.stack",
                 title: Text("Subscriptions", bundle: .module)
             )
-            flyoutRow(
-                id: PanelRowID.groups,
-                flyout: .groups(selectedGroup: nil),
-                icon: "square.grid.2x2",
-                title: Text("Proxy Groups", bundle: .module)
-            )
+            // M2-08 will swap in GlobalNodeRow when outboundMode == .global.
+            if model.outboundMode != .direct {
+                ProxyGroupsRow(model: model)
+            }
             flyoutRow(
                 id: PanelRowID.core,
                 flyout: .core,

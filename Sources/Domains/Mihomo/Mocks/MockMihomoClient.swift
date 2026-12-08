@@ -44,6 +44,8 @@
         public typealias ProxiesHandler = @Sendable () async -> Result<ProxySnapshot, MihomoError>
         public typealias SelectHandler =
             @Sendable (_ proxy: String, _ group: String) async -> Result<Void, MihomoError>
+        public typealias UnpinHandler =
+            @Sendable (_ group: String) async -> Result<Void, MihomoError>
         public typealias DelayHandler =
             @Sendable (_ proxy: String, _ url: String, _ timeout: Duration) async -> Result<ProxyDelay, MihomoError>
         public typealias GroupDelayHandler =
@@ -62,6 +64,8 @@
             var proxiesCallCount = 0
             var selectHandler: SelectHandler?
             var selectCalls: [SelectCall] = []
+            var unpinHandler: UnpinHandler?
+            var unpinCalls: [String] = []
             var delayResult: ProxyDelay
             var delayHandler: DelayHandler?
             var delayCalls: [DelayCall] = []
@@ -92,6 +96,7 @@
             versionHandler: VersionHandler? = nil,
             proxiesHandler: ProxiesHandler? = nil,
             selectHandler: SelectHandler? = nil,
+            unpinHandler: UnpinHandler? = nil,
             delayHandler: DelayHandler? = nil,
             groupDelayHandler: GroupDelayHandler? = nil
         ) {
@@ -105,6 +110,7 @@
                     proxies: proxies,
                     proxiesHandler: proxiesHandler,
                     selectHandler: selectHandler,
+                    unpinHandler: unpinHandler,
                     delayResult: delayResult,
                     delayHandler: delayHandler,
                     groupDelayResult: groupDelayResult,
@@ -126,6 +132,10 @@
 
         public var selectCalls: [SelectCall] {
             state.withLock { $0.selectCalls }
+        }
+
+        public var unpinCalls: [String] {
+            state.withLock { $0.unpinCalls }
         }
 
         public var delayCalls: [DelayCall] {
@@ -179,6 +189,11 @@
             set { state.withLock { $0.selectHandler = newValue } }
         }
 
+        public var unpinHandler: UnpinHandler? {
+            get { state.withLock { $0.unpinHandler } }
+            set { state.withLock { $0.unpinHandler = newValue } }
+        }
+
         public var delayResult: ProxyDelay {
             get { state.withLock { $0.delayResult } }
             set { state.withLock { $0.delayResult = newValue } }
@@ -216,6 +231,17 @@
             }
             if let handler {
                 try await handler(proxy, group).get()
+            }
+        }
+
+        public func unpin(group: String) async throws(MihomoError) {
+            if Task.isCancelled { throw .cancelled }
+            let handler = state.withLock { state in
+                state.unpinCalls.append(group)
+                return state.unpinHandler
+            }
+            if let handler {
+                try await handler(group).get()
             }
         }
 

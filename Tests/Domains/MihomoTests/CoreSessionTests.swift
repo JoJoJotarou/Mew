@@ -643,6 +643,61 @@ struct CoreSessionTests {
         #expect(groupDelay == ["node-a": 42, "node-b": 99])
     }
 
+    @Test func unpinClearsFixedSelectionAndCancelsOnDetach() async throws {
+        let clock = TestClock()
+        let streams = MockMihomoStreams()
+
+        let pinnedSnapshot = ProxySnapshot(proxies: [
+            "Auto": ProxyNode(
+                name: "Auto", type: "URLTest", history: [], now: "node-b", all: ["node-a", "node-b"], fixed: "node-b"),
+            "node-a": makeProxy(name: "node-a"),
+            "node-b": makeProxy(name: "node-b"),
+        ])
+        let unpinnedSnapshot = ProxySnapshot(proxies: [
+            "Auto": ProxyNode(
+                name: "Auto", type: "URLTest", history: [], now: "node-a", all: ["node-a", "node-b"], fixed: nil),
+            "node-a": makeProxy(name: "node-a"),
+            "node-b": makeProxy(name: "node-b"),
+        ])
+
+        let client = MockMihomoClient(proxies: pinnedSnapshot)
+        client.unpinHandler = { _ in
+            client.proxiesResult = unpinnedSnapshot
+            return .success(())
+        }
+
+        let session = CoreSession(clock: clock)
+        defer { session.detach() }
+        session.attach(client: client, streams: streams)
+        await waitUntil(session) { $0.proxies == pinnedSnapshot }
+        #expect(session.nodesByName["Auto"]?.fixed == "node-b")
+
+        try await session.unpin(group: "Auto")
+        #expect(client.unpinCalls == ["Auto"])
+        #expect(session.nodesByName["Auto"]?.fixed == nil)
+        #expect(session.nodesByName["Auto"]?.now == "node-a")
+
+        // Detaching while unpin is in flight throws .cancelled.
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<Void, MihomoError>, Never>?>(initialState: nil)
+        let (entered, enteredCont) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        client.unpinHandler = { _ in
+            await withCheckedContinuation { continuation in
+                gate.withLock { $0 = continuation }
+                enteredCont.yield()
+            }
+        }
+        let unpinTask = Task {
+            try await session.unpin(group: "Auto")
+        }
+        var iter = entered.makeAsyncIterator()
+        _ = await iter.next()
+        session.detach()
+        gate.withLock { $0.take() }?.resume(returning: .success(()))
+        await #expect(throws: MihomoError.cancelled) {
+            try await unpinTask.value
+        }
+    }
+
     @Test func proxyGroupsSortAlphabeticallyWithoutGlobal() async {
         let clock = TestClock()
         let streams = MockMihomoStreams()

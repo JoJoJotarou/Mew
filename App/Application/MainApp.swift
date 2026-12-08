@@ -63,7 +63,8 @@ private func makeServices() -> AppServices {
         platform: PlatformServices(
             updater: LiveUpdaterService(),
             preferences: LivePreferencesStore(),
-            appearance: LiveAppearanceService()
+            appearance: LiveAppearanceService(),
+            clock: LiveClock()
         ),
         subscriptionStore: profileStore,
         subscriptionUpdater: SubscriptionUpdater(store: profileStore, userAgent: "Mew/\(appVersion) clash.meta"),

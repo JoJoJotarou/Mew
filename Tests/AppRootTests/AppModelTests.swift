@@ -575,6 +575,53 @@ struct AppModelTests {
         #expect(info.mode == .global)
     }
 
+    @Test func coreSessionAttachesOnRunningRefreshesOnPanelOpenAndDetachesOnStop() async throws {
+        let snapshot = ProxySnapshot(proxies: [
+            "GLOBAL": ProxyNode(
+                name: "GLOBAL", type: "Selector", history: [], now: "Proxy", all: ["Proxy", "DIRECT"], fixed: nil),
+            "Proxy": ProxyNode(
+                name: "Proxy", type: "Selector", history: [], now: "HK-01", all: ["HK-01", "DIRECT"], fixed: nil),
+            "HK-01": ProxyNode(
+                name: "HK-01", type: "Shadowsocks", history: [DelayPoint(time: "t1", delay: 42)], now: nil, all: nil,
+                fixed: nil, udp: true),
+            "DIRECT": ProxyNode(
+                name: "DIRECT", type: "Direct", history: [], now: nil, all: nil, fixed: nil, udp: true),
+        ])
+        let client = MockMihomoClient(proxies: snapshot)
+        let process = MockCoreProcess(defaultClient: client)
+        let model = AppModel(services: .mock(coreProcess: process))
+
+        #expect(!model.session.isAttached)
+        #expect(model.menuBar.proxyGroups.isEmpty)
+
+        await model.reloadCore()
+        #expect(model.session.isAttached)
+        while model.session.proxies == nil {
+            await Task.yield()
+        }
+        #expect(model.menuBar.proxyGroups.map(\.name) == ["Proxy"])
+        let initialCalls = client.proxiesCallCount
+        #expect(initialCalls >= 1)
+
+        // Switching outbound mode keeps the same CoreSession attached instead of detaching.
+        await model.setOutboundMode(.direct)
+        #expect(model.session.isAttached)
+        #expect(model.session.proxies == snapshot)
+
+        // Opening the panel refreshes proxies when running.
+        model.menuBar.panelDidOpen()
+        while client.proxiesCallCount == initialCalls {
+            await Task.yield()
+        }
+        #expect(client.proxiesCallCount == initialCalls + 1)
+
+        // Stopping detaches CoreSession and clears live proxies.
+        await model.stop()
+        #expect(!model.session.isAttached)
+        #expect(model.session.proxies == nil)
+        #expect(model.menuBar.proxyGroups.isEmpty)
+    }
+
     private func waitUntil(
         _ controller: CoreController,
         matches predicate: (CoreState) -> Bool

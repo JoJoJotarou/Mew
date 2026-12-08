@@ -2,7 +2,9 @@ import AppKit
 import DesignSystem
 import KeyboardShortcuts
 import MenuBarFeature
+import Mihomo
 import Observation
+import Platform
 import Profiles
 import Runtime
 import SettingsFeature
@@ -163,10 +165,10 @@ struct MenuBarControllerTests {
         #expect(groupsWindow.contentView != nil)
 
         // Pushing into a group keeps the exact same `.groups` window.
-        model.pushGroup(PanelRowID.groupDefault)
+        model.pushGroup("Proxy")
         settle(controller.window, groupsWindow)
         #expect(controller.flyoutWindow === groupsWindow)
-        #expect(model.activeFlyout == .groups(selectedGroup: PanelRowID.groupDefault))
+        #expect(model.activeFlyout == .groups(selectedGroup: "Proxy"))
 
         // Esc steps back inside the same window, then closes the flyout, then closes the panel.
         controller.escape()
@@ -373,6 +375,70 @@ struct MenuBarControllerTests {
             }
             mutation()
         }
+    }
+
+    @Test func keyboardOnlyFilterAndSelectWorksInGroupsNodeSearch() async throws {
+        let memberNames = (1...10).map { String(format: "HK-%02d", $0) }
+        var proxies: [String: ProxyNode] = [
+            "GLOBAL": ProxyNode(
+                name: "GLOBAL", type: "Selector", history: [], now: "Proxy", all: ["Proxy"], fixed: nil),
+            "Proxy": ProxyNode(
+                name: "Proxy", type: "Selector", history: [], now: "HK-01", all: memberNames, fixed: nil),
+        ]
+        for name in memberNames {
+            proxies[name] = ProxyNode(name: name, type: "Shadowsocks", history: [], now: nil, all: nil, fixed: nil)
+        }
+        let client = MockMihomoClient(proxies: ProxySnapshot(proxies: proxies))
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: client, streams: MockMihomoStreams())
+        while session.proxies == nil {
+            await Task.yield()
+        }
+        let runningInfo = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: []
+        )
+        let model = MenuBarModel(session: session, coreState: { .running(runningInfo) })
+        let (controller, _) = openController(model)
+
+        model.openFlyout(.groups(selectedGroup: "Proxy"), anchorOffset: 100)
+        let flyout = try #require(controller.flyoutWindow)
+        #expect(model.showsActiveNodeSearch)
+
+        // ⌘F requests focus in the active node search field.
+        #expect(model.searchFocusRequestID == 0)
+        #expect(controller.handleKey(try keyDown(characters: "f", modifiers: .command, keyCode: 3), in: flyout))
+        #expect(model.searchFocusRequestID == 1)
+
+        // Simulate the search field's NSTextView field editor holding first responder.
+        let searchEditor = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        flyout.contentView?.addSubview(searchEditor)
+        flyout.makeFirstResponder(searchEditor)
+        try #require(flyout.firstResponder is NSTextView)
+
+        // Typing and ← cursor movement still go to the text field.
+        #expect(!controller.handleKey(try keyDown(characters: "0", keyCode: 29), in: flyout))
+        #expect(!controller.handleKey(try keyDown(keyCode: 123), in: flyout))  // ←
+
+        // Filter to a single node, then ↓ and Return select it without leaving the keyboard.
+        model.memberQuery = "05"
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: flyout))  // ↓
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.node("HK-05"))
+        #expect(controller.handleKey(try keyDown(keyCode: 36), in: flyout))  // Return
+        while client.selectCalls.isEmpty {
+            await Task.yield()
+        }
+        #expect(client.selectCalls.last?.proxy == "HK-05")
+        #expect(client.selectCalls.last?.group == "Proxy")
+
+        // Esc clears search query first, then pops back to groups.
+        #expect(controller.handleKey(try keyDown(keyCode: 53), in: flyout))
+        #expect(model.memberQuery.isEmpty)
+        #expect(model.activeFlyout == .groups(selectedGroup: "Proxy"))
+        #expect(controller.handleKey(try keyDown(keyCode: 53), in: flyout))
+        #expect(model.activeFlyout == .groups(selectedGroup: nil))
     }
 
     private func keyDown(

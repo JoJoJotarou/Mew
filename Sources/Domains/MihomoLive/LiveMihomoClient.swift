@@ -37,6 +37,10 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
         _ = try await send("PUT", ["proxies", group], body: ["name": proxy])
     }
 
+    public func unpin(group: String) async throws(MihomoError) {
+        _ = try await send("DELETE", ["proxies", group])
+    }
+
     public func configs() async throws(MihomoError) -> CoreConfigs {
         try decode(CoreConfigs.self, from: await send("GET", ["configs"]), endpoint: "GET /configs")
     }

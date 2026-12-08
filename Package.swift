@@ -211,6 +211,8 @@ let package = Package(
         .target(
             name: "MenuBarFeature",
             dependencies: [
+                "Mihomo",
+                "Platform",
                 "Profiles",
                 "Runtime",
                 "DesignSystem",
@@ -225,6 +227,8 @@ let package = Package(
             dependencies: [
                 "MenuBarFeature",
                 "RenderSupport",
+                "Mihomo",
+                "Platform",
                 "Profiles",
                 "Runtime",
                 "DesignSystem",

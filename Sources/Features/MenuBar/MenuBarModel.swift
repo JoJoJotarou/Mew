@@ -1,6 +1,9 @@
 import DesignSystem
 import Foundation
+import Mihomo
+import OSLog
 import Observation
+import Platform
 import Profiles
 import Runtime
 
@@ -36,7 +39,7 @@ public enum Flyout: Equatable, Hashable, Sendable {
     }
 }
 
-/// Stable identifiers for keyboard-navigable rows in the main panel and shell flyouts.
+/// Stable identifiers for keyboard-navigable rows in the main panel and flyouts.
 public enum PanelRowID {
     public static let subscriptions = "main.subscriptions"
     public static let groups = "main.groups"
@@ -47,25 +50,38 @@ public enum PanelRowID {
     public static let subscriptionActive = "flyout.subscriptions.active"
     public static let subscriptionManage = "flyout.subscriptions.manage"
 
-    public static let groupDefault = "flyout.groups.default"
-    public static let groupFallback = "flyout.groups.fallback"
-
-    public static let nodeDirect = "flyout.groups.node.direct"
-    public static let nodeReject = "flyout.groups.node.reject"
+    public static let groupPrefix = "flyout.groups.group."
+    public static let nodePrefix = "flyout.groups.node."
 
     public static let coreCloseConnections = "flyout.core.closeConnections"
     public static let coreRestart = "flyout.core.restart"
     public static let coreSettings = "flyout.core.settings"
+
+    public static func group(_ name: String) -> String { groupPrefix + name }
+    public static func node(_ name: String) -> String { nodePrefix + name }
 }
 
-/// Coordinates the menu bar panel's open state, active flyout, keyboard navigation, and
-/// action callbacks backed by real `CoreState`.
+/// Coordinates the menu bar panel's open state, active flyout, keyboard navigation,
+/// proxy group/node interaction via `CoreSession`, and action callbacks backed by `CoreState`.
 @Observable
 public final class MenuBarModel {
+    private struct RecordedLatency: Equatable {
+        let latency: ProxyLatency
+        let baselineHistory: [DelayPoint]
+    }
+
     public private(set) var isPanelOpen = false
     public private(set) var activeFlyout: Flyout? {
         didSet {
             guard activeFlyout != oldValue else { return }
+            memberQuery = ""
+            if case .groups(let oldGroup) = oldValue, oldGroup != nil {
+                let staysOnSameGroup =
+                    if case .groups(let newGroup) = activeFlyout { newGroup == oldGroup } else { false }
+                if !staysOnSameGroup {
+                    cancelRunningDelayTests()
+                }
+            }
             syncKeyboardFlyoutState(focusFirst: pendingKeyboardFocusFirst)
             pendingKeyboardFocusFirst = false
             onFlyoutChange?()
@@ -81,8 +97,41 @@ public final class MenuBarModel {
     /// Optimistic outbound mode shown while an in-flight mode switch is pending.
     public private(set) var pendingOutboundMode: ProxyMode?
 
+    /// Live filter text inside a pushed group's node list.
+    public var memberQuery = ""
+
+    /// Monotonic counter incremented when keyboard navigation requests focus in the active node search field.
+    public private(set) var searchFocusRequestID: UInt64 = 0
+
+    /// Whether the currently visible flyout shows the node search field.
+    public var showsActiveNodeSearch: Bool {
+        guard case .groups(selectedGroup: .some(let groupName)) = activeFlyout else {
+            return false
+        }
+        return showsSearch(inGroup: groupName)
+    }
+
+    /// Requests keyboard focus in the active node list's search field (`⌘F`).
+    @discardableResult
+    public func requestSearchFocus() -> Bool {
+        guard showsActiveNodeSearch else { return false }
+        searchFocusRequestID &+= 1
+        return true
+    }
+
+    /// Nodes currently running an individual or Test All delay measurement.
+    public private(set) var testingNodes: Set<String> = []
+
+    /// Whether a Test All run is currently executing.
+    public private(set) var isTestingAll = false
+
+    @ObservationIgnored private let session: CoreSession?
+    @ObservationIgnored private let preferences: (any PreferencesStore)?
     @ObservationIgnored private let coreStateProvider: @MainActor () -> CoreState
     @ObservationIgnored private let preferredModeProvider: @MainActor () -> ProxyMode
+    @ObservationIgnored private let delayTestURL: String
+    @ObservationIgnored private let delayTestTimeout: Duration
+    @ObservationIgnored private let maxDelayTestConcurrency: Int
     @ObservationIgnored public var onSelectMode: (@MainActor (ProxyMode) async -> Void)?
     @ObservationIgnored public var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored public var onOpenSettings: (@MainActor () -> Void)?
@@ -94,11 +143,25 @@ public final class MenuBarModel {
     @ObservationIgnored package var onFlyoutChange: (@MainActor () -> Void)?
     @ObservationIgnored package var onDismissRequested: (@MainActor () -> Void)?
 
+    private var fallbackNodeOrder: NodeOrder = .subscription
+    private var testedLatencies: [String: RecordedLatency] = [:]
+    private var latenciesBeforeTests: [String: ProxyLatency]?
+
     @ObservationIgnored private var flyoutClosedByClick: Flyout?
     @ObservationIgnored private var rowAnchors: [String: CGFloat] = [:]
     @ObservationIgnored private var pendingKeyboardFocusFirst = false
     @ObservationIgnored private var modeRequestTask: Task<Void, Never>?
     @ObservationIgnored private var modeRequestGeneration: UInt64 = 0
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var actionTask: Task<Void, Never>?
+    @ObservationIgnored private var testAllTask: Task<Void, Never>?
+    @ObservationIgnored private var testAllGeneration: UInt64 = 0
+    @ObservationIgnored private var singleTestTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var singleTestGenerations: [String: UInt64] = [:]
+
+    public static let defaultDelayTestURL = "https://www.gstatic.com/generate_204"
+    public static let defaultDelayTestTimeout: Duration = .seconds(5)
+    public static let defaultMaxDelayTestConcurrency = 6
 
     public var systemProxyUnavailableReason: String {
         String(
@@ -115,22 +178,35 @@ public final class MenuBarModel {
     }
 
     public init(
+        session: CoreSession? = nil,
+        preferences: (any PreferencesStore)? = nil,
         coreState: @escaping @MainActor () -> CoreState = { .stopped },
         outboundMode: @escaping @MainActor () -> ProxyMode = { .rule },
+        delayTestURL: String = MenuBarModel.defaultDelayTestURL,
+        delayTestTimeout: Duration = MenuBarModel.defaultDelayTestTimeout,
+        maxDelayTestConcurrency: Int = MenuBarModel.defaultMaxDelayTestConcurrency,
         onSelectMode: (@MainActor (ProxyMode) async -> Void)? = nil,
         onOpenMainWindow: (@MainActor () -> Void)? = nil,
         onOpenSettings: (@MainActor () -> Void)? = nil,
         onQuit: (@MainActor () -> Void)? = nil,
         onPanelOpenChange: (@MainActor (Bool) -> Void)? = nil
     ) {
+        self.session = session
+        self.preferences = preferences
         self.coreStateProvider = coreState
         self.preferredModeProvider = outboundMode
+        self.delayTestURL = delayTestURL
+        self.delayTestTimeout = delayTestTimeout
+        self.maxDelayTestConcurrency = max(1, maxDelayTestConcurrency)
         self.onSelectMode = onSelectMode
         self.onOpenMainWindow = onOpenMainWindow
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
         self.onPanelOpenChange = onPanelOpenChange
-        keyboard.setMainRows(Self.mainPanelRows)
+        keyboard.setMainRows(currentMainPanelRows())
+        if session != nil {
+            observeSessionState()
+        }
     }
 
     /// Live state of the managed mihomo core.
@@ -157,6 +233,9 @@ public final class MenuBarModel {
     /// back to the live core mode if the request fails or leaves the core unchanged.
     public func selectMode(_ mode: ProxyMode) {
         guard isCoreRunning, mode != outboundMode else { return }
+        if mode == .direct, activeFlyout?.kind == .groups {
+            activeFlyout = nil
+        }
         pendingOutboundMode = mode
         modeRequestGeneration &+= 1
         let myGeneration = modeRequestGeneration
@@ -181,21 +260,373 @@ public final class MenuBarModel {
         }
     }
 
+    // MARK: Preferences
+
+    /// Persisted node sort order below the hairline in a group's node list.
+    public var nodeOrder: NodeOrder {
+        get { preferences?[.nodeOrder] ?? fallbackNodeOrder }
+        set {
+            if let preferences {
+                preferences[.nodeOrder] = newValue
+            } else {
+                fallbackNodeOrder = newValue
+            }
+        }
+    }
+
+    /// Member count threshold at or above which the search field is shown in a group's node list.
+    public var nodeSearchThreshold: Int {
+        max(0, preferences?[.nodeSearchThreshold] ?? PreferenceKey<Int>.nodeSearchThreshold.defaultValue)
+    }
+
+    /// Cycles the node sort order (`subscription` -> `latency` -> `name`).
+    public func cycleNodeOrder() {
+        nodeOrder = nodeOrder.next
+    }
+
+    // MARK: Proxy groups & nodes
+
+    /// Ordered proxy groups from `CoreSession` (excluding `GLOBAL`).
+    public var proxyGroups: [ProxyNode] {
+        session?.proxyGroups ?? []
+    }
+
+    /// Full proxy/group lookup dictionary from `CoreSession`.
+    public var nodesByName: [String: ProxyNode] {
+        session?.nodesByName ?? [:]
+    }
+
+    /// Returns the group `ProxyNode` with `name`, if present.
+    public func group(named name: String) -> ProxyNode? {
+        if let node = nodesByName[name], node.isGroup {
+            return node
+        }
+        return proxyGroups.first { $0.name == name }
+    }
+
+    /// Whether `name` refers to a proxy group.
+    public func isGroup(_ name: String) -> Bool {
+        nodesByName[name]?.isGroup == true
+    }
+
+    /// Whether `member` is a policy (built-in or referenced group) shown above the hairline.
+    public func isPolicy(_ member: String) -> Bool {
+        ProxyName.builtInPolicies.contains(member) || isGroup(member)
+    }
+
+    /// Whether `member` is a real proxy node eligible for individual delay testing.
+    public func isTestableNode(_ member: String) -> Bool {
+        !ProxyName.builtInPolicies.contains(member) && !isGroup(member)
+    }
+
+    /// Whether `member` is currently running a delay test.
+    public func isTesting(_ member: String) -> Bool {
+        testingNodes.contains(member)
+    }
+
+    /// Follows a group's `now` selection down through nested groups (cycle-safe) to the leaf pick.
+    public func pickPath(of groupName: String) -> [String] {
+        var path: [String] = []
+        var currentName = groupName
+        while let currentGroup = group(named: currentName),
+            let next = currentGroup.now,
+            !next.isEmpty,
+            !path.contains(next),
+            next != groupName
+        {
+            path.append(next)
+            currentName = next
+        }
+        return path
+    }
+
+    /// Current measured latency for `member` (resolving sub-groups through their active pick).
+    public func latency(of member: String) -> ProxyLatency? {
+        let nodes = nodesByName
+        guard session?.proxies != nil || !nodes.isEmpty else { return nil }
+        if isGroup(member) {
+            guard let leaf = pickPath(of: member).last else { return nil }
+            return leafLatency(of: leaf, in: nodes)
+        }
+        return leafLatency(of: member, in: nodes)
+    }
+
+    private func leafLatency(of name: String, in nodes: [String: ProxyNode]) -> ProxyLatency? {
+        let history = nodes[name]?.history ?? []
+        if let recorded = testedLatencies[name], recorded.baselineHistory == history {
+            return recorded.latency
+        }
+        return ProxyLatency.from(history: history)
+    }
+
+    private func sortLatency(of member: String) -> ProxyLatency? {
+        if let frozen = latenciesBeforeTests {
+            if isGroup(member), let leaf = pickPath(of: member).last {
+                return frozen[leaf] ?? leafLatency(of: leaf, in: nodesByName)
+            }
+            return frozen[member] ?? leafLatency(of: member, in: nodesByName)
+        }
+        return latency(of: member)
+    }
+
+    /// Unique members of `groupName` in original configuration order.
+    public func uniqueMembers(ofGroup groupName: String) -> [String] {
+        guard let all = group(named: groupName)?.all else { return [] }
+        var seen = Set<String>()
+        var result: [String] = []
+        result.reserveCapacity(all.count)
+        for member in all where seen.insert(member).inserted {
+            result.append(member)
+        }
+        return result
+    }
+
+    /// Total number of members in `groupName` (before search filtering).
+    public func totalMemberCount(ofGroup groupName: String) -> Int {
+        uniqueMembers(ofGroup: groupName).count
+    }
+
+    /// Whether the search field should be shown for `groupName`.
+    public func showsSearch(inGroup groupName: String) -> Bool {
+        totalMemberCount(ofGroup: groupName) >= nodeSearchThreshold
+    }
+
+    /// Ordered, filtered members for `groupName`: referenced groups and built-ins first
+    /// (in original group order), followed by regular nodes sorted according to `nodeOrder`.
+    /// Per Q6=B, all regular nodes are kept verbatim without filtering info entries.
+    public func listedMembers(ofGroup groupName: String) -> [String] {
+        let query = memberQuery.trimmingCharacters(in: .whitespaces)
+        let members = uniqueMembers(ofGroup: groupName)
+        let filtered =
+            query.isEmpty
+            ? members
+            : members.filter { ProxyName.matches($0, query: query) }
+        let policies = filtered.filter(isPolicy)
+        let nodes = filtered.filter { !isPolicy($0) }
+        let sortedNodes = nodeOrder.sorted(nodes) { sortLatency(of: $0) }
+        return policies + sortedNodes
+    }
+
+    /// Row index where the inset hairline sits between policies/groups and regular nodes,
+    /// or `nil` when either section is empty.
+    public func policyDividerIndex(in members: [String]) -> Int? {
+        let count = members.prefix(while: isPolicy).count
+        return (count > 0 && count < members.count) ? count : nil
+    }
+
+    /// Count of testable proxy nodes currently shown in `groupName` (respecting search filter).
+    public func testableMemberCount(ofGroup groupName: String) -> Int {
+        listedMembers(ofGroup: groupName).count(where: isTestableNode)
+    }
+
+    /// Selects `member` in `groupName` through `CoreSession`.
+    public func selectMember(_ member: String, inGroup groupName: String) {
+        guard isCoreRunning,
+            let session,
+            session.isAttached,
+            let group = group(named: groupName),
+            let kind = ProxyGroupKind(mihomoType: group.type),
+            kind.acceptsPick,
+            (group.all ?? []).contains(member)
+        else {
+            Log.menuBar.error("cannot select \(member, privacy: .private) in \(groupName, privacy: .private)")
+            return
+        }
+        actionTask?.cancel()
+        actionTask = Task { @MainActor [weak self] in
+            defer { self?.actionTask = nil }
+            do throws(MihomoError) {
+                try await session.select(member, in: groupName)
+            } catch .cancelled {
+                return
+            } catch {
+                Log.menuBar.error("selecting proxy failed: \(String(describing: error), privacy: .private)")
+            }
+        }
+    }
+
+    /// Clears a pinned selection on `groupName` (`DELETE /proxies/{group}`) through `CoreSession`.
+    public func unpinGroup(_ groupName: String) {
+        guard isCoreRunning,
+            let session,
+            session.isAttached,
+            let group = group(named: groupName),
+            let kind = ProxyGroupKind(mihomoType: group.type),
+            kind.canPin,
+            group.fixed != nil
+        else {
+            Log.menuBar.error("cannot unpin \(groupName, privacy: .private)")
+            return
+        }
+        actionTask?.cancel()
+        actionTask = Task { @MainActor [weak self] in
+            defer { self?.actionTask = nil }
+            do throws(MihomoError) {
+                try await session.unpin(group: groupName)
+            } catch .cancelled {
+                return
+            } catch {
+                Log.menuBar.error("unpinning group failed: \(String(describing: error), privacy: .private)")
+            }
+        }
+    }
+
+    /// Tests the delay of a single proxy node through `CoreSession`.
+    public func testNode(_ name: String) {
+        guard isCoreRunning,
+            let session,
+            session.isAttached,
+            isTestableNode(name),
+            !testingNodes.contains(name)
+        else {
+            return
+        }
+        captureBaselineLatenciesIfNeeded()
+        testingNodes.insert(name)
+        let nextGeneration = (singleTestGenerations[name] ?? 0) &+ 1
+        singleTestGenerations[name] = nextGeneration
+        let url = delayTestURL
+        let timeout = delayTestTimeout
+
+        singleTestTasks[name]?.cancel()
+        singleTestTasks[name] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.singleTestGenerations[name] == nextGeneration {
+                    self.singleTestTasks.removeValue(forKey: name)
+                    self.testingNodes.remove(name)
+                    if self.testingNodes.isEmpty {
+                        self.latenciesBeforeTests = nil
+                    }
+                }
+            }
+            await self.performSingleDelayTest(node: name, session: session, url: url, timeout: timeout)
+        }
+    }
+
+    /// Tests all currently listed testable nodes in `groupName` individually with bounded
+    /// concurrency, skipping built-ins and sub-groups and updating rows progressively.
+    public func testAll(inGroup groupName: String) {
+        guard !isTestingAll, isCoreRunning, let session, session.isAttached else { return }
+        let targets = listedMembers(ofGroup: groupName).filter(isTestableNode)
+        guard !targets.isEmpty else { return }
+
+        cancelTestAll()
+        // Cancel any overlapping individual node tests so Test All takes exclusive ownership
+        // without issuing duplicate delay requests or clearing spinners early.
+        for node in targets {
+            if let task = singleTestTasks.removeValue(forKey: node) {
+                singleTestGenerations[node] = (singleTestGenerations[node] ?? 0) &+ 1
+                task.cancel()
+                testingNodes.remove(node)
+            }
+        }
+        captureBaselineLatenciesIfNeeded()
+        testAllGeneration &+= 1
+        let myGeneration = testAllGeneration
+        isTestingAll = true
+        testingNodes.formUnion(targets)
+
+        let url = delayTestURL
+        let timeout = delayTestTimeout
+        let limit = maxDelayTestConcurrency
+
+        let baselineHistories = Dictionary(
+            uniqueKeysWithValues: targets.map { ($0, nodesByName[$0]?.history ?? []) }
+        )
+
+        testAllTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.testAllGeneration == myGeneration {
+                    self.isTestingAll = false
+                    self.testingNodes.subtract(targets)
+                    if self.testingNodes.isEmpty {
+                        self.latenciesBeforeTests = nil
+                    }
+                    self.testAllTask = nil
+                }
+            }
+
+            await withTaskGroup(of: (node: String, outcome: ProxyLatency?).self) { taskGroup in
+                var index = 0
+                let initialCount = min(limit, targets.count)
+                while index < initialCount {
+                    let node = targets[index]
+                    index += 1
+                    taskGroup.addTask {
+                        let outcome = await Self.measureDelay(
+                            node: node, session: session, url: url, timeout: timeout)
+                        return (node, outcome)
+                    }
+                }
+
+                while let result = await taskGroup.next() {
+                    guard !Task.isCancelled, self.testAllGeneration == myGeneration else {
+                        taskGroup.cancelAll()
+                        break
+                    }
+                    self.applyDelayResult(
+                        result.outcome,
+                        for: result.node,
+                        baselineHistory: baselineHistories[result.node] ?? [],
+                        session: session
+                    )
+                    self.testingNodes.remove(result.node)
+
+                    if index < targets.count {
+                        let node = targets[index]
+                        index += 1
+                        taskGroup.addTask {
+                            let outcome = await Self.measureDelay(
+                                node: node, session: session, url: url, timeout: timeout)
+                            return (node, outcome)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cancels all running Test All and per-node delay tests.
+    public func cancelRunningDelayTests() {
+        cancelTestAll()
+        for (name, task) in singleTestTasks {
+            singleTestGenerations[name] = (singleTestGenerations[name] ?? 0) &+ 1
+            task.cancel()
+        }
+        singleTestTasks.removeAll()
+        testingNodes.removeAll()
+        latenciesBeforeTests = nil
+    }
+
+    /// Triggers an immediate `/proxies` refresh through `CoreSession` if attached.
+    public func refreshProxies() {
+        guard isCoreRunning, let session, session.isAttached else { return }
+        refreshTask?.cancel()
+        refreshTask = Task { @MainActor [weak self] in
+            defer { self?.refreshTask = nil }
+            await session.refreshProxies()
+        }
+    }
+
     // MARK: Panel lifecycle
 
     /// Called when the panel opens.
     public func panelDidOpen() {
         flyoutClosedByClick = nil
-        keyboard.setMainRows(Self.mainPanelRows)
+        keyboard.setMainRows(currentMainPanelRows())
         if !isPanelOpen {
             isPanelOpen = true
             onPanelOpenChange?(true)
         }
+        refreshProxies()
     }
 
     /// Called when the panel closes.
     public func panelDidClose() {
         flyoutClosedByClick = nil
+        cancelRunningDelayTests()
         if activeFlyout != nil {
             activeFlyout = nil
         }
@@ -276,11 +707,15 @@ public final class MenuBarModel {
         return closeFlyout()
     }
 
-    /// Handles `Esc`: pops a pushed flyout level -> closes the flyout -> closes the panel.
-    /// Returns `true` if a flyout level or flyout was dismissed and the panel stays open,
+    /// Handles `Esc`: clears non-empty search -> pops a pushed flyout level -> closes the flyout -> closes the panel.
+    /// Returns `true` if search, a flyout level, or a flyout was dismissed and the panel stays open,
     /// or `false` if the panel itself was closed.
     @discardableResult
     public func escape() -> Bool {
+        if case .groups(let selected) = activeFlyout, selected != nil, !memberQuery.isEmpty {
+            memberQuery = ""
+            return true
+        }
         syncKeyboardRows()
         switch keyboard.escape() {
         case .popFlyoutLevel:
@@ -326,7 +761,17 @@ public final class MenuBarModel {
 
     /// Computes the natural height of `flyout` capped to whole rows within `maxHeight`.
     public func flyoutContentHeight(for flyout: Flyout, cappedAt maxHeight: CGFloat) -> CGFloat {
-        FlyoutShellLayout(flyout: flyout, rows: flyoutRows(for: flyout).count).height(cappedAt: maxHeight)
+        switch flyout {
+        case .groups(selectedGroup: nil):
+            return ProxyFlyoutLayout.groups(count: proxyGroups.count).height(cappedAt: maxHeight)
+        case .groups(selectedGroup: .some(let groupName)):
+            return ProxyFlyoutLayout.nodes(
+                count: listedMembers(ofGroup: groupName).count,
+                showsSearch: showsSearch(inGroup: groupName)
+            ).height(cappedAt: maxHeight)
+        case .subscriptions, .core:
+            return FlyoutShellLayout(rows: flyoutRows(for: flyout).count).height(cappedAt: maxHeight)
+        }
     }
 
     /// Computes the maximum height the flyout window may need across levels of `flyout.kind`.
@@ -334,9 +779,14 @@ public final class MenuBarModel {
         switch flyout.kind {
         case .groups:
             let rootHeight = flyoutContentHeight(for: .groups(selectedGroup: nil), cappedAt: maxHeight)
-            let pushedHeight = flyoutContentHeight(
-                for: .groups(selectedGroup: PanelRowID.groupDefault), cappedAt: maxHeight)
-            return max(rootHeight, pushedHeight)
+            let maxPushedHeight =
+                proxyGroups.map { group in
+                    ProxyFlyoutLayout.nodes(
+                        count: totalMemberCount(ofGroup: group.name),
+                        showsSearch: showsSearch(inGroup: group.name)
+                    ).height(cappedAt: maxHeight)
+                }.max() ?? 0
+            return max(rootHeight, maxPushedHeight)
         case .subscriptions, .core:
             return flyoutContentHeight(for: flyout, cappedAt: maxHeight)
         }
@@ -387,6 +837,18 @@ public final class MenuBarModel {
 
     @discardableResult
     public func activateRow(rowID: String, viaKeyboard: Bool = false) -> Bool {
+        if rowID.hasPrefix(PanelRowID.groupPrefix) {
+            let groupName = String(rowID.dropFirst(PanelRowID.groupPrefix.count))
+            pushGroup(groupName, focusFirst: viaKeyboard)
+            return true
+        }
+        if rowID.hasPrefix(PanelRowID.nodePrefix) {
+            let nodeName = String(rowID.dropFirst(PanelRowID.nodePrefix.count))
+            guard case .groups(let groupName?) = activeFlyout else { return false }
+            selectMember(nodeName, inGroup: groupName)
+            return true
+        }
+
         switch rowID {
         case PanelRowID.subscriptions:
             if viaKeyboard {
@@ -396,6 +858,7 @@ public final class MenuBarModel {
             }
             return true
         case PanelRowID.groups:
+            guard isCoreRunning, outboundMode != .direct else { return false }
             if viaKeyboard {
                 openFlyout(.groups(selectedGroup: nil), anchorOffset: rowAnchor(for: rowID), focusFirst: true)
             } else {
@@ -418,12 +881,6 @@ public final class MenuBarModel {
         case PanelRowID.subscriptionManage:
             requestOpenMainWindow()
             return true
-        case PanelRowID.groupDefault, PanelRowID.groupFallback:
-            pushGroup(rowID, focusFirst: viaKeyboard)
-            return true
-        case PanelRowID.nodeDirect, PanelRowID.nodeReject:
-            closeFlyout()
-            return true
         case PanelRowID.coreCloseConnections:
             guard isCoreRunning else { return false }
             closeFlyout()
@@ -439,7 +896,7 @@ public final class MenuBarModel {
         }
     }
 
-    // MARK: Shell row definitions
+    // MARK: Row definitions & keyboard sync
 
     static let mainPanelRows: [NavigableRow] = [
         NavigableRow(id: PanelRowID.subscriptions, opensFlyout: true),
@@ -449,6 +906,21 @@ public final class MenuBarModel {
         NavigableRow(id: PanelRowID.quit),
     ]
 
+    func currentMainPanelRows() -> [NavigableRow] {
+        var rows: [NavigableRow] = [
+            NavigableRow(id: PanelRowID.subscriptions, opensFlyout: true)
+        ]
+        if outboundMode != .direct {
+            rows.append(NavigableRow(id: PanelRowID.groups, isEnabled: isCoreRunning, opensFlyout: true))
+        }
+        rows.append(contentsOf: [
+            NavigableRow(id: PanelRowID.core, opensFlyout: true),
+            NavigableRow(id: PanelRowID.settings),
+            NavigableRow(id: PanelRowID.quit),
+        ])
+        return rows
+    }
+
     func flyoutRows(for flyout: Flyout) -> [NavigableRow] {
         switch flyout {
         case .subscriptions:
@@ -457,15 +929,9 @@ public final class MenuBarModel {
                 NavigableRow(id: PanelRowID.subscriptionManage),
             ]
         case .groups(selectedGroup: nil):
-            [
-                NavigableRow(id: PanelRowID.groupDefault, opensFlyout: true),
-                NavigableRow(id: PanelRowID.groupFallback, opensFlyout: true),
-            ]
-        case .groups(selectedGroup: .some):
-            [
-                NavigableRow(id: PanelRowID.nodeDirect),
-                NavigableRow(id: PanelRowID.nodeReject),
-            ]
+            proxyGroups.map { NavigableRow(id: PanelRowID.group($0.name), opensFlyout: true) }
+        case .groups(selectedGroup: .some(let groupName)):
+            listedMembers(ofGroup: groupName).map { NavigableRow(id: PanelRowID.node($0)) }
         case .core:
             [
                 NavigableRow(id: PanelRowID.coreCloseConnections, isEnabled: isCoreRunning),
@@ -476,18 +942,21 @@ public final class MenuBarModel {
     }
 
     private func openSubmenu(forRowID rowID: String, focusFirst: Bool) -> Bool {
+        if rowID.hasPrefix(PanelRowID.groupPrefix) {
+            let groupName = String(rowID.dropFirst(PanelRowID.groupPrefix.count))
+            pushGroup(groupName, focusFirst: focusFirst)
+            return true
+        }
         switch rowID {
         case PanelRowID.subscriptions:
             openFlyout(.subscriptions, anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
             return true
         case PanelRowID.groups:
+            guard isCoreRunning, outboundMode != .direct else { return false }
             openFlyout(.groups(selectedGroup: nil), anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
             return true
         case PanelRowID.core:
             openFlyout(.core, anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
-            return true
-        case PanelRowID.groupDefault, PanelRowID.groupFallback:
-            pushGroup(rowID, focusFirst: focusFirst)
             return true
         default:
             return false
@@ -495,7 +964,7 @@ public final class MenuBarModel {
     }
 
     private func syncKeyboardRows() {
-        keyboard.setMainRows(Self.mainPanelRows)
+        keyboard.setMainRows(currentMainPanelRows())
         if let activeFlyout {
             keyboard.setFlyoutState(
                 isOpen: true,
@@ -517,31 +986,96 @@ public final class MenuBarModel {
             keyboard.setFlyoutState(isOpen: false)
         }
     }
+
+    // MARK: Private delay test & session helpers
+
+    private func observeSessionState() {
+        withObservationTracking {
+            let attached = session?.isAttached ?? false
+            let hasProxies = session?.proxies != nil
+            if !attached || !hasProxies {
+                if !testingNodes.isEmpty || isTestingAll {
+                    cancelRunningDelayTests()
+                }
+                if !testedLatencies.isEmpty {
+                    testedLatencies.removeAll()
+                }
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.observeSessionState()
+            }
+        }
+    }
+
+    private func captureBaselineLatenciesIfNeeded() {
+        guard latenciesBeforeTests == nil else { return }
+        var snapshot: [String: ProxyLatency] = [:]
+        for (name, node) in nodesByName where !node.isGroup {
+            if let value = leafLatency(of: name, in: nodesByName) {
+                snapshot[name] = value
+            }
+        }
+        latenciesBeforeTests = snapshot
+    }
+
+    private func cancelTestAll() {
+        testAllGeneration &+= 1
+        testAllTask?.cancel()
+        testAllTask = nil
+        isTestingAll = false
+    }
+
+    private func performSingleDelayTest(
+        node: String, session: CoreSession, url: String, timeout: Duration
+    ) async {
+        let baselineHistory = nodesByName[node]?.history ?? []
+        let outcome = await Self.measureDelay(node: node, session: session, url: url, timeout: timeout)
+        applyDelayResult(outcome, for: node, baselineHistory: baselineHistory, session: session)
+    }
+
+    private static func measureDelay(
+        node: String, session: CoreSession, url: String, timeout: Duration
+    ) async -> ProxyLatency? {
+        do throws(MihomoError) {
+            let result = try await session.testDelay(of: node, url: url, timeout: timeout)
+            return result.delay > 0 ? .milliseconds(result.delay) : .timeout
+        } catch .cancelled {
+            return nil
+        } catch .timedOut, .rejected(status: 503, _), .rejected(status: 504, _) {
+            return .timeout
+        } catch {
+            Log.menuBar.error(
+                "delay test failed for \(node, privacy: .private): \(String(describing: error), privacy: .private)")
+            return nil
+        }
+    }
+
+    private func applyDelayResult(
+        _ outcome: ProxyLatency?,
+        for node: String,
+        baselineHistory: [DelayPoint],
+        session: CoreSession
+    ) {
+        guard let outcome, !Task.isCancelled, session.isAttached else { return }
+        testedLatencies[node] = RecordedLatency(latency: outcome, baselineHistory: baselineHistory)
+    }
 }
 
-/// Pure height calculation for `FlyoutShellView` so `FlyoutPlacement` matches the view.
-struct FlyoutShellLayout {
+/// Pure height calculation for `ProxyGroupsFlyoutView` and `ProxyNodeListView`.
+struct ProxyFlyoutLayout {
     static let topPadding: CGFloat = PanelMetrics.flyoutFirstRowTop
     static let bottomPadding: CGFloat = Metrics.sectionSpacing
     static let headerHeight: CGFloat = Metrics.rowHeight
-    static let headerBottomSpacing: CGFloat = 4
+    static let headerSearchSpacing: CGFloat = 2
+    static let dividerSpacing: CGFloat = 4
     static let dividerHeight: CGFloat = 1
-    static let contentTopAfterDivider: CGFloat = 4
 
     let head: CGFloat
     let rowCount: Int
 
-    init(flyout: Flyout, rows: Int) {
-        self.rowCount = rows
-        if flyout.isPushedLevel {
-            self.head = Self.topPadding + Self.headerHeight + Self.headerBottomSpacing + Self.dividerHeight
-        } else {
-            self.head = 0
-        }
-    }
-
     var contentTop: CGFloat {
-        head > 0 ? Self.contentTopAfterDivider : Self.topPadding
+        head > 0 ? Self.dividerSpacing : Self.topPadding
     }
 
     var fullHeight: CGFloat {
@@ -554,5 +1088,43 @@ struct FlyoutShellLayout {
         let room = maxHeight - head - contentTop - Self.bottomPadding
         let rows = max(1, Int((room / Metrics.rowHeight).rounded(.down)))
         return head + contentTop + CGFloat(rows) * Metrics.rowHeight + Self.bottomPadding
+    }
+
+    static func groups(count: Int) -> Self {
+        Self(head: 0, rowCount: count)
+    }
+
+    static func nodes(count: Int, showsSearch: Bool) -> Self {
+        let searchPart = showsSearch ? (headerSearchSpacing + Metrics.searchFieldHeight) : 0
+        let head = topPadding + headerHeight + searchPart + dividerSpacing + dividerHeight
+        return Self(head: head, rowCount: count)
+    }
+}
+
+/// Pure height calculation for `FlyoutShellView` shell flyouts (`.subscriptions`, `.core`).
+struct FlyoutShellLayout {
+    static let topPadding: CGFloat = PanelMetrics.flyoutFirstRowTop
+    static let bottomPadding: CGFloat = Metrics.sectionSpacing
+
+    let rowCount: Int
+
+    init(rows: Int) {
+        self.rowCount = rows
+    }
+
+    var contentTop: CGFloat {
+        Self.topPadding
+    }
+
+    var fullHeight: CGFloat {
+        contentTop + CGFloat(max(rowCount, 1)) * Metrics.rowHeight + Self.bottomPadding
+    }
+
+    func height(cappedAt maxHeight: CGFloat) -> CGFloat {
+        let full = fullHeight
+        guard full > maxHeight else { return full }
+        let room = maxHeight - contentTop - Self.bottomPadding
+        let rows = max(1, Int((room / Metrics.rowHeight).rounded(.down)))
+        return contentTop + CGFloat(rows) * Metrics.rowHeight + Self.bottomPadding
     }
 }
