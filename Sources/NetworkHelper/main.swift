@@ -20,7 +20,7 @@ private func makeShutdownSource(
             return true
         }
         guard shouldShutdown else { return }
-        logger.notice("Received signal \(sig, privacy: .public); stopping core and shutting down network-helper")
+        logger.notice("Received signal \(sig, privacy: .public); tearing down DNS, system proxy, and root core")
         router.beginShutdown()
         server.invalidate()
         Task {
@@ -52,24 +52,42 @@ private func run() -> Never {
         requireValidCodeSignature: true,
         minimumCoreVersion: minimumCoreVersion
     )
+    let layout = HelperPaths.Layout(baseDirectory: HelperPaths.rootDirectory)
     let coreExecutor = RootCoreExecutor(
-        layout: HelperPaths.Layout(baseDirectory: HelperPaths.rootDirectory),
+        layout: layout,
         hostAppBundlePath: authorizer.hostAppBundlePath,
         requireGeoFiles: authorizer.hostAppBundlePath != nil,
         verifier: verifier
     )
-    let router = HelperCommandRouter(coreExecutor: coreExecutor)
+    let journalStore = SystemProxyJournalStore(
+        journalURL: layout.systemProxyJournalURL,
+        requireRootOwnership: true
+    )
+    let systemProxyExecutor = SystemProxyExecutor(journalStore: journalStore)
+    let dnsExecutor = EphemeralDNSExecutor()
+    let router = HelperCommandRouter(
+        coreExecutor: coreExecutor,
+        systemProxyExecutor: systemProxyExecutor,
+        dnsExecutor: dnsExecutor
+    )
     let shuttingDown = OSAllocatedUnfairLock(initialState: false)
+
+    // Start crash recovery asynchronously without blocking launchd's main thread;
+    // HelperCommandRouter gates every command until recovery completes.
+    router.beginStartupRecovery()
 
     let server = HelperXPCServer(
         machServiceName: HelperIdentity.machServiceName,
         authorizer: authorizer,
         handler: router,
         hostAppBundlePath: authorizer.hostAppBundlePath,
-        onConnectionInvalidated: {
-            logger.notice("Last XPC client disconnected; stopping any running root core")
+        onConnectionAccepted: {
+            router.noteClientConnected()
+        },
+        onConnectionInvalidated: { shouldContinue in
+            logger.notice("Last XPC client disconnected; cleaning up DNS, system proxy, and root core")
             Task {
-                _ = await router.stopCore()
+                await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
             }
         }
     )

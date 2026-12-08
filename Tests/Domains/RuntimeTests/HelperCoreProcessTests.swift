@@ -20,6 +20,7 @@ private final class FakeDaemonManager: DaemonServiceManaging {
         var status: HelperRegistrationStatus
         var registerError: (any Error)?
         var registerCalls = 0
+        var openLoginItemsCalls = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -37,6 +38,10 @@ private final class FakeDaemonManager: DaemonServiceManaging {
         state.withLock { $0.registerCalls }
     }
 
+    var openLoginItemsCalls: Int {
+        state.withLock { $0.openLoginItemsCalls }
+    }
+
     func register() throws {
         let errorToThrow = state.withLock { current -> (any Error)? in
             current.registerCalls += 1
@@ -46,6 +51,78 @@ private final class FakeDaemonManager: DaemonServiceManaging {
             throw errorToThrow
         }
         state.withLock { $0.status = .enabled }
+    }
+
+    func openSystemSettingsLoginItems() {
+        state.withLock { $0.openLoginItemsCalls += 1 }
+    }
+}
+
+private final class IsolatedSystemProxyBackend: SystemProxyBackend {
+    private let lock: OSAllocatedUnfairLock<[String: ServiceProxyState]>
+
+    init(services: [String: ServiceProxyState] = ["wifi": ServiceProxyState()]) {
+        self.lock = OSAllocatedUnfairLock(initialState: services)
+    }
+
+    func state(for serviceID: String) -> ServiceProxyState? {
+        lock.withLock { $0[serviceID] }
+    }
+
+    func withLockedSession<T: Sendable>(
+        _ body: @Sendable (any SystemProxySession) throws(SystemProxyBackendError) -> T
+    ) throws(SystemProxyBackendError) -> T {
+        try body(Session(lock: lock))
+    }
+
+    private final class Session: SystemProxySession {
+        let lock: OSAllocatedUnfairLock<[String: ServiceProxyState]>
+        var pending: [String: ServiceProxyState] = [:]
+
+        init(lock: OSAllocatedUnfairLock<[String: ServiceProxyState]>) {
+            self.lock = lock
+        }
+
+        func enabledServices() throws(SystemProxyBackendError) -> [SystemProxyServiceRecord] {
+            lock.withLock { map in
+                map.keys.sorted().compactMap { id in
+                    map[id].map { SystemProxyServiceRecord(id: id, name: id, proxies: $0) }
+                }
+            }
+        }
+
+        func readProxies(serviceID: String) throws(SystemProxyBackendError) -> ServiceProxyState? {
+            pending[serviceID] ?? lock.withLock { $0[serviceID] }
+        }
+
+        func writeProxies(serviceID: String, state: ServiceProxyState) throws(SystemProxyBackendError) {
+            pending[serviceID] = state
+        }
+
+        func commitAndApply() throws(SystemProxyBackendError) {
+            let writes = pending
+            lock.withLock { map in
+                for (id, value) in writes {
+                    map[id] = value
+                }
+            }
+        }
+    }
+}
+
+private final class IsolatedDNSBackend: EphemeralDNSBackend {
+    private let lock = OSAllocatedUnfairLock(initialState: [String: EphemeralDNSPayload]())
+
+    var entries: [String: EphemeralDNSPayload] {
+        lock.withLock { $0 }
+    }
+
+    func publishDNS(key: String, payload: EphemeralDNSPayload) throws(EphemeralDNSError) {
+        lock.withLock { $0[key] = payload }
+    }
+
+    func clearDNS(key: String) throws(EphemeralDNSError) {
+        lock.withLock { _ = $0.removeValue(forKey: key) }
     }
 }
 
@@ -421,14 +498,24 @@ final class HelperCoreProcessTests {
             portInUseProbe: { _ in false },
             gracefulStopTimeout: .seconds(2)
         )
-        let router = HelperCommandRouter(coreExecutor: executor)
+        let proxyBackend = IsolatedSystemProxyBackend()
+        let dnsBackend = IsolatedDNSBackend()
+        let proxyStore = SystemProxyJournalStore(journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        let router = HelperCommandRouter(
+            coreExecutor: executor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: proxyStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
         let server = HelperXPCServer(
             authorizer: AllowAllXPCAuthorizer(),
             handler: router,
             hostAppBundlePath: resolvedApp.path,
-            onConnectionInvalidated: {
+            onConnectionAccepted: {
+                router.noteClientConnected()
+            },
+            onConnectionInvalidated: { shouldContinue in
                 Task {
-                    _ = await router.stopCore()
+                    await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
                     shutdownDone.signal()
                 }
             }
@@ -497,6 +584,59 @@ final class HelperCoreProcessTests {
         await shutdownDone.wait()
         #expect(await executor.currentPID == nil)
         #expect(!Support.isAlive(pid2))
+    }
+
+    @Test func liveHelperClientAnonymousXPCSystemProxyDNSAndLoginItemsRoundTrip() async throws {
+        let layout = HelperPaths.Layout(baseDirectory: scratch.url.appending(path: "helper-root-proxy-dns"))
+        let proxyBackend = IsolatedSystemProxyBackend(services: ["wifi": ServiceProxyState()])
+        let dnsBackend = IsolatedDNSBackend()
+        let proxyStore = SystemProxyJournalStore(journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false }
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: proxyStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
+        let server = HelperXPCServer(
+            authorizer: AllowAllXPCAuthorizer(),
+            handler: router,
+            hostAppBundlePath: appBundle.resolvingSymlinksInPath().path
+        )
+        server.resume()
+        defer { server.invalidate() }
+
+        let daemonManager = FakeDaemonManager(status: .enabled)
+        let client = LiveHelperClient(
+            endpoint: server.endpoint,
+            daemonManager: daemonManager,
+            requestTimeout: .seconds(5)
+        )
+
+        try await client.setSystemProxy(host: "127.0.0.1", mixedPort: 7890, bypassDomains: ["localhost", "*.local"])
+        let applied = try #require(proxyBackend.state(for: "wifi"))
+        #expect(applied.http == ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890))
+        #expect(applied.https == ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890))
+        #expect(applied.socks == ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890))
+        #expect(applied.bypassDomains == ["localhost", "*.local"])
+
+        try await client.publishDNS(serverAddresses: ["198.18.0.2"])
+        #expect(dnsBackend.entries[EphemeralDNSExecutor.dynamicStoreKey]?.serverAddresses == ["198.18.0.2"])
+
+        try await client.clearDNS()
+        #expect(dnsBackend.entries.isEmpty)
+
+        try await client.restoreSystemProxy()
+        #expect(proxyBackend.state(for: "wifi") == ServiceProxyState())
+        #expect(try proxyStore.read() == nil)
+
+        await client.openLoginItemsSettings()
+        #expect(daemonManager.openLoginItemsCalls == 1)
+
+        await client.invalidate()
     }
 
     private static func waitUntilFileAppears(_ file: URL, withinSeconds seconds: Int) async -> Bool {

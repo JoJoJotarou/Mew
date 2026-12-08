@@ -434,17 +434,78 @@ struct MenuBarModelTests {
         #expect(model.outboundMode == .direct)
     }
 
-    @Test func systemProxyAndTunExposeExplicitUnavailableReasonsBeforeM3() {
+    @Test func systemProxyAndTunWireTakeoverStateCallbacksAndNotices() async {
         let runningInfo = CoreRunningInfo(
             profile: .standby,
             ports: CorePorts(mixed: 7890, controller: 9090),
             mode: .rule,
             overrides: []
         )
-        let model = MenuBarModel(coreState: { .running(runningInfo) })
+        var proxyState = false
+        var tunState = false
+        var notice: TakeoverNotice? = .requiresHelperApproval
+        var proxyToggles: [Bool] = []
+        var tunToggles: [Bool] = []
+        var openedLoginItems = 0
+        var dismissedNoticeCount = 0
 
-        #expect(!model.systemProxyUnavailableReason.isEmpty)
-        #expect(!model.tunUnavailableReason.isEmpty)
+        let model = MenuBarModel(
+            coreState: { .running(runningInfo) },
+            isSystemProxyOn: { proxyState },
+            isTUNOn: { tunState },
+            takeoverNotice: { notice },
+            onToggleSystemProxy: { enabled in
+                proxyToggles.append(enabled)
+                proxyState = enabled
+            },
+            onToggleTUN: { enabled in
+                tunToggles.append(enabled)
+                tunState = enabled
+            },
+            onOpenLoginItemsSettings: {
+                openedLoginItems += 1
+            },
+            onDismissTakeoverNotice: {
+                dismissedNoticeCount += 1
+                notice = nil
+            }
+        )
+
+        #expect(!model.isTakingOverTraffic)
+        #expect(model.takeoverNotice == .requiresHelperApproval)
+        #expect(!TakeoverNotice.requiresHelperApproval.localizedMessage.isEmpty)
+        #expect(!TakeoverNotice.helperUnavailable.localizedMessage.isEmpty)
+        #expect(!TakeoverNotice.coreNotRunning.localizedMessage.isEmpty)
+        #expect(TakeoverNotice.systemProxyFailed("boom").localizedMessage.contains("boom"))
+        #expect(TakeoverNotice.tunFailed("dns").localizedMessage.contains("dns"))
+
+        model.setSystemProxyEnabled(true)
+        while proxyToggles.isEmpty {
+            await Task.yield()
+        }
+        #expect(proxyToggles == [true])
+        #expect(model.isSystemProxyOn)
+        #expect(model.isTakingOverTraffic)
+
+        model.setTUNEnabled(true)
+        while tunToggles.isEmpty {
+            await Task.yield()
+        }
+        #expect(tunToggles == [true])
+        #expect(model.isTUNOn)
+        #expect(model.isTakingOverTraffic)
+
+        model.panelDidOpen()
+        model.requestOpenLoginItemsSettings()
+        while openedLoginItems == 0 {
+            await Task.yield()
+        }
+        #expect(openedLoginItems == 1)
+        #expect(!model.isPanelOpen)
+
+        model.dismissTakeoverNotice()
+        #expect(dismissedNoticeCount == 1)
+        #expect(model.takeoverNotice == nil)
     }
 
     @Test func nodeOrderingKeepsPoliciesAndInfoNodesVerbatimAndSortsOnlyBelowHairline() async {

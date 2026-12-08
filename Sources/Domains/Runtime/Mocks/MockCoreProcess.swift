@@ -73,6 +73,7 @@
                 return fixedClient
             }
             let mode = Self.extractMode(from: configuration) ?? "rule"
+            let tunEnabled = Self.extractTUNEnabled(from: configuration)
             return MockMihomoClient(
                 configs: CoreConfigs(
                     mixedPort: Int(ports.mixed),
@@ -80,7 +81,7 @@
                     logLevel: "warning",
                     allowLan: false,
                     bindAddress: "127.0.0.1",
-                    tun: .init(enable: false)
+                    tun: .init(enable: tunEnabled)
                 ))
         }
 
@@ -105,6 +106,50 @@
                 }
             }
             return nil
+        }
+
+        private static func extractTUNEnabled(from configuration: String) -> Bool {
+            let lines = configuration.split(whereSeparator: \.isNewline)
+            var inTUNBlock = false
+            for rawLine in lines {
+                let line = String(rawLine)
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+                let isIndented = line.first?.isWhitespace == true
+                if !isIndented {
+                    inTUNBlock = false
+                    if trimmed.lowercased().hasPrefix("tun:") {
+                        let rest = trimmed.dropFirst("tun:".count).trimmingCharacters(in: .whitespaces)
+                        if rest.isEmpty {
+                            inTUNBlock = true
+                        } else if rest.hasPrefix("{") && rest.hasSuffix("}") {
+                            let inner = rest.dropFirst().dropLast()
+                            for entry in inner.split(separator: ",") {
+                                let pair = entry.split(separator: ":", maxSplits: 1)
+                                guard pair.count == 2 else { continue }
+                                let key = pair[0].trimmingCharacters(in: .whitespaces)
+                                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                                    .lowercased()
+                                let val = pair[1].trimmingCharacters(in: .whitespaces)
+                                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                                    .lowercased()
+                                if key == "enable" {
+                                    return val == "true"
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
+                if inTUNBlock, trimmed.lowercased().hasPrefix("enable:") {
+                    let val = trimmed.dropFirst("enable:".count)
+                        .trimmingCharacters(in: .whitespaces)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                        .lowercased()
+                    return val == "true"
+                }
+            }
+            return false
         }
     }
 #endif

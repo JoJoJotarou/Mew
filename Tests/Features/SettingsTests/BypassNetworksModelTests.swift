@@ -147,4 +147,30 @@ struct BypassNetworksModelTests {
         #expect(model.config.enabledPresets == [.localhost])
         #expect(model.config.customEntries == ["172.16.0.0/12"])
     }
+
+    @Test func onBypassConfigChangedFiresOnPresetAndCustomEntryMutations() {
+        let preferences = MockPreferencesStore()
+        var changeCount = 0
+        let settings = SettingsModel(
+            platform: .mock(preferences: preferences),
+            onBypassConfigChanged: { changeCount += 1 }
+        )
+
+        settings.bypassNetworks.togglePreset(.tailscale)
+        #expect(changeCount == 1)
+
+        settings.bypassNetworks.customEntryDraft = "10.99.0.0/16"
+        settings.bypassNetworks.addCustomEntry()
+        #expect(changeCount == 2)
+
+        settings.bypassNetworks.removeCustomEntry("10.99.0.0/16")
+        #expect(changeCount == 3)
+
+        settings.bypassNetworks.resetToDefaults()
+        #expect(changeCount == 4)
+
+        // Resetting when already default is a no-op and does not fire again.
+        settings.bypassNetworks.resetToDefaults()
+        #expect(changeCount == 4)
+    }
 }

@@ -4,31 +4,38 @@ import Runtime
 
 /// Discrete visual states for the menu bar status item icon.
 ///
-/// `.stopped`, `.running`, and `.error` are driven by `CoreState` today; `.active` is
-/// rendered and tested now so all four icon states can be reviewed together, and will be
-/// wired when M3 System Proxy / TUN traffic takeover lands.
+/// `.stopped`, `.running`, and `.error` are driven by `CoreState`, and `.active` is driven
+/// by `TakeoverCoordinator.isTakingOverTraffic` when System Proxy or TUN Mode is active.
 enum StatusIconState: Equatable, Hashable, CaseIterable {
     /// Core is stopped or still starting up.
     case stopped
     /// Core is running without taking over system traffic.
     case running
-    /// Core is running and taking over system traffic (System Proxy or TUN, wired in M3).
+    /// Core is running and taking over system traffic (System Proxy or TUN Mode).
     case active
     /// Core failed or has a blocking configuration/runtime issue.
     case error
 
-    /// Pure mapping from live `CoreState` and blocking issue status to the menu bar icon state.
+    /// Pure mapping from live `CoreState`, blocking issue status, and active traffic takeover
+    /// to the menu bar icon state.
     ///
     /// Intentional `.stopped` always resolves to `.stopped` so a stopped core is never
     /// misreported as an error.
-    static func resolve(coreState: CoreState, hasBlockingIssue: Bool = false) -> StatusIconState {
+    static func resolve(
+        coreState: CoreState,
+        hasBlockingIssue: Bool = false,
+        isActive: Bool = false
+    ) -> StatusIconState {
         switch coreState {
         case .stopped:
             return .stopped
         case .failed:
             return .error
         case .running:
-            return hasBlockingIssue ? .error : .running
+            if hasBlockingIssue {
+                return .error
+            }
+            return isActive ? .active : .running
         case .starting:
             return hasBlockingIssue ? .error : .stopped
         }

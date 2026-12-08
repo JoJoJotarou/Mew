@@ -9,6 +9,7 @@ public final class BypassNetworksModel {
     @ObservationIgnored private let preferences: any PreferencesStore
     @ObservationIgnored private let networkDetector: any NetworkInterfaceDetector
     @ObservationIgnored private let excludedInterfacesProvider: @MainActor () -> Set<String>
+    @ObservationIgnored public var onBypassConfigChanged: (@MainActor () -> Void)?
 
     public private(set) var detectedVPNs: [DetectedVPN] = []
     public var customEntryDraft = ""
@@ -20,6 +21,7 @@ public final class BypassNetworksModel {
             guard newValue != config else { return }
             if let encoded = newValue.encodeJSON() {
                 preferences[.bypassNetworksJSON] = encoded
+                onBypassConfigChanged?()
             }
         }
     }
@@ -31,11 +33,13 @@ public final class BypassNetworksModel {
     public init(
         preferences: any PreferencesStore,
         networkDetector: any NetworkInterfaceDetector,
-        excludedInterfaces: @escaping @MainActor () -> Set<String> = { [] }
+        excludedInterfaces: @escaping @MainActor () -> Set<String> = { [] },
+        onBypassConfigChanged: (@MainActor () -> Void)? = nil
     ) {
         self.preferences = preferences
         self.networkDetector = networkDetector
         self.excludedInterfacesProvider = excludedInterfaces
+        self.onBypassConfigChanged = onBypassConfigChanged
         refreshDetectedVPNs()
     }
 

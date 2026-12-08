@@ -1000,6 +1000,60 @@ struct CoreControllerTests {
         }
         #expect(!standbyInfo.usesFakeIP)
     }
+
+    @Test func tunSettingsComposesTUNAndVerifiesEnabledAndPreservesAcrossModeChange() async throws {
+        let process = MockCoreProcess()
+        let controller = CoreController(process: process)
+        let tun = TUNSettings(enabled: true, routeExcludeAddresses: ["100.64.0.0/10"])
+
+        await controller.apply(
+            profile: .standby,
+            settings: CoreSettings(mixedPort: 7890, controllerPort: 9090, mode: .rule, tun: tun)
+        )
+
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running with TUN enabled, got \(controller.state)")
+            return
+        }
+        #expect(info.tunEnabled)
+        #expect(process.startCalls.last?.configuration.contains("100.64.0.0/10") == true)
+
+        try await controller.setMode(.global)
+        guard case .running(let afterMode) = controller.state else {
+            Issue.record("expected .running after mode switch, got \(controller.state)")
+            return
+        }
+        #expect(afterMode.mode == .global)
+        #expect(afterMode.tunEnabled)
+    }
+
+    @Test func verificationFailsWhenCoreReportsTUNDisabledWhileExpectedEnabled() async {
+        let process = MockCoreProcess(
+            defaultClient: MockMihomoClient(
+                configs: CoreConfigs(
+                    mixedPort: 7890,
+                    mode: "rule",
+                    logLevel: "warning",
+                    allowLan: false,
+                    bindAddress: "127.0.0.1",
+                    tun: .init(enable: false)
+                )
+            )
+        )
+        let controller = CoreController(process: process)
+
+        await controller.apply(
+            profile: .standby,
+            settings: CoreSettings(tun: TUNSettings(enabled: true))
+        )
+
+        guard case .failed(.verificationFailed(let reason)) = controller.state else {
+            Issue.record("expected .verificationFailed, got \(controller.state)")
+            return
+        }
+        #expect(reason.contains("tun.enable"))
+        #expect(process.stopCount == 1)
+    }
 }
 
 private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {

@@ -139,12 +139,32 @@
         }
       }
     },
+    "Allow Mew's helper in Login Items to enable traffic takeover." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“登录项”中允许 Mew 的辅助程序以开启流量接管。"
+          }
+        }
+      }
+    },
     "Back to Proxy Groups" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回代理组"
+          }
+        }
+      }
+    },
+    "Capture all device traffic through a virtual network interface." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过虚拟网络接口接管本机全部流量。"
           }
         }
       }
@@ -409,6 +429,26 @@
         }
       }
     },
+    "Dismiss notice" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭提示"
+          }
+        }
+      }
+    },
+    "Dismiss this message." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭此提示消息。"
+          }
+        }
+      }
+    },
     "Download" : {
       "localizations" : {
         "zh-Hans" : {
@@ -657,6 +697,16 @@
         }
       }
     },
+    "Login Items…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录项…"
+          }
+        }
+      }
+    },
     "Manage" : {
       "localizations" : {
         "zh-Hans" : {
@@ -763,6 +813,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "节点"
+          }
+        }
+      }
+    },
+    "Open Login Items in System Settings to approve Mew's helper." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在系统设置的“登录项”中允许 Mew 的后台辅助程序。"
           }
         }
       }
@@ -937,6 +997,16 @@
         }
       }
     },
+    "Privileged helper is unavailable. Reinstall Mew or check Login Items." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台辅助程序不可用，请重新安装 Mew 或检查“登录项”。"
+          }
+        }
+      }
+    },
     "Profile configuration invalid" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1057,6 +1127,16 @@
         }
       }
     },
+    "Route macOS HTTP, HTTPS, and SOCKS traffic through Mew." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 Mew 转发 macOS 的 HTTP、HTTPS 和 SOCKS 流量。"
+          }
+        }
+      }
+    },
     "Rule" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1167,6 +1247,36 @@
         }
       }
     },
+    "Start the core before enabling System Proxy." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先启动内核再开启系统代理。"
+          }
+        }
+      }
+    },
+    "Start the core to enable System Proxy." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先启动内核以开启系统代理。"
+          }
+        }
+      }
+    },
+    "Start the core to enable TUN Mode." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先启动内核以开启 TUN 模式。"
+          }
+        }
+      }
+    },
     "Starting…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1227,12 +1337,22 @@
         }
       }
     },
-    "System Proxy requires the privileged helper (coming soon)." : {
+    "System Proxy change failed." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "系统代理需要特权辅助工具（即将推出）。"
+            "value" : "系统代理更改失败。"
+          }
+        }
+      }
+    },
+    "System Proxy failed: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统代理失败：%@"
           }
         }
       }
@@ -1247,12 +1367,22 @@
         }
       }
     },
-    "TUN Mode requires the privileged helper (coming soon)." : {
+    "TUN Mode failed to start." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TUN 模式需要特权辅助工具（即将推出）。"
+            "value" : "TUN 模式启动失败。"
+          }
+        }
+      }
+    },
+    "TUN Mode failed: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TUN 模式失败：%@"
           }
         }
       }

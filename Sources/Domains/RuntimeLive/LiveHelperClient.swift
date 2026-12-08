@@ -8,6 +8,7 @@ import os
 public protocol DaemonServiceManaging: Sendable {
     var status: HelperRegistrationStatus { get }
     func register() throws
+    func openSystemSettingsLoginItems()
 }
 
 /// Production `SMAppService` wrapper for Mew's LaunchDaemon helper.
@@ -37,6 +38,10 @@ public struct SMAppServiceDaemonManager: DaemonServiceManaging {
     public func register() throws {
         let service = SMAppService.daemon(plistName: plistName)
         try service.register()
+    }
+
+    public func openSystemSettingsLoginItems() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 }
 
@@ -172,6 +177,66 @@ public actor LiveHelperClient: HelperClient {
             proxy.stopCore(reply: reply)
         }
         let _: HelperAck = try decodeReply(HelperAck.self, from: replyData)
+    }
+
+    public func setSystemProxy(
+        host: String,
+        mixedPort: UInt16,
+        bypassDomains: [String]
+    ) async throws(HelperClientError) {
+        let request = SetSystemProxyRequest(
+            host: host,
+            mixedPort: Int(mixedPort),
+            bypassDomains: bypassDomains
+        )
+        let encodedRequest: Data
+        do {
+            encodedRequest = try HelperWireCodec.encode(
+                request,
+                maxBytes: HelperWireCodec.maxControlMessageBytes
+            )
+        } catch {
+            throw .invalidResponse("Failed to encode setSystemProxy request: \(error)")
+        }
+        let replyData = try await performXPC { proxy, reply in
+            proxy.setSystemProxy(requestData: encodedRequest, reply: reply)
+        }
+        let _: HelperAck = try decodeReply(HelperAck.self, from: replyData)
+    }
+
+    public func restoreSystemProxy() async throws(HelperClientError) {
+        let replyData = try await performXPC { proxy, reply in
+            proxy.restoreSystemProxy(reply: reply)
+        }
+        let _: HelperAck = try decodeReply(HelperAck.self, from: replyData)
+    }
+
+    public func publishDNS(serverAddresses: [String]) async throws(HelperClientError) {
+        let request = PublishDNSRequest(serverAddresses: serverAddresses)
+        let encodedRequest: Data
+        do {
+            encodedRequest = try HelperWireCodec.encode(
+                request,
+                maxBytes: HelperWireCodec.maxControlMessageBytes
+            )
+        } catch {
+            throw .invalidResponse("Failed to encode publishDNS request: \(error)")
+        }
+        let replyData = try await performXPC { proxy, reply in
+            proxy.publishDNS(requestData: encodedRequest, reply: reply)
+        }
+        let _: HelperAck = try decodeReply(HelperAck.self, from: replyData)
+    }
+
+    public func clearDNS() async throws(HelperClientError) {
+        let replyData = try await performXPC { proxy, reply in
+            proxy.clearDNS(reply: reply)
+        }
+        let _: HelperAck = try decodeReply(HelperAck.self, from: replyData)
+    }
+
+    public func openLoginItemsSettings() async {
+        daemonManager.openSystemSettingsLoginItems()
     }
 
     /// Explicitly invalidates the active XPC connection and cancels any in-flight RPCs.

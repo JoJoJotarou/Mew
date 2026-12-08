@@ -28,11 +28,18 @@ public struct CoreSettings: Equatable, Sendable {
     public var mixedPort: UInt16
     public var controllerPort: UInt16
     public var mode: ProxyMode
+    public var tun: TUNSettings?
 
-    public init(mixedPort: UInt16 = 7890, controllerPort: UInt16 = 9090, mode: ProxyMode = .rule) {
+    public init(
+        mixedPort: UInt16 = 7890,
+        controllerPort: UInt16 = 9090,
+        mode: ProxyMode = .rule,
+        tun: TUNSettings? = nil
+    ) {
         self.mixedPort = mixedPort
         self.controllerPort = controllerPort
         self.mode = mode
+        self.tun = tun
     }
 }
 
@@ -43,19 +50,22 @@ public struct CoreRunningInfo: Equatable, Sendable {
     public let mode: ProxyMode
     public let overrides: [Override]
     public let usesFakeIP: Bool
+    public let tunEnabled: Bool
 
     public init(
         profile: CoreProfileSummary,
         ports: CorePorts,
         mode: ProxyMode,
         overrides: [Override],
-        usesFakeIP: Bool = false
+        usesFakeIP: Bool = false,
+        tunEnabled: Bool = false
     ) {
         self.profile = profile
         self.ports = ports
         self.mode = mode
         self.overrides = overrides
         self.usesFakeIP = usesFakeIP
+        self.tunEnabled = tunEnabled
     }
 }
 
@@ -243,7 +253,8 @@ public final class CoreController {
                 ports: latest.ports,
                 mode: mode,
                 overrides: latest.overrides,
-                usesFakeIP: latest.usesFakeIP
+                usesFakeIP: latest.usesFakeIP,
+                tunEnabled: latest.tunEnabled
             ))
         onRunningModeChanged?(mode)
     }
@@ -350,7 +361,8 @@ public final class CoreController {
             let composerSettings = ComposerSettings(
                 mixedPort: Int(settings.mixedPort),
                 controllerPort: Int(settings.controllerPort),
-                mode: settings.mode
+                mode: settings.mode,
+                tun: settings.tun
             )
             runtimeConfig =
                 switch profile {
@@ -437,7 +449,8 @@ public final class CoreController {
                 ports: ports,
                 mode: settings.mode,
                 overrides: runtimeConfig.overrides,
-                usesFakeIP: runtimeConfig.usesFakeIP
+                usesFakeIP: runtimeConfig.usesFakeIP,
+                tunEnabled: settings.tun?.enabled ?? false
             ))
     }
 
@@ -454,8 +467,9 @@ public final class CoreController {
         if configs.bindAddress != "127.0.0.1" {
             return "core reported bind-address '\(configs.bindAddress)', expected '127.0.0.1'"
         }
-        if configs.tun.enable {
-            return "core reported tun.enable true, expected false"
+        let expectedTUNEnabled = settings.tun?.enabled ?? false
+        if configs.tun.enable != expectedTUNEnabled {
+            return "core reported tun.enable \(configs.tun.enable), expected \(expectedTUNEnabled)"
         }
         return nil
     }

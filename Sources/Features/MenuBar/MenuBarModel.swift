@@ -261,10 +261,19 @@ public final class MenuBarModel {
     @ObservationIgnored private let availableUpdateVersionProvider: @MainActor () -> String?
     @ObservationIgnored private let canCheckForUpdatesProvider: @MainActor () -> Bool
     @ObservationIgnored private let geoUpdatedAtProvider: @MainActor () -> Date?
+    @ObservationIgnored private let isSystemProxyOnProvider: @MainActor () -> Bool
+    @ObservationIgnored private let isSystemProxyBusyProvider: @MainActor () -> Bool
+    @ObservationIgnored private let isTUNOnProvider: @MainActor () -> Bool
+    @ObservationIgnored private let isTUNBusyProvider: @MainActor () -> Bool
+    @ObservationIgnored private let takeoverNoticeProvider: @MainActor () -> TakeoverNotice?
     @ObservationIgnored private let copyToPasteboard: @MainActor (String) -> Void
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let nowProvider: @MainActor () -> Date
     @ObservationIgnored private let clipboardTextProvider: @MainActor () -> String?
+    @ObservationIgnored public var onToggleSystemProxy: (@MainActor (Bool) async -> Void)?
+    @ObservationIgnored public var onToggleTUN: (@MainActor (Bool) async -> Void)?
+    @ObservationIgnored public var onOpenLoginItemsSettings: (@MainActor () async -> Void)?
+    @ObservationIgnored public var onDismissTakeoverNotice: (@MainActor () -> Void)?
     @ObservationIgnored public var onSelectMode: (@MainActor (ProxyMode) async -> Void)?
     @ObservationIgnored public var onSelectSubscription: (@MainActor (String) -> Void)?
     @ObservationIgnored public var onUpdateSubscription: (@MainActor (String) async -> Void)?
@@ -324,20 +333,6 @@ public final class MenuBarModel {
     public static let defaultDelayTestTimeout: Duration = .seconds(5)
     public static let defaultMaxDelayTestConcurrency = 6
 
-    public var systemProxyUnavailableReason: String {
-        String(
-            localized: "System Proxy requires the privileged helper (coming soon).",
-            bundle: .module
-        )
-    }
-
-    public var tunUnavailableReason: String {
-        String(
-            localized: "TUN Mode requires the privileged helper (coming soon).",
-            bundle: .module
-        )
-    }
-
     public init(
         session: CoreSession? = nil,
         trafficLedger: TrafficLedger? = nil,
@@ -357,11 +352,20 @@ public final class MenuBarModel {
         availableUpdateVersion: @escaping @MainActor () -> String? = { nil },
         canCheckForUpdates: @escaping @MainActor () -> Bool = { true },
         geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
+        isSystemProxyOn: @escaping @MainActor () -> Bool = { false },
+        isSystemProxyBusy: @escaping @MainActor () -> Bool = { false },
+        isTUNOn: @escaping @MainActor () -> Bool = { false },
+        isTUNBusy: @escaping @MainActor () -> Bool = { false },
+        takeoverNotice: @escaping @MainActor () -> TakeoverNotice? = { nil },
         copyToPasteboard: @escaping @MainActor (String) -> Void = { _ in },
         clock: any Clock<Duration>,
         now: @escaping @MainActor () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
         clipboardText: @escaping @MainActor () -> String? = { nil },
         languageIdentifier: String = Bundle.main.preferredLocalizations.first ?? "en",
+        onToggleSystemProxy: (@MainActor (Bool) async -> Void)? = nil,
+        onToggleTUN: (@MainActor (Bool) async -> Void)? = nil,
+        onOpenLoginItemsSettings: (@MainActor () async -> Void)? = nil,
+        onDismissTakeoverNotice: (@MainActor () -> Void)? = nil,
         onSelectMode: (@MainActor (ProxyMode) async -> Void)? = nil,
         onSelectSubscription: (@MainActor (String) -> Void)? = nil,
         onUpdateSubscription: (@MainActor (String) async -> Void)? = nil,
@@ -393,11 +397,20 @@ public final class MenuBarModel {
         self.availableUpdateVersionProvider = availableUpdateVersion
         self.canCheckForUpdatesProvider = canCheckForUpdates
         self.geoUpdatedAtProvider = geoUpdatedAt
+        self.isSystemProxyOnProvider = isSystemProxyOn
+        self.isSystemProxyBusyProvider = isSystemProxyBusy
+        self.isTUNOnProvider = isTUNOn
+        self.isTUNBusyProvider = isTUNBusy
+        self.takeoverNoticeProvider = takeoverNotice
         self.copyToPasteboard = copyToPasteboard
         self.clock = clock
         self.nowProvider = now
         self.clipboardTextProvider = clipboardText
         self.languageIdentifier = languageIdentifier
+        self.onToggleSystemProxy = onToggleSystemProxy
+        self.onToggleTUN = onToggleTUN
+        self.onOpenLoginItemsSettings = onOpenLoginItemsSettings
+        self.onDismissTakeoverNotice = onDismissTakeoverNotice
         self.onSelectMode = onSelectMode
         self.onSelectSubscription = onSelectSubscription
         self.onUpdateSubscription = onUpdateSubscription
@@ -441,10 +454,19 @@ public final class MenuBarModel {
             availableUpdateVersion: @escaping @MainActor () -> String? = { nil },
             canCheckForUpdates: @escaping @MainActor () -> Bool = { true },
             geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
+            isSystemProxyOn: @escaping @MainActor () -> Bool = { false },
+            isSystemProxyBusy: @escaping @MainActor () -> Bool = { false },
+            isTUNOn: @escaping @MainActor () -> Bool = { false },
+            isTUNBusy: @escaping @MainActor () -> Bool = { false },
+            takeoverNotice: @escaping @MainActor () -> TakeoverNotice? = { nil },
             copyToPasteboard: @escaping @MainActor (String) -> Void = { _ in },
             now: @escaping @MainActor () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
             clipboardText: @escaping @MainActor () -> String? = { nil },
             languageIdentifier: String = Bundle.main.preferredLocalizations.first ?? "en",
+            onToggleSystemProxy: (@MainActor (Bool) async -> Void)? = nil,
+            onToggleTUN: (@MainActor (Bool) async -> Void)? = nil,
+            onOpenLoginItemsSettings: (@MainActor () async -> Void)? = nil,
+            onDismissTakeoverNotice: (@MainActor () -> Void)? = nil,
             onSelectMode: (@MainActor (ProxyMode) async -> Void)? = nil,
             onSelectSubscription: (@MainActor (String) -> Void)? = nil,
             onUpdateSubscription: (@MainActor (String) async -> Void)? = nil,
@@ -477,11 +499,20 @@ public final class MenuBarModel {
                 availableUpdateVersion: availableUpdateVersion,
                 canCheckForUpdates: canCheckForUpdates,
                 geoUpdatedAt: geoUpdatedAt,
+                isSystemProxyOn: isSystemProxyOn,
+                isSystemProxyBusy: isSystemProxyBusy,
+                isTUNOn: isTUNOn,
+                isTUNBusy: isTUNBusy,
+                takeoverNotice: takeoverNotice,
                 copyToPasteboard: copyToPasteboard,
                 clock: PassiveClock(),
                 now: now,
                 clipboardText: clipboardText,
                 languageIdentifier: languageIdentifier,
+                onToggleSystemProxy: onToggleSystemProxy,
+                onToggleTUN: onToggleTUN,
+                onOpenLoginItemsSettings: onOpenLoginItemsSettings,
+                onDismissTakeoverNotice: onDismissTakeoverNotice,
                 onSelectMode: onSelectMode,
                 onSelectSubscription: onSelectSubscription,
                 onUpdateSubscription: onUpdateSubscription,
@@ -507,6 +538,66 @@ public final class MenuBarModel {
     public var isCoreRunning: Bool {
         if case .running = coreState { return true }
         return false
+    }
+
+    /// Whether System Proxy traffic takeover is currently active.
+    public var isSystemProxyOn: Bool {
+        isSystemProxyOnProvider()
+    }
+
+    /// Whether a System Proxy transition is currently in flight.
+    public var isSystemProxyBusy: Bool {
+        isSystemProxyBusyProvider()
+    }
+
+    /// Whether TUN Mode traffic takeover is currently active.
+    public var isTUNOn: Bool {
+        isTUNOnProvider()
+    }
+
+    /// Whether a TUN Mode transition is currently in flight.
+    public var isTUNBusy: Bool {
+        isTUNBusyProvider()
+    }
+
+    /// Inline notice for helper approval or takeover failures, if any.
+    public var takeoverNotice: TakeoverNotice? {
+        takeoverNoticeProvider()
+    }
+
+    /// Whether Mew is actively taking over system traffic via System Proxy or TUN Mode.
+    public var isTakingOverTraffic: Bool {
+        isSystemProxyOn || isTUNOn
+    }
+
+    /// Requests toggling System Proxy on or off.
+    public func setSystemProxyEnabled(_ enabled: Bool) {
+        guard let onToggleSystemProxy else { return }
+        Task { @MainActor in
+            await onToggleSystemProxy(enabled)
+        }
+    }
+
+    /// Requests toggling TUN Mode on or off.
+    public func setTUNEnabled(_ enabled: Bool) {
+        guard let onToggleTUN else { return }
+        Task { @MainActor in
+            await onToggleTUN(enabled)
+        }
+    }
+
+    /// Dismisses the panel and opens System Settings › Login Items.
+    public func requestOpenLoginItemsSettings() {
+        dismissPanel()
+        guard let onOpenLoginItemsSettings else { return }
+        Task { @MainActor in
+            await onOpenLoginItemsSettings()
+        }
+    }
+
+    /// Dismisses the current inline takeover notice.
+    public func dismissTakeoverNotice() {
+        onDismissTakeoverNotice?()
     }
 
     /// Whether the running core's DNS configuration uses `fake-ip`.
