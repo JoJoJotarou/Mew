@@ -68,6 +68,7 @@ public final class PanelKeyboardNavigator {
     public private(set) var hasPushedFlyoutLevel = false
 
     @ObservationIgnored private var pushedFromFlyoutRowID: String?
+    @ObservationIgnored private var suspendedFlyoutFocusRowID: String?
 
     public init(mainRows: [NavigableRow] = []) {
         self.mainRows = mainRows
@@ -102,24 +103,28 @@ public final class PanelKeyboardNavigator {
         guard isOpen else {
             flyoutFocusedRowID = nil
             pushedFromFlyoutRowID = nil
+            suspendedFlyoutFocusRowID = nil
             return
         }
 
         if !wasOpen {
             flyoutFocusedRowID = focusFirst ? enabledIDs(in: rows).first : nil
             pushedFromFlyoutRowID = nil
+            suspendedFlyoutFocusRowID = nil
             return
         }
 
         if !wasPushed, isPushed {
             pushedFromFlyoutRowID = flyoutFocusedRowID
             flyoutFocusedRowID = focusFirst ? enabledIDs(in: rows).first : nil
+            suspendedFlyoutFocusRowID = nil
             return
         }
 
         if wasPushed, !isPushed {
             let candidate = pushedFromFlyoutRowID
             pushedFromFlyoutRowID = nil
+            suspendedFlyoutFocusRowID = nil
             if let candidate, enabledIDs(in: rows).contains(candidate) {
                 flyoutFocusedRowID = candidate
             } else {
@@ -128,8 +133,23 @@ public final class PanelKeyboardNavigator {
             return
         }
 
-        if let focused = flyoutFocusedRowID, !enabledIDs(in: rows).contains(focused) {
-            flyoutFocusedRowID = nil
+        let enabled = enabledIDs(in: rows)
+        if let focused = flyoutFocusedRowID {
+            if !enabled.contains(focused) {
+                if rows.contains(where: { $0.id == focused && !$0.isEnabled }) {
+                    suspendedFlyoutFocusRowID = focused
+                }
+                flyoutFocusedRowID = nil
+            } else {
+                suspendedFlyoutFocusRowID = nil
+            }
+        } else if let suspended = suspendedFlyoutFocusRowID {
+            if enabled.contains(suspended) {
+                flyoutFocusedRowID = suspended
+                suspendedFlyoutFocusRowID = nil
+            } else if !rows.contains(where: { $0.id == suspended }) {
+                suspendedFlyoutFocusRowID = nil
+            }
         }
     }
 
@@ -141,6 +161,7 @@ public final class PanelKeyboardNavigator {
         hasPushedFlyoutLevel = false
         flyoutRows = []
         pushedFromFlyoutRowID = nil
+        suspendedFlyoutFocusRowID = nil
     }
 
     /// `↑`: moves to the previous enabled row on the active surface, wrapping to the last.
@@ -229,6 +250,7 @@ public final class PanelKeyboardNavigator {
 
         if isFlyoutOpen {
             flyoutFocusedRowID = nextID
+            suspendedFlyoutFocusRowID = nil
         } else {
             mainFocusedRowID = nextID
         }

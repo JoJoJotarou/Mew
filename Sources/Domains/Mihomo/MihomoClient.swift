@@ -50,6 +50,21 @@ public protocol MihomoClient: Sendable {
 
     /// `DELETE /connections`.
     func closeAllConnections() async throws(MihomoError)
+
+    /// `POST /configs/geo`: updates GEO databases in the core's home directory.
+    func updateGeoData() async throws(MihomoError)
+
+    /// `PUT /providers/rules/{name}`: refreshes a rule provider.
+    func updateRuleProvider(named name: String) async throws(MihomoError)
+
+    /// `PUT /providers/proxies/{name}`: refreshes a proxy provider.
+    func updateProxyProvider(named name: String) async throws(MihomoError)
+
+    /// `POST /cache/dns/flush`: clears the core's DNS cache.
+    func flushDNSCache() async throws(MihomoError)
+
+    /// `POST /cache/fakeip/flush`: clears the core's Fake-IP pool.
+    func flushFakeIPCache() async throws(MihomoError)
 }
 
 public enum MihomoError: Error, Equatable {

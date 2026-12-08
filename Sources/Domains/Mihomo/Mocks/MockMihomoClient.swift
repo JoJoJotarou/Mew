@@ -42,6 +42,10 @@
         public typealias ConfigsHandler = @Sendable () async -> Result<CoreConfigs, MihomoError>
         public typealias SetModeHandler = @Sendable (_ mode: String) async -> Result<Void, MihomoError>
         public typealias ProxiesHandler = @Sendable () async -> Result<ProxySnapshot, MihomoError>
+        public typealias ProxyProvidersHandler = @Sendable () async -> Result<ProxyProviderList, MihomoError>
+        public typealias RuleProvidersHandler = @Sendable () async -> Result<RuleProviderList, MihomoError>
+        public typealias ActionHandler = @Sendable () async -> Result<Void, MihomoError>
+        public typealias NamedActionHandler = @Sendable (_ name: String) async -> Result<Void, MihomoError>
         public typealias SelectHandler =
             @Sendable (_ proxy: String, _ group: String) async -> Result<Void, MihomoError>
         public typealias UnpinHandler =
@@ -62,6 +66,12 @@
             var proxies: ProxySnapshot
             var proxiesHandler: ProxiesHandler?
             var proxiesCallCount = 0
+            var proxyProviders: ProxyProviderList
+            var proxyProvidersHandler: ProxyProvidersHandler?
+            var proxyProvidersCallCount = 0
+            var ruleProviders: RuleProviderList
+            var ruleProvidersHandler: RuleProvidersHandler?
+            var ruleProvidersCallCount = 0
             var selectHandler: SelectHandler?
             var selectCalls: [SelectCall] = []
             var unpinHandler: UnpinHandler?
@@ -74,6 +84,17 @@
             var groupDelayCalls: [GroupDelayCall] = []
             var loadedConfigurations: [String] = []
             var closeAllConnectionsCallCount = 0
+            var closeAllConnectionsHandler: ActionHandler?
+            var updateGeoDataCallCount = 0
+            var updateGeoDataHandler: ActionHandler?
+            var updateRuleProviderCalls: [String] = []
+            var updateRuleProviderHandler: NamedActionHandler?
+            var updateProxyProviderCalls: [String] = []
+            var updateProxyProviderHandler: NamedActionHandler?
+            var flushDNSCacheCallCount = 0
+            var flushDNSCacheHandler: ActionHandler?
+            var flushFakeIPCacheCallCount = 0
+            var flushFakeIPCacheHandler: ActionHandler?
         }
 
         private let state: OSAllocatedUnfairLock<State>
@@ -89,16 +110,26 @@
                 tun: .init(enable: false)
             ),
             proxies: ProxySnapshot = ProxySnapshot(proxies: [:]),
+            proxyProviders: ProxyProviderList = ProxyProviderList(providers: [:]),
+            ruleProviders: RuleProviderList = RuleProviderList(providers: [:]),
             delayResult: ProxyDelay = ProxyDelay(delay: 0),
             groupDelayResult: GroupDelays = [:],
             configsHandler: ConfigsHandler? = nil,
             setModeHandler: SetModeHandler? = nil,
             versionHandler: VersionHandler? = nil,
             proxiesHandler: ProxiesHandler? = nil,
+            proxyProvidersHandler: ProxyProvidersHandler? = nil,
+            ruleProvidersHandler: RuleProvidersHandler? = nil,
             selectHandler: SelectHandler? = nil,
             unpinHandler: UnpinHandler? = nil,
             delayHandler: DelayHandler? = nil,
-            groupDelayHandler: GroupDelayHandler? = nil
+            groupDelayHandler: GroupDelayHandler? = nil,
+            closeAllConnectionsHandler: ActionHandler? = nil,
+            updateGeoDataHandler: ActionHandler? = nil,
+            updateRuleProviderHandler: NamedActionHandler? = nil,
+            updateProxyProviderHandler: NamedActionHandler? = nil,
+            flushDNSCacheHandler: ActionHandler? = nil,
+            flushFakeIPCacheHandler: ActionHandler? = nil
         ) {
             self.state = OSAllocatedUnfairLock(
                 initialState: State(
@@ -109,12 +140,22 @@
                     setModeHandler: setModeHandler,
                     proxies: proxies,
                     proxiesHandler: proxiesHandler,
+                    proxyProviders: proxyProviders,
+                    proxyProvidersHandler: proxyProvidersHandler,
+                    ruleProviders: ruleProviders,
+                    ruleProvidersHandler: ruleProvidersHandler,
                     selectHandler: selectHandler,
                     unpinHandler: unpinHandler,
                     delayResult: delayResult,
                     delayHandler: delayHandler,
                     groupDelayResult: groupDelayResult,
-                    groupDelayHandler: groupDelayHandler
+                    groupDelayHandler: groupDelayHandler,
+                    closeAllConnectionsHandler: closeAllConnectionsHandler,
+                    updateGeoDataHandler: updateGeoDataHandler,
+                    updateRuleProviderHandler: updateRuleProviderHandler,
+                    updateProxyProviderHandler: updateProxyProviderHandler,
+                    flushDNSCacheHandler: flushDNSCacheHandler,
+                    flushFakeIPCacheHandler: flushFakeIPCacheHandler
                 ))
         }
 
@@ -128,6 +169,14 @@
 
         public var proxiesCallCount: Int {
             state.withLock { $0.proxiesCallCount }
+        }
+
+        public var proxyProvidersCallCount: Int {
+            state.withLock { $0.proxyProvidersCallCount }
+        }
+
+        public var ruleProvidersCallCount: Int {
+            state.withLock { $0.ruleProvidersCallCount }
         }
 
         public var selectCalls: [SelectCall] {
@@ -152,6 +201,26 @@
 
         public var closeAllConnectionsCallCount: Int {
             state.withLock { $0.closeAllConnectionsCallCount }
+        }
+
+        public var updateGeoDataCallCount: Int {
+            state.withLock { $0.updateGeoDataCallCount }
+        }
+
+        public var updateRuleProviderCalls: [String] {
+            state.withLock { $0.updateRuleProviderCalls }
+        }
+
+        public var updateProxyProviderCalls: [String] {
+            state.withLock { $0.updateProxyProviderCalls }
+        }
+
+        public var flushDNSCacheCallCount: Int {
+            state.withLock { $0.flushDNSCacheCallCount }
+        }
+
+        public var flushFakeIPCacheCallCount: Int {
+            state.withLock { $0.flushFakeIPCacheCallCount }
         }
 
         public var versionHandler: VersionHandler? {
@@ -184,6 +253,16 @@
             set { state.withLock { $0.proxiesHandler = newValue } }
         }
 
+        public var proxyProvidersHandler: ProxyProvidersHandler? {
+            get { state.withLock { $0.proxyProvidersHandler } }
+            set { state.withLock { $0.proxyProvidersHandler = newValue } }
+        }
+
+        public var ruleProvidersHandler: RuleProvidersHandler? {
+            get { state.withLock { $0.ruleProvidersHandler } }
+            set { state.withLock { $0.ruleProvidersHandler = newValue } }
+        }
+
         public var selectHandler: SelectHandler? {
             get { state.withLock { $0.selectHandler } }
             set { state.withLock { $0.selectHandler = newValue } }
@@ -212,6 +291,36 @@
         public var groupDelayHandler: GroupDelayHandler? {
             get { state.withLock { $0.groupDelayHandler } }
             set { state.withLock { $0.groupDelayHandler = newValue } }
+        }
+
+        public var closeAllConnectionsHandler: ActionHandler? {
+            get { state.withLock { $0.closeAllConnectionsHandler } }
+            set { state.withLock { $0.closeAllConnectionsHandler = newValue } }
+        }
+
+        public var updateGeoDataHandler: ActionHandler? {
+            get { state.withLock { $0.updateGeoDataHandler } }
+            set { state.withLock { $0.updateGeoDataHandler = newValue } }
+        }
+
+        public var updateRuleProviderHandler: NamedActionHandler? {
+            get { state.withLock { $0.updateRuleProviderHandler } }
+            set { state.withLock { $0.updateRuleProviderHandler = newValue } }
+        }
+
+        public var updateProxyProviderHandler: NamedActionHandler? {
+            get { state.withLock { $0.updateProxyProviderHandler } }
+            set { state.withLock { $0.updateProxyProviderHandler = newValue } }
+        }
+
+        public var flushDNSCacheHandler: ActionHandler? {
+            get { state.withLock { $0.flushDNSCacheHandler } }
+            set { state.withLock { $0.flushDNSCacheHandler = newValue } }
+        }
+
+        public var flushFakeIPCacheHandler: ActionHandler? {
+            get { state.withLock { $0.flushFakeIPCacheHandler } }
+            set { state.withLock { $0.flushFakeIPCacheHandler = newValue } }
         }
 
         public func version() async throws(MihomoError) -> CoreVersion {
@@ -310,12 +419,26 @@
 
         public func proxyProviders() async throws(MihomoError) -> ProxyProviderList {
             if Task.isCancelled { throw .cancelled }
-            return ProxyProviderList(providers: [:])
+            let (handler, fallback) = state.withLock { state in
+                state.proxyProvidersCallCount += 1
+                return (state.proxyProvidersHandler, state.proxyProviders)
+            }
+            if let handler {
+                return try await handler().get()
+            }
+            return fallback
         }
 
         public func ruleProviders() async throws(MihomoError) -> RuleProviderList {
             if Task.isCancelled { throw .cancelled }
-            return RuleProviderList(providers: [:])
+            let (handler, fallback) = state.withLock { state in
+                state.ruleProvidersCallCount += 1
+                return (state.ruleProvidersHandler, state.ruleProviders)
+            }
+            if let handler {
+                return try await handler().get()
+            }
+            return fallback
         }
 
         public func delay(of proxy: String, url: String, timeout: Duration) async throws(MihomoError) -> ProxyDelay {
@@ -351,7 +474,68 @@
 
         public func closeAllConnections() async throws(MihomoError) {
             if Task.isCancelled { throw .cancelled }
-            state.withLock { $0.closeAllConnectionsCallCount += 1 }
+            let handler = state.withLock { state in
+                state.closeAllConnectionsCallCount += 1
+                return state.closeAllConnectionsHandler
+            }
+            if let handler {
+                try await handler().get()
+            }
+        }
+
+        public func updateGeoData() async throws(MihomoError) {
+            if Task.isCancelled { throw .cancelled }
+            let handler = state.withLock { state in
+                state.updateGeoDataCallCount += 1
+                return state.updateGeoDataHandler
+            }
+            if let handler {
+                try await handler().get()
+            }
+        }
+
+        public func updateRuleProvider(named name: String) async throws(MihomoError) {
+            if Task.isCancelled { throw .cancelled }
+            let handler = state.withLock { state in
+                state.updateRuleProviderCalls.append(name)
+                return state.updateRuleProviderHandler
+            }
+            if let handler {
+                try await handler(name).get()
+            }
+        }
+
+        public func updateProxyProvider(named name: String) async throws(MihomoError) {
+            if Task.isCancelled { throw .cancelled }
+            let handler = state.withLock { state in
+                state.updateProxyProviderCalls.append(name)
+                return state.updateProxyProviderHandler
+            }
+            if let handler {
+                try await handler(name).get()
+            }
+        }
+
+        public func flushDNSCache() async throws(MihomoError) {
+            if Task.isCancelled { throw .cancelled }
+            let handler = state.withLock { state in
+                state.flushDNSCacheCallCount += 1
+                return state.flushDNSCacheHandler
+            }
+            if let handler {
+                try await handler().get()
+            }
+        }
+
+        public func flushFakeIPCache() async throws(MihomoError) {
+            if Task.isCancelled { throw .cancelled }
+            let handler = state.withLock { state in
+                state.flushFakeIPCacheCallCount += 1
+                return state.flushFakeIPCacheHandler
+            }
+            if let handler {
+                try await handler().get()
+            }
         }
     }
 #endif

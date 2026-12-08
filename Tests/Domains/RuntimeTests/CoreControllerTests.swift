@@ -979,6 +979,27 @@ struct CoreControllerTests {
         #expect(client.setModeCalls.isEmpty)
         #expect(controller.lastSettings?.mode == .rule)
     }
+
+    @Test func applyPropagatesUsesFakeIPFromComposedSubscription() async {
+        let controller = CoreController(process: MockCoreProcess())
+        let fakeIPYAML = Data("dns:\n  enable: true\n  enhanced-mode: fake-ip\nrules:\n  - MATCH,DIRECT\n".utf8)
+        await controller.apply(
+            profile: .subscription(id: "fake", name: "FakeIP", rawYAML: fakeIPYAML),
+            settings: CoreSettings()
+        )
+        guard case .running(let fakeInfo) = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+        #expect(fakeInfo.usesFakeIP)
+
+        await controller.apply(profile: .standby, settings: CoreSettings())
+        guard case .running(let standbyInfo) = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+        #expect(!standbyInfo.usesFakeIP)
+    }
 }
 
 private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
@@ -1006,6 +1027,15 @@ private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
         try await base.loadConfiguration(yaml, timeout: timeout)
     }
     func closeAllConnections() async throws(MihomoError) { try await base.closeAllConnections() }
+    func updateGeoData() async throws(MihomoError) { try await base.updateGeoData() }
+    func updateRuleProvider(named name: String) async throws(MihomoError) {
+        try await base.updateRuleProvider(named: name)
+    }
+    func updateProxyProvider(named name: String) async throws(MihomoError) {
+        try await base.updateProxyProvider(named: name)
+    }
+    func flushDNSCache() async throws(MihomoError) { try await base.flushDNSCache() }
+    func flushFakeIPCache() async throws(MihomoError) { try await base.flushFakeIPCache() }
 
     func traffic() -> MihomoStream<TrafficSample> { mockStreams.traffic() }
     func memory() -> MihomoStream<MemorySample> { mockStreams.memory() }

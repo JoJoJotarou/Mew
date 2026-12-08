@@ -66,6 +66,7 @@ public final class AppModel {
         )
         self.subscriptions = subscriptionsModel
         let preferences = services.platform.preferences
+        let updater = services.platform.updater
         core.onRunningModeChanged = { mode in
             preferences[.outboundMode] = mode.rawValue
         }
@@ -74,6 +75,7 @@ public final class AppModel {
             trafficLedger: trafficLedger,
             preferences: preferences,
             coreState: { [weak core] in core?.state ?? .stopped },
+            coreClient: { [weak core] in core?.client },
             outboundMode: {
                 Self.savedOutboundMode(from: preferences)
             },
@@ -96,6 +98,18 @@ public final class AppModel {
             isUpdatingAllSubscriptions: { [weak subscriptionsModel] in
                 subscriptionsModel?.isUpdatingAll ?? false
             },
+            configuredMixedPort: {
+                UInt16(exactly: preferences[.mixedPort]) ?? 7890
+            },
+            availableUpdateVersion: { [weak updater] in
+                updater?.availableUpdateVersion
+            },
+            canCheckForUpdates: { [weak updater] in
+                updater?.canCheckForUpdates ?? false
+            },
+            geoUpdatedAt: services.geoUpdatedAt,
+            copyToPasteboard: services.copyToPasteboard,
+            clock: services.platform.clock,
             now: services.platform.now,
             clipboardText: clipboardText,
             onSelectMode: { mode in
@@ -118,7 +132,14 @@ public final class AppModel {
                 case .invalid(let message):
                     return message
                 }
-            }
+            },
+            onRestartCore: {
+                callbacks.reload?()
+            },
+            onCheckForUpdates: { [weak updater] in
+                updater?.checkForUpdates()
+            },
+            onOpenLogsFolder: services.openLogsFolder
         )
         callbacks.reload = { [weak self] in
             self?.scheduleCoreReload()

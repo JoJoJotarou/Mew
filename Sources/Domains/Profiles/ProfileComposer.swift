@@ -115,7 +115,14 @@ private struct Composition {
     }
 
     func output() throws(ProfileComposerError) -> RuntimeConfig {
-        RuntimeConfig(yaml: Data(try Self.serialize(root).utf8), overrides: overrides)
+        RuntimeConfig(yaml: Data(try Self.serialize(root).utf8), overrides: overrides, usesFakeIP: usesFakeIP)
+    }
+
+    private var usesFakeIP: Bool {
+        guard let dns = Self.mergedCaseInsensitive("dns", in: root), dns.mapping != nil else { return false }
+        let enabled = Self.boolValue(Self.mergedCaseInsensitive("enable", in: dns)) ?? false
+        let mode = Self.mergedCaseInsensitive("enhanced-mode", in: dns)?.string?.lowercased()
+        return enabled && mode == "fake-ip"
     }
 
     private mutating func write(
@@ -181,6 +188,35 @@ private struct Composition {
             }
         }
         return nil
+    }
+
+    /// Case-insensitive variant of `merged(_:in:)` matching mihomo's mapstructure key matching.
+    private static func mergedCaseInsensitive(_ key: String, in node: Node) -> Node? {
+        guard let mapping = node.mapping else { return nil }
+        let target = key.lowercased()
+        for pair in mapping where !SubscriptionDocument.isMergeKey(pair.key) {
+            if let name = pair.key.string, name.lowercased() == target {
+                return pair.value
+            }
+        }
+        for pair in mapping where SubscriptionDocument.isMergeKey(pair.key) {
+            let sources = pair.value.sequence.map(Array.init) ?? [pair.value]
+            for source in sources {
+                if let value = mergedCaseInsensitive(key, in: source) { return value }
+            }
+        }
+        return nil
+    }
+
+    /// Coerces both native YAML booleans and quoted `"true"` / `"false"` scalars like mihomo does.
+    private static func boolValue(_ node: Node?) -> Bool? {
+        guard let node else { return nil }
+        if let flag = node.bool { return flag }
+        switch node.string?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "true": return true
+        case "false": return false
+        default: return nil
+        }
     }
 
     private static func digest(_ text: String) -> String {

@@ -116,7 +116,11 @@ public struct FlyoutShellView: View {
         case .global:
             GlobalNodeListView(model: model)
         case .subscriptions, .core:
-            let layout = FlyoutShellLayout(rows: model.flyoutRows(for: flyout).count)
+            let layout = FlyoutShellLayout(
+                flyout: flyout,
+                rows: model.flyoutRows(for: flyout).count,
+                sections: model.flyoutSectionCount(for: flyout)
+            )
             content(for: flyout, layout: layout)
         }
     }
@@ -144,53 +148,7 @@ public struct FlyoutShellView: View {
         case .subscriptions, .groups, .global:
             EmptyView()
         case .core:
-            shellActionRow(
-                id: PanelRowID.coreCloseConnections,
-                title: Text("Close All Connections", bundle: .module),
-                icon: "xmark.circle"
-            ) {
-                model.activateRow(rowID: PanelRowID.coreCloseConnections)
-            }
-            .disabled(!model.isCoreRunning)
-            shellActionRow(
-                id: PanelRowID.coreRestart,
-                title: Text("Restart Core", bundle: .module),
-                icon: "arrow.clockwise"
-            ) {
-                model.activateRow(rowID: PanelRowID.coreRestart)
-            }
-            shellActionRow(
-                id: PanelRowID.coreSettings,
-                title: Text("Core Settings…", bundle: .module),
-                icon: "gearshape"
-            ) {
-                model.activateRow(rowID: PanelRowID.coreSettings)
-            }
+            CoreFlyoutView(model: model)
         }
     }
-
-    private func shellActionRow(
-        id: String,
-        title: Text,
-        icon: String,
-        opensFlyout: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isFocused = model.keyboard.isFlyoutOpen && model.keyboard.flyoutFocusedRowID == id
-        return Button(action: action) {
-            HStack(spacing: Metrics.columnSpacing) {
-                RowIcon(systemName: icon)
-                title
-                    .font(Typography.row)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: Metrics.columnSpacing)
-                if opensFlyout {
-                    DisclosureChevron()
-                }
-            }
-        }
-        .buttonStyle(PanelRowButtonStyle(isFocused: isFocused))
-    }
-
 }

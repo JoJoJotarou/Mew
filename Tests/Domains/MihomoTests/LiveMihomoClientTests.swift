@@ -93,6 +93,22 @@ struct LiveMihomoClientTests {
         #expect(try await client.connections().connections.isEmpty)
     }
 
+    @Test func flushesDNSAndFakeIPCachesAndReportsUnknownProviders() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        let (core, client) = try await Self.start(environment)
+        defer { core.stop() }
+
+        try await client.flushDNSCache()
+        try await client.flushFakeIPCache()
+
+        await #expect(throws: MihomoError.rejected(status: 404, message: "Resource not found")) {
+            try await client.updateRuleProvider(named: "NoSuchRule/Provider 100%")
+        }
+        await #expect(throws: MihomoError.rejected(status: 404, message: "Resource not found")) {
+            try await client.updateProxyProvider(named: "NoSuchProxy/Provider 100%")
+        }
+    }
+
     @Test func measuresDelays() async throws {
         let environment = try #require(ContractEnvironment.current)
         let server = try await LocalHTTPServer()

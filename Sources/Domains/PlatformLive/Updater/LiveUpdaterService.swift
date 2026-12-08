@@ -9,6 +9,7 @@ import Sparkle
 @Observable
 public final class LiveUpdaterService: UpdaterService {
     public private(set) var canCheckForUpdates = false
+    public private(set) var availableUpdateVersion: String?
     public var automaticallyChecksForUpdates: Bool {
         didSet {
             guard controller.updater.automaticallyChecksForUpdates != automaticallyChecksForUpdates
@@ -18,17 +19,23 @@ public final class LiveUpdaterService: UpdaterService {
     }
 
     @ObservationIgnored private let controller: SPUStandardUpdaterController
+    @ObservationIgnored private let delegateProxy: UpdaterDelegateProxy
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var canCheckObservation: NSKeyValueObservation?
     @ObservationIgnored private var automaticChecksObservation: NSKeyValueObservation?
 
     public init() {
+        let delegateProxy = UpdaterDelegateProxy()
+        self.delegateProxy = delegateProxy
         controller = SPUStandardUpdaterController(
             startingUpdater: false,
-            updaterDelegate: nil,
+            updaterDelegate: delegateProxy,
             userDriverDelegate: nil
         )
         automaticallyChecksForUpdates = controller.updater.automaticallyChecksForUpdates
+        delegateProxy.onUpdateVersion = { [weak self] version in
+            self?.availableUpdateVersion = version
+        }
         canCheckObservation = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) {
             [weak self] updater, _ in
             MainActor.assumeIsolated {
@@ -53,5 +60,41 @@ public final class LiveUpdaterService: UpdaterService {
 
     public func checkForUpdates() {
         controller.checkForUpdates(nil)
+    }
+}
+
+@MainActor
+private final class UpdaterDelegateProxy: NSObject, SPUUpdaterDelegate {
+    var onUpdateVersion: (@MainActor (String?) -> Void)?
+
+    nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        let version = item.displayVersionString
+        MainActor.assumeIsolated {
+            onUpdateVersion?(version)
+        }
+    }
+
+    nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated {
+            onUpdateVersion?(nil)
+        }
+    }
+
+    nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) {
+        MainActor.assumeIsolated {
+            onUpdateVersion?(nil)
+        }
+    }
+
+    nonisolated func updater(
+        _ updater: SPUUpdater,
+        userDidMake choice: SPUUserUpdateChoice,
+        forUpdate updateItem: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        guard choice == .skip else { return }
+        MainActor.assumeIsolated {
+            onUpdateVersion?(nil)
+        }
     }
 }

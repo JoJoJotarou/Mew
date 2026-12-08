@@ -42,12 +42,20 @@ public struct CoreRunningInfo: Equatable, Sendable {
     public let ports: CorePorts
     public let mode: ProxyMode
     public let overrides: [Override]
+    public let usesFakeIP: Bool
 
-    public init(profile: CoreProfileSummary, ports: CorePorts, mode: ProxyMode, overrides: [Override]) {
+    public init(
+        profile: CoreProfileSummary,
+        ports: CorePorts,
+        mode: ProxyMode,
+        overrides: [Override],
+        usesFakeIP: Bool = false
+    ) {
         self.profile = profile
         self.ports = ports
         self.mode = mode
         self.overrides = overrides
+        self.usesFakeIP = usesFakeIP
     }
 }
 
@@ -234,7 +242,8 @@ public final class CoreController {
                 profile: latest.profile,
                 ports: latest.ports,
                 mode: mode,
-                overrides: latest.overrides
+                overrides: latest.overrides,
+                usesFakeIP: latest.usesFakeIP
             ))
         onRunningModeChanged?(mode)
     }
@@ -427,7 +436,8 @@ public final class CoreController {
                 profile: summary,
                 ports: ports,
                 mode: settings.mode,
-                overrides: runtimeConfig.overrides
+                overrides: runtimeConfig.overrides,
+                usesFakeIP: runtimeConfig.usesFakeIP
             ))
     }
 

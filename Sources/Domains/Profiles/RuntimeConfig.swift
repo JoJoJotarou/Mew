@@ -23,6 +23,13 @@ public struct ComposerSettings: Sendable, Equatable {
 public struct RuntimeConfig: Sendable, Equatable {
     public let yaml: Data
     public let overrides: [Override]
+    public let usesFakeIP: Bool
+
+    public init(yaml: Data, overrides: [Override], usesFakeIP: Bool = false) {
+        self.yaml = yaml
+        self.overrides = overrides
+        self.usesFakeIP = usesFakeIP
+    }
 }
 
 /// One key Mew wrote: what the subscription said and what Mew wrote instead, as YAML text.

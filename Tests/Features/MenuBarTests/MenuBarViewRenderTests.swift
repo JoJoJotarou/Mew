@@ -44,6 +44,16 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
+    @Test func panelUpdateAvailable() throws {
+        let model = makeRunningModel(availableUpdateVersion: "1.2.0")
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelUpdateAvailableDark() throws {
+        let model = makeRunningModel(availableUpdateVersion: "1.2.0")
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
     @Test func panelStopped() throws {
         let model = MenuBarModel(coreState: { .stopped })
         try renderPanel(model, appearance: .aqua)
@@ -269,6 +279,7 @@ struct MenuBarViewRenderTests {
         subscriptions: [Subscription]? = nil,
         activeID: String? = "sub-1",
         updatingIDs: Set<String> = [],
+        availableUpdateVersion: String? = nil,
         clipboardText: String? = nil
     ) -> MenuBarModel {
         let defaultSub = makeSubscription(
@@ -298,9 +309,26 @@ struct MenuBarViewRenderTests {
             subscriptions: { list },
             activeSubscriptionID: { activeID },
             updatingSubscriptionIDs: { updatingIDs },
+            availableUpdateVersion: { availableUpdateVersion },
             now: { Self.now },
             clipboardText: { clipboardText }
         )
+    }
+
+    @Test func flyoutCoreFull() async throws {
+        try await renderCoreFlyout(full: true, appearance: .aqua)
+    }
+
+    @Test func flyoutCoreFullDark() async throws {
+        try await renderCoreFlyout(full: true, appearance: .darkAqua)
+    }
+
+    @Test func flyoutCoreMinimal() async throws {
+        try await renderCoreFlyout(full: false, appearance: .aqua)
+    }
+
+    @Test func flyoutCoreMinimalDark() async throws {
+        try await renderCoreFlyout(full: false, appearance: .darkAqua)
     }
 
     private func makeSessionModel(
@@ -647,18 +675,76 @@ struct MenuBarViewRenderTests {
         try renderFlyout(model, flyout: flyout, appearance: appearance, function: function)
     }
 
+    private func renderCoreFlyout(
+        full: Bool,
+        appearance: NSAppearance.Name,
+        function: String = #function
+    ) async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let client: MockMihomoClient
+        let geoUpdatedAt: Date?
+        if full {
+            client = MockMihomoClient(
+                proxyProviders: ProxyProviderList(providers: [
+                    "airport": ProxyProvider(
+                        name: "airport",
+                        type: "Proxy",
+                        vehicleType: "HTTP",
+                        proxies: [],
+                        updatedAt: ISO8601DateFormatter().string(from: now.addingTimeInterval(-3600 * 3))
+                    )
+                ]),
+                ruleProviders: RuleProviderList(providers: [
+                    "reject": RuleProvider(
+                        name: "reject",
+                        type: "Rule",
+                        vehicleType: "HTTP",
+                        behavior: "Domain",
+                        ruleCount: 100,
+                        updatedAt: ISO8601DateFormatter().string(from: now.addingTimeInterval(-3600 * 24 * 2))
+                    )
+                ])
+            )
+            geoUpdatedAt = now.addingTimeInterval(-3600 * 24 * 5)
+        } else {
+            client = MockMihomoClient()
+            geoUpdatedAt = nil
+        }
+
+        let info = CoreRunningInfo(
+            profile: .subscription(id: "sub-1", name: "Tokyo High-Speed"),
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: [],
+            usesFakeIP: full
+        )
+        let model = MenuBarModel(
+            coreState: { .running(info) },
+            coreClient: { client },
+            geoUpdatedAt: { geoUpdatedAt },
+            clock: PassiveClock(),
+            now: { now },
+            languageIdentifier: "en"
+        )
+        model.panelDidOpen()
+        model.openFlyout(.core, anchorOffset: 240)
+        await model.refreshCoreMaintenance()
+        try renderFlyout(model, flyout: .core, rowTop: 420, appearance: appearance, function: function)
+    }
+
     private func renderFlyout(
         _ model: MenuBarModel,
         flyout: Flyout,
+        rowTop: CGFloat = 520,
         appearance: NSAppearance.Name,
         function: String
     ) throws {
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let main = NSRect(x: 400, y: 300, width: Metrics.panelWidth, height: 320)
+        let main = NSRect(x: 400, y: 300, width: Metrics.panelWidth, height: 420)
         let maxHeight: CGFloat = 664
         let placement = FlyoutPlacement(
             mainPanelFrame: main,
-            rowTop: 520,
+            rowTop: rowTop,
             contentHeight: model.flyoutContentHeight(for: flyout, cappedAt: maxHeight),
             roomHeight: model.flyoutRoomHeight(for: flyout, cappedAt: maxHeight),
             maxHeight: maxHeight,

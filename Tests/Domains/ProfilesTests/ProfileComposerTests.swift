@@ -469,6 +469,20 @@ struct ProfileComposerTests {
         #expect(roots.isDisjoint(with: ["proxies", "proxy-groups", "rules", "hosts", "sniffer", "ipv6", "secret"]))
         #expect(config.overrides.contains(changed(["allow-lan"], "true", "false", .loopbackOnly)))
         #expect(!config.overrides.contains { $0.keyPath == ["find-process-mode"] })
+        #expect(config.usesFakeIP)
+    }
+
+    @Test func detectsFakeIPOnlyWhenDNSEnabledWithFakeIPMode() throws {
+        #expect(try !ProfileComposer.standby(settings: settings).usesFakeIP)
+        #expect(try !compose("dns: {enable: false, enhanced-mode: fake-ip}").usesFakeIP)
+        #expect(try !compose("dns: {enable: true, enhanced-mode: redir-host}").usesFakeIP)
+        #expect(try !compose("dns: {enhanced-mode: fake-ip}").usesFakeIP)
+        #expect(try compose("dns: {enable: true, enhanced-mode: fake-ip}").usesFakeIP)
+        #expect(try compose("DNS: {Enable: \"true\", Enhanced-Mode: FAKE-IP}").usesFakeIP)
+        #expect(try !compose("DNS: {Enable: \"false\", Enhanced-Mode: fake-ip}").usesFakeIP)
+        #expect(
+            try compose("d: &d {enhanced-mode: fake-ip}\ndns: {<<: *d, enable: true}").usesFakeIP
+        )
     }
 }
 

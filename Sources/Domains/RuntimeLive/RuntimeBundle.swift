@@ -58,4 +58,19 @@ public struct RuntimeBundle: Equatable, Sendable {
             makeClient: makeClient
         )
     }
+
+    /// Most recent modification date across runtime GEO files in `home`, falling back to
+    /// bundled GEO files in `geoData` before the core has copied them.
+    public func geoUpdatedAt() -> Date? {
+        latestGeoModificationDate(in: home) ?? latestGeoModificationDate(in: geoData)
+    }
+
+    private func latestGeoModificationDate(in directory: URL) -> Date? {
+        let manager = FileManager.default
+        return LiveCoreProcess.geoFiles.compactMap { name -> Date? in
+            let url = directory.appending(path: name)
+            guard let attributes = try? manager.attributesOfItem(atPath: url.path) else { return nil }
+            return attributes[.modificationDate] as? Date
+        }.max()
+    }
 }

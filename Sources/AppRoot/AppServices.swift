@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Mihomo
 import Platform
@@ -14,6 +15,8 @@ public struct AppServices {
     public let coreProcess: any CoreProcess
     public let trafficLedgerStore: any TrafficLedgerStore
     public let openLogsFolder: @MainActor () -> Void
+    public let geoUpdatedAt: @MainActor () -> Date?
+    public let copyToPasteboard: @MainActor (String) -> Void
 
     public init(
         platform: PlatformServices,
@@ -21,7 +24,9 @@ public struct AppServices {
         subscriptionUpdater: any SubscriptionUpdating,
         coreProcess: any CoreProcess,
         trafficLedgerStore: any TrafficLedgerStore,
-        openLogsFolder: @escaping @MainActor () -> Void
+        openLogsFolder: @escaping @MainActor () -> Void,
+        geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
+        copyToPasteboard: @escaping @MainActor (String) -> Void = AppServices.systemPasteboardCopy
     ) {
         self.platform = platform
         self.subscriptionStore = subscriptionStore
@@ -29,6 +34,13 @@ public struct AppServices {
         self.coreProcess = coreProcess
         self.trafficLedgerStore = trafficLedgerStore
         self.openLogsFolder = openLogsFolder
+        self.geoUpdatedAt = geoUpdatedAt
+        self.copyToPasteboard = copyToPasteboard
+    }
+
+    public static func systemPasteboardCopy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     #if DEBUG
@@ -38,7 +50,9 @@ public struct AppServices {
             subscriptionUpdater: any SubscriptionUpdating = MockSubscriptionUpdater(),
             coreProcess: any CoreProcess = MockCoreProcess(),
             trafficLedgerStore: any TrafficLedgerStore = MockTrafficLedgerStore(),
-            openLogsFolder: @escaping @MainActor () -> Void = {}
+            openLogsFolder: @escaping @MainActor () -> Void = {},
+            geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
+            copyToPasteboard: @escaping @MainActor (String) -> Void = { _ in }
         ) -> Self {
             Self(
                 platform: platform,
@@ -46,7 +60,9 @@ public struct AppServices {
                 subscriptionUpdater: subscriptionUpdater,
                 coreProcess: coreProcess,
                 trafficLedgerStore: trafficLedgerStore,
-                openLogsFolder: openLogsFolder
+                openLogsFolder: openLogsFolder,
+                geoUpdatedAt: geoUpdatedAt,
+                copyToPasteboard: copyToPasteboard
             )
         }
     #endif

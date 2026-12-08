@@ -1,5 +1,7 @@
 import CoreFoundation
+import Foundation
 import Mihomo
+import Observation
 import Platform
 import Profiles
 import Runtime
@@ -179,8 +181,13 @@ struct MenuBarModelTests {
         #expect(model.activeFlyout == nil)
         #expect(model.keyboard.focusedRowID == PanelRowID.groups)
 
-        // Navigate to Settings… and press Return.
+        // Navigate to Settings… across the full Bottom Menu and press Return.
+        _ = model.moveFocusDown()  // copyProxyCommand
+        #expect(model.keyboard.focusedRowID == PanelRowID.copyProxyCommand)
         _ = model.moveFocusDown()  // core
+        #expect(model.keyboard.focusedRowID == PanelRowID.core)
+        _ = model.moveFocusDown()  // checkForUpdates
+        #expect(model.keyboard.focusedRowID == PanelRowID.checkForUpdates)
         _ = model.moveFocusDown()  // settings
         #expect(model.keyboard.focusedRowID == PanelRowID.settings)
         #expect(model.activateFocusedRow())
@@ -1090,5 +1097,587 @@ struct MenuBarModelTests {
     private func makeNode(_ name: String, type: String = "Shadowsocks", delay: Int?) -> ProxyNode {
         let history = delay.map { [DelayPoint(time: "2026-12-08T00:00:00Z", delay: $0)] } ?? []
         return ProxyNode(name: name, type: type, history: history, now: nil, all: nil, fixed: nil, udp: true)
+    }
+
+    @Test func terminalProxyCommandUsesActiveOrConfiguredMixedPort() {
+        #expect(
+            TerminalProxyCommand.command(mixedPort: 7890)
+                == "export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890 all_proxy=socks5://127.0.0.1:7890 no_proxy=localhost,127.0.0.1,::1"
+        )
+
+        final class Box {
+            var state: CoreState = .stopped
+        }
+        let box = Box()
+        let model = MenuBarModel(
+            coreState: { box.state },
+            configuredMixedPort: { 7895 }
+        )
+        #expect(model.activeMixedPort == 7895)
+        #expect(model.terminalProxyCommand == TerminalProxyCommand.command(mixedPort: 7895))
+
+        box.state = .starting(profile: .standby, ports: CorePorts(mixed: 7891, controller: 9091))
+        #expect(model.activeMixedPort == 7891)
+
+        box.state = .running(
+            CoreRunningInfo(
+                profile: .standby,
+                ports: CorePorts(mixed: 7899, controller: 9099),
+                mode: .rule,
+                overrides: []
+            )
+        )
+        #expect(model.activeMixedPort == 7899)
+        #expect(model.terminalProxyCommand == TerminalProxyCommand.command(mixedPort: 7899))
+    }
+
+    @Test func copyTerminalProxyCommandConfirmsFor800msThenDismissesAndCancelsOnEarlyClose() async {
+        let clock = TestClock()
+        var sleeps = clock.sleeps.makeAsyncIterator()
+        var copied: [String] = []
+        let running = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7892, controller: 9092),
+            mode: .rule,
+            overrides: []
+        )
+        let model = MenuBarModel(
+            coreState: { .running(running) },
+            copyToPasteboard: { copied.append($0) },
+            clock: clock,
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+
+        // 1. Copy shows confirmation for 800 ms and dismisses the panel when timer ends.
+        model.panelDidOpen()
+        model.copyTerminalProxyCommand()
+        #expect(copied == [TerminalProxyCommand.command(mixedPort: 7892)])
+        #expect(model.isProxyCommandCopied)
+        #expect(model.isPanelOpen)
+
+        // Second tap while confirming does not duplicate copy.
+        model.copyTerminalProxyCommand()
+        #expect(copied.count == 1)
+
+        let firstSleep = await sleeps.next()
+        #expect(firstSleep?.duration == .milliseconds(800))
+        firstSleep?.end()
+        while model.isPanelOpen {
+            await Task.yield()
+        }
+        #expect(!model.isProxyCommandCopied)
+        #expect(!model.isPanelOpen)
+
+        // 2. Closing the panel early cancels the pending timer and resets state cleanly.
+        model.panelDidOpen()
+        model.copyTerminalProxyCommand()
+        #expect(model.isProxyCommandCopied)
+        let secondSleep = await sleeps.next()
+        model.panelDidClose()
+        #expect(!model.isPanelOpen)
+        #expect(!model.isProxyCommandCopied)
+        secondSleep?.end()
+        await Task.yield()
+        #expect(!model.isPanelOpen)
+    }
+
+    @Test func checkForUpdatesRespectsEnabledStateAndBadgeVersion() {
+        final class Box {
+            var canCheck = false
+            var available: String? = "1.2.0"
+            var checked = 0
+        }
+        let box = Box()
+        let model = MenuBarModel(
+            availableUpdateVersion: { box.available },
+            canCheckForUpdates: { box.canCheck },
+            onCheckForUpdates: { box.checked += 1 }
+        )
+        model.panelDidOpen()
+        #expect(model.availableUpdateVersion == "1.2.0")
+        #expect(!model.canCheckForUpdates)
+        #expect(!model.activateRow(rowID: PanelRowID.checkForUpdates))
+        #expect(box.checked == 0)
+        #expect(model.isPanelOpen)
+
+        box.canCheck = true
+        box.available = nil
+        #expect(model.canCheckForUpdates)
+        #expect(model.availableUpdateVersion == nil)
+        #expect(model.activateRow(rowID: PanelRowID.checkForUpdates))
+        #expect(box.checked == 1)
+        #expect(!model.isPanelOpen)
+    }
+
+    @Test func coreFlyoutFiltersHTTPProvidersSelectsOldestTimestampAndChecksFakeIP() async {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let geoDate = now.addingTimeInterval(-3600)
+        let client = MockMihomoClient(
+            proxyProviders: ProxyProviderList(providers: [
+                "Select": ProxyProvider(
+                    name: "Select",
+                    type: "Proxy",
+                    vehicleType: "Compatible",
+                    proxies: [],
+                    updatedAt: "0001-01-01T00:00:00Z"
+                ),
+                "inline": ProxyProvider(
+                    name: "inline",
+                    type: "Proxy",
+                    vehicleType: "Inline",
+                    proxies: [],
+                    updatedAt: "2026-01-01T00:00:00Z"
+                ),
+                "airport-b": ProxyProvider(
+                    name: "airport-b",
+                    type: "Proxy",
+                    vehicleType: "HTTP",
+                    proxies: [],
+                    updatedAt: "2026-12-06T11:23:37.289039-08:00"
+                ),
+                "airport-a": ProxyProvider(
+                    name: "airport-a",
+                    type: "Proxy",
+                    vehicleType: "HTTP",
+                    proxies: [],
+                    updatedAt: "2026-12-05T10:00:00Z"
+                ),
+                "airport-zero": ProxyProvider(
+                    name: "airport-zero",
+                    type: "Proxy",
+                    vehicleType: "HTTP",
+                    proxies: [],
+                    updatedAt: "0001-01-01T00:00:00Z"
+                ),
+            ]),
+            ruleProviders: RuleProviderList(providers: [
+                "inline-rules": RuleProvider(
+                    name: "inline-rules",
+                    type: "Rule",
+                    vehicleType: "Inline",
+                    behavior: "Domain",
+                    ruleCount: 3,
+                    updatedAt: "2026-01-01T00:00:00Z"
+                ),
+                "local-rules": RuleProvider(
+                    name: "local-rules",
+                    type: "Rule",
+                    vehicleType: "File",
+                    behavior: "Domain",
+                    ruleCount: 10,
+                    updatedAt: "2026-01-02T00:00:00Z"
+                ),
+                "reject": RuleProvider(
+                    name: "reject",
+                    type: "Rule",
+                    vehicleType: "HTTP",
+                    behavior: "Domain",
+                    ruleCount: 100,
+                    updatedAt: "0001-01-01T00:00:00Z"
+                ),
+            ])
+        )
+        final class Box {
+            var usesFakeIP = false
+        }
+        let box = Box()
+        let model = MenuBarModel(
+            coreState: {
+                .running(
+                    CoreRunningInfo(
+                        profile: .standby,
+                        ports: CorePorts(mixed: 7890, controller: 9090),
+                        mode: .rule,
+                        overrides: [],
+                        usesFakeIP: box.usesFakeIP
+                    )
+                )
+            },
+            coreClient: { client },
+            geoUpdatedAt: { geoDate },
+            clock: TestClock(),
+            now: { now }
+        )
+
+        model.panelDidOpen()
+        model.openFlyout(.core, anchorOffset: 100, focusFirst: true)
+        await model.refreshCoreMaintenance()
+
+        #expect(model.geoUpdatedAt == geoDate)
+        #expect(model.httpRuleProviders.map(\.name) == ["reject"])
+        #expect(model.ruleProvidersUpdatedAt == nil)
+        #expect(model.httpProxyProviders.map(\.name) == ["airport-a", "airport-b", "airport-zero"])
+        #expect(model.proxyProvidersUpdatedAt == ProviderTimestamp.parse("2026-12-05T10:00:00Z"))
+
+        let withoutFakeIP = model.flyoutRows(for: .core).map(\.id)
+        #expect(
+            withoutFakeIP == [
+                PanelRowID.coreCloseConnections,
+                PanelRowID.coreRestart,
+                PanelRowID.coreUpdateGeo,
+                PanelRowID.coreUpdateRuleProviders,
+                PanelRowID.coreUpdateProxyProviders,
+                PanelRowID.coreClearDNSCache,
+                PanelRowID.coreOpenLogs,
+            ]
+        )
+        #expect(model.flyoutSectionCount(for: .core) == 4)
+
+        box.usesFakeIP = true
+        let withFakeIP = model.flyoutRows(for: .core).map(\.id)
+        #expect(
+            withFakeIP == [
+                PanelRowID.coreCloseConnections,
+                PanelRowID.coreRestart,
+                PanelRowID.coreUpdateGeo,
+                PanelRowID.coreUpdateRuleProviders,
+                PanelRowID.coreUpdateProxyProviders,
+                PanelRowID.coreClearDNSCache,
+                PanelRowID.coreClearFakeIPCache,
+                PanelRowID.coreOpenLogs,
+            ]
+        )
+    }
+
+    @Test func coreFlyoutUpdatesProvidersConcurrentlyAndReportsPartialFailures() async {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let client = MockMihomoClient(
+            proxyProviders: ProxyProviderList(providers: [
+                "p1": ProxyProvider(
+                    name: "p1",
+                    type: "Proxy",
+                    vehicleType: "HTTP",
+                    proxies: [],
+                    updatedAt: "2026-12-05T10:00:00Z"
+                ),
+                "p2": ProxyProvider(
+                    name: "p2",
+                    type: "Proxy",
+                    vehicleType: "HTTP",
+                    proxies: [],
+                    updatedAt: "2026-12-06T10:00:00Z"
+                ),
+            ]),
+            ruleProviders: RuleProviderList(providers: [
+                "r1": RuleProvider(
+                    name: "r1",
+                    type: "Rule",
+                    vehicleType: "HTTP",
+                    behavior: "Domain",
+                    ruleCount: 1,
+                    updatedAt: "2026-12-05T10:00:00Z"
+                ),
+                "r2": RuleProvider(
+                    name: "r2",
+                    type: "Rule",
+                    vehicleType: "HTTP",
+                    behavior: "Domain",
+                    ruleCount: 2,
+                    updatedAt: "2026-12-05T11:00:00Z"
+                ),
+                "r3": RuleProvider(
+                    name: "r3",
+                    type: "Rule",
+                    vehicleType: "HTTP",
+                    behavior: "Domain",
+                    ruleCount: 3,
+                    updatedAt: "2026-12-05T12:00:00Z"
+                ),
+                "r4": RuleProvider(
+                    name: "r4",
+                    type: "Rule",
+                    vehicleType: "HTTP",
+                    behavior: "Domain",
+                    ruleCount: 4,
+                    updatedAt: "2026-12-05T13:00:00Z"
+                ),
+            ]),
+            updateRuleProviderHandler: { name in
+                if name == "r2" {
+                    return .failure(.rejected(status: 502, message: "bad gateway"))
+                }
+                return .success(())
+            }
+        )
+        let model = MenuBarModel(
+            coreState: {
+                .running(
+                    CoreRunningInfo(
+                        profile: .standby,
+                        ports: CorePorts(mixed: 7890, controller: 9090),
+                        mode: .rule,
+                        overrides: []
+                    )
+                )
+            },
+            coreClient: { client },
+            clock: TestClock(),
+            now: { now }
+        )
+
+        model.panelDidOpen()
+        model.openFlyout(.core, anchorOffset: 100)
+        await model.refreshCoreMaintenance()
+
+        // Proxy providers: all succeed -> updatedAt becomes `now`, flyout stays open.
+        model.updateProxyProviders()
+        while model.proxyProvidersUpdateStatus == .updating {
+            await Task.yield()
+        }
+        #expect(Set(client.updateProxyProviderCalls) == ["p1", "p2"])
+        #expect(model.proxyProvidersUpdateStatus == .idle)
+        #expect(model.proxyProvidersUpdatedAt == now)
+        #expect(model.activeFlyout == .core)
+
+        // Rule providers: 3 succeed, 1 fails -> partial failure summary & tooltip, flyout stays open.
+        model.updateRuleProviders()
+        while model.ruleProvidersUpdateStatus == .updating {
+            await Task.yield()
+        }
+        #expect(Set(client.updateRuleProviderCalls) == ["r1", "r2", "r3", "r4"])
+        #expect(
+            model.ruleProvidersUpdateStatus
+                == .failed(succeeded: 3, failed: 1, tooltip: "r2: HTTP 502: bad gateway")
+        )
+        #expect(model.activeFlyout == .core)
+
+        // GEO update: success updates geoUpdatedAt to `now`, failure shows failed status.
+        model.updateGeoData()
+        while model.geoUpdateStatus == .running {
+            await Task.yield()
+        }
+        #expect(client.updateGeoDataCallCount == 1)
+        #expect(model.geoUpdateStatus == .idle)
+        #expect(model.geoUpdatedAt == now)
+
+        client.updateGeoDataHandler = { .failure(.timedOut) }
+        model.updateGeoData()
+        while model.geoUpdateStatus == .running {
+            await Task.yield()
+        }
+        #expect(model.geoUpdateStatus == .failed(tooltip: "Request timed out."))
+    }
+
+    @Test func cacheFlushAndCloseConnectionsConfirmFor800msThenCloseFlyout() async {
+        let clock = TestClock()
+        var sleeps = clock.sleeps.makeAsyncIterator()
+        let client = MockMihomoClient()
+        let model = MenuBarModel(
+            coreState: {
+                .running(
+                    CoreRunningInfo(
+                        profile: .standby,
+                        ports: CorePorts(mixed: 7890, controller: 9090),
+                        mode: .rule,
+                        overrides: [],
+                        usesFakeIP: true
+                    )
+                )
+            },
+            coreClient: { client },
+            clock: clock,
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+
+        model.panelDidOpen()
+        model.openFlyout(.core, anchorOffset: 100)
+
+        // 1. Clear DNS Cache -> confirmed for 800 ms, then closes flyout (keeps panel open).
+        model.clearDNSCache()
+        let dnsSleep = await sleeps.next()
+        #expect(dnsSleep?.duration == .milliseconds(800))
+        #expect(client.flushDNSCacheCallCount == 1)
+        #expect(model.dnsCacheStatus == .confirmed)
+        #expect(model.activeFlyout == .core)
+
+        dnsSleep?.end()
+        while model.activeFlyout != nil {
+            await Task.yield()
+        }
+        #expect(model.dnsCacheStatus == .idle)
+        #expect(model.isPanelOpen)
+
+        // 2. Clear Fake-IP Cache -> confirmed for 800 ms, then closes flyout.
+        model.openFlyout(.core, anchorOffset: 100)
+        model.clearFakeIPCache()
+        let fakeIPSleep = await sleeps.next()
+        #expect(fakeIPSleep?.duration == .milliseconds(800))
+        #expect(client.flushFakeIPCacheCallCount == 1)
+        #expect(model.fakeIPCacheStatus == .confirmed)
+
+        fakeIPSleep?.end()
+        while model.activeFlyout != nil {
+            await Task.yield()
+        }
+        #expect(model.fakeIPCacheStatus == .idle)
+
+        // 3. Close All Connections -> confirmed for 800 ms, cancels cleanly if flyout closes early.
+        model.openFlyout(.core, anchorOffset: 100)
+        model.closeAllConnections()
+        let closeSleep = await sleeps.next()
+        #expect(client.closeAllConnectionsCallCount == 1)
+        #expect(model.closeConnectionsStatus == .confirmed)
+        model.closeFlyout()
+        #expect(model.closeConnectionsStatus == .idle)
+        closeSleep?.end()
+        await Task.yield()
+        #expect(model.activeFlyout == nil)
+    }
+
+    @Test func coreFlyoutKeyboardNavigationSkipsDisabledRowsAndSupportsActions() async {
+        final class Box {
+            var restarted = 0
+            var openedLogs = 0
+            var isRunning = false
+        }
+        let box = Box()
+        let model = MenuBarModel(
+            coreState: {
+                if box.isRunning {
+                    return .running(
+                        CoreRunningInfo(
+                            profile: .standby,
+                            ports: CorePorts(mixed: 7890, controller: 9090),
+                            mode: .rule,
+                            overrides: [],
+                            usesFakeIP: false
+                        )
+                    )
+                }
+                return .stopped
+            },
+            onRestartCore: { box.restarted += 1 },
+            onOpenLogsFolder: { box.openedLogs += 1 }
+        )
+
+        // When core is stopped, Proxy Groups is disabled (skipped), and only Restart Core and Open Logs Folder are enabled in `.core`.
+        model.panelDidOpen()
+        _ = model.moveFocusDown()  // subscriptions
+        _ = model.moveFocusDown()  // copyProxyCommand (skips disabled groups)
+        _ = model.moveFocusDown()  // core
+        #expect(model.keyboard.focusedRowID == PanelRowID.core)
+        #expect(model.openFocusedSubmenu())
+        #expect(model.activeFlyout == .core)
+        #expect(model.keyboard.focusedRowID == PanelRowID.coreRestart)
+        #expect(model.moveFocusDown())
+        #expect(model.keyboard.focusedRowID == PanelRowID.coreOpenLogs)
+        #expect(model.moveFocusDown())
+        #expect(model.keyboard.focusedRowID == PanelRowID.coreRestart)
+
+        // Activate Restart Core -> closes flyout and triggers callback.
+        #expect(model.activateFocusedRow())
+        #expect(box.restarted == 1)
+        #expect(model.activeFlyout == nil)
+        #expect(model.isPanelOpen)
+
+        // Reopen with core running -> Close All Connections is first enabled row; ← returns to main panel.
+        box.isRunning = true
+        #expect(model.openFocusedSubmenu())
+        #expect(model.keyboard.focusedRowID == PanelRowID.coreCloseConnections)
+        #expect(model.goBackFromKeyboard())
+        #expect(model.activeFlyout == nil)
+        #expect(model.keyboard.focusedRowID == PanelRowID.core)
+
+        // Open Logs Folder dismisses panel and calls onOpenLogsFolder.
+        #expect(model.openFocusedSubmenu())
+        _ = model.moveFocusUp()  // wraps to Open Logs Folder
+        #expect(model.keyboard.focusedRowID == PanelRowID.coreOpenLogs)
+        #expect(model.activateFocusedRow())
+        #expect(box.openedLogs == 1)
+        #expect(!model.isPanelOpen)
+    }
+
+    @Test func coreFlyoutLayoutHeightAccountsForSectionsAndDividers() {
+        let minimal = FlyoutShellLayout(flyout: .core, rows: 5, sections: 4)
+        let expectedMinimal: CGFloat = 183
+        #expect(minimal.fullHeight == expectedMinimal)
+
+        let full = FlyoutShellLayout(flyout: .core, rows: 8, sections: 4)
+        let expectedFull: CGFloat = 267
+        #expect(full.fullHeight == expectedFull)
+    }
+
+    @Observable
+    @MainActor
+    final class ObservableCoreBox {
+        var state: CoreState = .starting(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090)
+        )
+        var client: MockMihomoClient?
+    }
+
+    @Test func coreFlyoutRefreshesProvidersWhenCoreTransitionsToRunningAndRestoresFocus() async {
+        let box = ObservableCoreBox()
+        let client = MockMihomoClient(
+            proxyProviders: ProxyProviderList(providers: [
+                "airport": ProxyProvider(
+                    name: "airport",
+                    type: "Proxy",
+                    vehicleType: "HTTP",
+                    proxies: [],
+                    updatedAt: "2026-04-12T10:00:00Z"
+                )
+            ]),
+            ruleProviders: RuleProviderList(providers: [
+                "ads": RuleProvider(
+                    name: "ads",
+                    type: "Rule",
+                    vehicleType: "HTTP",
+                    behavior: "Domain",
+                    ruleCount: 100,
+                    updatedAt: "2026-04-12T09:00:00Z"
+                )
+            ])
+        )
+        let model = MenuBarModel(
+            coreState: { box.state },
+            coreClient: { box.client },
+            clock: TestClock(),
+            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+
+        model.panelDidOpen()
+        model.openFlyout(.core, anchorOffset: 100, focusFirst: true)
+        #expect(model.httpRuleProviders.isEmpty)
+        #expect(model.httpProxyProviders.isEmpty)
+
+        // Core transitions from `.starting` to `.running` while `.core` stays open -> auto-refreshes providers.
+        box.client = client
+        box.state = .running(
+            CoreRunningInfo(
+                profile: .standby,
+                ports: CorePorts(mixed: 7890, controller: 9090),
+                mode: .rule,
+                overrides: [],
+                usesFakeIP: false
+            )
+        )
+        while model.httpRuleProviders.isEmpty || model.httpProxyProviders.isEmpty {
+            await Task.yield()
+        }
+        #expect(model.httpRuleProviders.map(\.name) == ["ads"])
+        #expect(model.httpProxyProviders.map(\.name) == ["airport"])
+
+        // Keyboard focus on `coreUpdateGeo` is suspended while updating and restored upon completion.
+        let gate = AsyncStream<Void>.makeStream()
+        client.updateGeoDataHandler = {
+            var iterator = gate.stream.makeAsyncIterator()
+            _ = await iterator.next()
+            return .success(())
+        }
+        while model.keyboard.flyoutFocusedRowID != PanelRowID.coreUpdateGeo {
+            _ = model.moveFocusDown()
+        }
+        #expect(model.activateFocusedRow())
+        #expect(model.geoUpdateStatus == .running)
+        #expect(model.keyboard.flyoutFocusedRowID == nil)
+
+        gate.continuation.yield(())
+        gate.continuation.finish()
+        while model.geoUpdateStatus != .idle {
+            await Task.yield()
+        }
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.coreUpdateGeo)
     }
 }
