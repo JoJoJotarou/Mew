@@ -1,12 +1,22 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Back" : {
+    "%lld groups" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "返回"
+            "value" : "%lld 个代理组"
+          }
+        }
+      }
+    },
+    "1 group" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 个代理组"
           }
         }
       }
@@ -27,6 +37,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择流量路由方式：按规则、全部走代理或全部直连。"
+          }
+        }
+      }
+    },
+    "Clear" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除"
           }
         }
       }
@@ -61,12 +81,12 @@
         }
       }
     },
-    "DIRECT" : {
+    "Default order" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直连"
+            "value" : "默认顺序"
           }
         }
       }
@@ -101,16 +121,6 @@
         }
       }
     },
-    "Fallback" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "故障转移"
-          }
-        }
-      }
-    },
     "Global" : {
       "localizations" : {
         "zh-Hans" : {
@@ -141,12 +151,42 @@
         }
       }
     },
+    "No matching nodes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无匹配节点"
+          }
+        }
+      }
+    },
+    "No proxy groups" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无代理组"
+          }
+        }
+      }
+    },
     "Open Main Window" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开主窗口"
+          }
+        }
+      }
+    },
+    "Opens nodes in this group" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开该组的节点列表"
           }
         }
       }
@@ -161,12 +201,32 @@
         }
       }
     },
-    "Proxy" : {
+    "Pinned" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "代理"
+            "value" : "已固定"
+          }
+        }
+      }
+    },
+    "Pinned. Click to let the group choose automatically" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已固定。点击恢复自动选择"
+          }
+        }
+      }
+    },
+    "Pinned; automatic selection paused" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已固定；已暂停自动选择"
           }
         }
       }
@@ -191,7 +251,7 @@
         }
       }
     },
-    "REJECT" : {
+    "Reject" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -207,6 +267,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重启内核"
+          }
+        }
+      }
+    },
+    "Resume Auto" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复自动"
           }
         }
       }
@@ -231,12 +301,42 @@
         }
       }
     },
+    "Search %lld nodes…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索 %lld 个节点…"
+          }
+        }
+      }
+    },
     "Settings…" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置…"
+          }
+        }
+      }
+    },
+    "Sorted by delay" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按延迟排序"
+          }
+        }
+      }
+    },
+    "Sorted by name" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按名称排序"
           }
         }
       }
@@ -321,12 +421,72 @@
         }
       }
     },
+    "Test All Delays" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测速全部节点"
+          }
+        }
+      }
+    },
+    "Test Delay" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测速"
+          }
+        }
+      }
+    },
+    "Test delay for all nodes in this group" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试此代理组中所有节点的延迟"
+          }
+        }
+      }
+    },
+    "Testing delay" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在测速"
+          }
+        }
+      }
+    },
+    "Timeout" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超时"
+          }
+        }
+      }
+    },
     "Unavailable" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "不可用"
+          }
+        }
+      }
+    },
+    "Untested" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未测速"
           }
         }
       }

@@ -63,11 +63,11 @@ public struct FlyoutShellView: View {
     }
 
     public var body: some View {
-        let layout = FlyoutShellLayout(flyout: shown, rows: model.flyoutRows(for: shown).count)
-        let cappedHeight = layout.height(cappedAt: placement.panelFrame.height)
+        let cappedHeight = model.flyoutContentHeight(for: shown, cappedAt: placement.panelFrame.height)
 
-        content(for: shown, layout: layout)
+        flyoutContent(for: shown)
             .frame(width: Metrics.flyoutWidth, height: cappedHeight, alignment: .top)
+            .clipped()
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                 heightChanged(height)
             }
@@ -89,6 +89,29 @@ public struct FlyoutShellView: View {
             }
     }
 
+    @ViewBuilder
+    private func flyoutContent(for flyout: Flyout) -> some View {
+        if flyout.kind == .groups {
+            ZStack(alignment: .top) {
+                switch flyout {
+                case .groups(selectedGroup: nil):
+                    ProxyGroupsFlyoutView(model: model)
+                        .id(flyout)
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                case .groups(selectedGroup: .some(let groupName)):
+                    ProxyNodeListView(model: model, groupName: groupName)
+                        .id(flyout)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                case .subscriptions, .core:
+                    EmptyView()
+                }
+            }
+        } else {
+            let layout = FlyoutShellLayout(rows: model.flyoutRows(for: flyout).count)
+            content(for: flyout, layout: layout)
+        }
+    }
+
     static func slide(side: FlyoutPlacement.Side, isShown: Bool, reduceMotion: Bool) -> CGFloat {
         guard !isShown, !reduceMotion else { return 0 }
         return side == .left ? slideDistance : -slideDistance
@@ -96,41 +119,14 @@ public struct FlyoutShellView: View {
 
     @ViewBuilder
     private func content(for flyout: Flyout, layout: FlyoutShellLayout) -> some View {
-        VStack(spacing: 0) {
-            if case .groups(let selectedGroup) = flyout, let selectedGroup {
-                pushedHeader(groupID: selectedGroup)
-                    .padding(.top, FlyoutShellLayout.topPadding)
-                    .padding(.bottom, FlyoutShellLayout.headerBottomSpacing)
-                Hairline()
+        ScrollView {
+            VStack(spacing: 0) {
+                rows(for: flyout)
             }
-
-            ScrollView {
-                VStack(spacing: 0) {
-                    rows(for: flyout)
-                }
-                .padding(.top, layout.contentTop)
-                .padding(.bottom, FlyoutShellLayout.bottomPadding)
-                .scrollBarWithoutTrack()
-            }
+            .padding(.top, layout.contentTop)
+            .padding(.bottom, FlyoutShellLayout.bottomPadding)
+            .scrollBarWithoutTrack()
         }
-    }
-
-    private func pushedHeader(groupID: String) -> some View {
-        HStack(spacing: Metrics.columnSpacing) {
-            PanelIconButton(
-                systemName: "chevron.left",
-                label: Text("Back", bundle: .module),
-                tooltip: Text("Back to Proxy Groups", bundle: .module),
-                action: { model.popGroup() }
-            )
-            groupTitle(for: groupID)
-                .font(Typography.rowEmphasis)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Spacer(minLength: Metrics.columnSpacing)
-        }
-        .padding(.horizontal, Metrics.gutter)
-        .frame(height: FlyoutShellLayout.headerHeight)
     }
 
     @ViewBuilder
@@ -148,38 +144,8 @@ public struct FlyoutShellView: View {
             ) {
                 model.activateRow(rowID: PanelRowID.subscriptionManage)
             }
-        case .groups(selectedGroup: nil):
-            shellActionRow(
-                id: PanelRowID.groupDefault,
-                title: Text("Proxy", bundle: .module),
-                icon: "arrow.triangle.branch",
-                opensFlyout: true
-            ) {
-                model.activateRow(rowID: PanelRowID.groupDefault)
-            }
-            shellActionRow(
-                id: PanelRowID.groupFallback,
-                title: Text("Fallback", bundle: .module),
-                icon: "arrow.uturn.left",
-                opensFlyout: true
-            ) {
-                model.activateRow(rowID: PanelRowID.groupFallback)
-            }
-        case .groups(selectedGroup: .some):
-            shellActionRow(
-                id: PanelRowID.nodeDirect,
-                title: Text("DIRECT", bundle: .module),
-                icon: "arrow.up.right"
-            ) {
-                model.activateRow(rowID: PanelRowID.nodeDirect)
-            }
-            shellActionRow(
-                id: PanelRowID.nodeReject,
-                title: Text("REJECT", bundle: .module),
-                icon: "nosign"
-            ) {
-                model.activateRow(rowID: PanelRowID.nodeReject)
-            }
+        case .groups:
+            EmptyView()
         case .core:
             shellActionRow(
                 id: PanelRowID.coreCloseConnections,
@@ -251,17 +217,6 @@ public struct FlyoutShellView: View {
             Text(verbatim: name)
         case nil:
             Text("No active profile", bundle: .module)
-        }
-    }
-
-    private func groupTitle(for groupID: String) -> Text {
-        switch groupID {
-        case PanelRowID.groupDefault:
-            Text("Proxy", bundle: .module)
-        case PanelRowID.groupFallback:
-            Text("Fallback", bundle: .module)
-        default:
-            Text(verbatim: groupID)
         }
     }
 }

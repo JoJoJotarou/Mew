@@ -7,6 +7,9 @@ public protocol MihomoClient: Sendable {
     /// `PUT /proxies/{group}`: makes `proxy` the group's current pick.
     func select(_ proxy: String, in group: String) async throws(MihomoError)
 
+    /// `DELETE /proxies/{group}`: clears a pinned pick on a `URLTest` or `Fallback` group.
+    func unpin(group: String) async throws(MihomoError)
+
     /// `GET /configs`.
     func configs() async throws(MihomoError) -> CoreConfigs
 

@@ -44,6 +44,9 @@ struct GatedClient: MihomoClient {
     func select(_ proxy: String, in group: String) async throws(MihomoError) {
         try await inner.select(proxy, in: group)
     }
+    func unpin(group: String) async throws(MihomoError) {
+        try await inner.unpin(group: group)
+    }
     func configs() async throws(MihomoError) -> CoreConfigs { try await inner.configs() }
     func setMode(_ mode: String) async throws(MihomoError) { try await inner.setMode(mode) }
     func proxies() async throws(MihomoError) -> ProxySnapshot { try await inner.proxies() }

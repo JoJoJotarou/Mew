@@ -161,9 +161,9 @@ public final class CoreSession {
         taskBag.cancelAll()
     }
 
-    /// Attaches a running core's REST client and WebSocket streams, cleanly detaching any
+    /// Attaches a running core's REST client and optional WebSocket streams, cleanly detaching any
     /// previous session first, then starts demanded streams and triggers an initial proxy refresh.
-    public func attach(client: any MihomoClient, streams: any MihomoStreams) {
+    public func attach(client: any MihomoClient, streams: (any MihomoStreams)? = nil) {
         detach()
         self.client = client
         self.streams = streams
@@ -233,6 +233,19 @@ public final class CoreSession {
         }
         let myGeneration = generation
         try await client.select(proxy, in: group)
+        guard !Task.isCancelled, generation == myGeneration else {
+            throw .cancelled
+        }
+        await refreshProxies()
+    }
+
+    /// Clears a pinned selection on `group` (`DELETE /proxies/{group}`), then refreshes `/proxies`.
+    public func unpin(group: String) async throws(MihomoError) {
+        guard isAttached, let client else {
+            throw .unreachable("core session is not attached")
+        }
+        let myGeneration = generation
+        try await client.unpin(group: group)
         guard !Task.isCancelled, generation == myGeneration else {
             throw .cancelled
         }

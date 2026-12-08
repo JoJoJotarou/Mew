@@ -27,6 +27,13 @@ struct LiveMihomoClientTests {
         let select = try JSONDecoder().decode(
             ProxyNode.self, from: await core.controller.request("GET", ["proxies", "Select"]).body)
         #expect(select.now == Self.awkwardName)
+
+        try await client.select("DIRECT", in: "Auto")
+        let pinned = try await client.proxy(named: "Auto")
+        #expect(pinned.fixed == "DIRECT")
+        try await client.unpin(group: "Auto")
+        let unpinned = try await client.proxy(named: "Auto")
+        #expect(unpinned.fixed == nil)
     }
 
     @Test func switchesOutboundMode() async throws {
@@ -257,6 +264,7 @@ struct LiveMihomoClientTests {
               - {name: provider-node, type: socks5, server: 127.0.0.1, port: 9}
         proxy-groups:
           - {name: Select, type: select, proxies: [DIRECT, "\(awkwardName)"], use: [inline-provider]}
+          - {name: Auto, type: url-test, proxies: [DIRECT, "\(awkwardName)"], url: "http://127.0.0.1:9/", interval: 86400}
           - {name: Balance, type: load-balance, proxies: [DIRECT, "\(awkwardName)"], url: "http://127.0.0.1:9/", interval: 86400}
         rule-providers:
           inline-rules:

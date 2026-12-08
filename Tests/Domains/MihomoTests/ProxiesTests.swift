@@ -28,8 +28,12 @@ import Testing
 
     let node = try #require(snapshot.proxies["ss-node"])
     #expect(!node.isGroup)
+    #expect(!node.udp)
     #expect(node.now == nil && node.all == nil)
     #expect(node.history.allSatisfy { $0.delay == 0 }, "every test of an unreachable node fails")
+
+    let direct = try #require(snapshot.proxies["DIRECT"])
+    #expect(direct.udp)
 }
 
 @Test func decodesOneGroupAndOneNodeFromTheProxyEndpoints() throws {

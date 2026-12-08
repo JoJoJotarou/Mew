@@ -22,14 +22,20 @@ public struct ProxyNode: Equatable, Sendable, Decodable {
     public let all: [String]?
     /// `URLTest` and `Fallback` only: the member a person pinned, nil when none.
     public let fixed: String?
+    /// Whether the proxy relays UDP.
+    public let udp: Bool
 
-    public init(name: String, type: String, history: [DelayPoint], now: String?, all: [String]?, fixed: String?) {
+    public init(
+        name: String, type: String, history: [DelayPoint], now: String?, all: [String]?, fixed: String?,
+        udp: Bool = false
+    ) {
         self.name = name
         self.type = type
         self.history = history
         self.now = now
         self.all = all
         self.fixed = fixed
+        self.udp = udp
     }
 
     public init(from decoder: any Decoder) throws {
@@ -41,6 +47,7 @@ public struct ProxyNode: Equatable, Sendable, Decodable {
         all = try container.decodeIfPresent([String].self, forKey: .all)
         // mihomo sends "" for a group with nothing pinned.
         fixed = try container.decodeIfPresent(String.self, forKey: .fixed).flatMap { $0.isEmpty ? nil : $0 }
+        udp = try container.decodeIfPresent(Bool.self, forKey: .udp) ?? false
     }
 
     /// Group types in mihomo v1.19, which dropped `relay` for `dialer-proxy`. Every other
@@ -50,7 +57,7 @@ public struct ProxyNode: Equatable, Sendable, Decodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, type, history, now, all, fixed
+        case name, type, history, now, all, fixed, udp
     }
 }
 

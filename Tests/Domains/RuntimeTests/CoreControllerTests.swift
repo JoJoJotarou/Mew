@@ -987,6 +987,7 @@ private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
 
     func version() async throws(MihomoError) -> CoreVersion { try await base.version() }
     func select(_ proxy: String, in group: String) async throws(MihomoError) { try await base.select(proxy, in: group) }
+    func unpin(group: String) async throws(MihomoError) { try await base.unpin(group: group) }
     func configs() async throws(MihomoError) -> CoreConfigs { try await base.configs() }
     func setMode(_ mode: String) async throws(MihomoError) { try await base.setMode(mode) }
     func proxies() async throws(MihomoError) -> ProxySnapshot { try await base.proxies() }
