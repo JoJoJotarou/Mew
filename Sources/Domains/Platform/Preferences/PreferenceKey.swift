@@ -17,3 +17,11 @@ extension PreferenceKey where Value == String {
     /// JSON-encoded `BypassNetworkConfig` shared by System Proxy and TUN mode.
     public static var bypassNetworksJSON: Self { Self("bypassNetworksJSON", default: "") }
 }
+
+extension PreferenceKey where Value == Bool {
+    /// Whether System Proxy takeover should be restored on launch.
+    public static var systemProxyEnabled: Self { Self("takeover.systemProxyEnabled", default: false) }
+
+    /// Whether TUN Mode takeover should be restored on launch.
+    public static var tunEnabled: Self { Self("takeover.tunEnabled", default: false) }
+}

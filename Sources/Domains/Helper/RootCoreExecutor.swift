@@ -113,6 +113,14 @@ public actor RootCoreExecutor {
 
     public static let geoFiles = ["geoip.metadb", "GeoSite.dat", "GeoIP.dat"]
 
+    private struct ExitMonitorState: Sendable {
+        var armed = false
+        var intentionalStop = false
+        var exited = false
+        var exitStatus: Int32?
+        var callbackFired = false
+    }
+
     private struct RunningCore {
         let process: Process
         let pid: pid_t
@@ -121,6 +129,7 @@ public actor RootCoreExecutor {
         let mixedPort: UInt16
         let controllerPort: UInt16
         let exitWaiter: ProcessExitWaiter
+        let exitMonitor: OSAllocatedUnfairLock<ExitMonitorState>
         let log: HelperCoreLog
     }
 
@@ -150,6 +159,7 @@ public actor RootCoreExecutor {
     private let portReleaseTimeout: Duration
     private let portReleasePollInterval: Duration
     private let logLimitBytes: UInt64
+    private nonisolated let onUnexpectedExitLock: OSAllocatedUnfairLock<(@Sendable () async -> Void)?>
 
     private var running: RunningCore?
     private var busy = false
@@ -169,7 +179,8 @@ public actor RootCoreExecutor {
         logDrainTimeout: Duration = .seconds(2),
         portReleaseTimeout: Duration = .seconds(3),
         portReleasePollInterval: Duration = .milliseconds(25),
-        logLimitBytes: UInt64 = 5 * 1024 * 1024
+        logLimitBytes: UInt64 = 5 * 1024 * 1024,
+        onUnexpectedExit: (@Sendable () async -> Void)? = nil
     ) {
         self.layout = layout
         if let geoSourceDirectory {
@@ -202,6 +213,17 @@ public actor RootCoreExecutor {
         self.portReleaseTimeout = portReleaseTimeout
         self.portReleasePollInterval = portReleasePollInterval
         self.logLimitBytes = logLimitBytes
+        self.onUnexpectedExitLock = OSAllocatedUnfairLock(initialState: onUnexpectedExit)
+    }
+
+    /// Installs or replaces the unexpected-exit handler invoked when a running child core process
+    /// exits outside of an intentional `stopCore()` or `startCore()` restart.
+    public nonisolated func setOnUnexpectedExit(_ handler: (@Sendable () async -> Void)?) {
+        onUnexpectedExitLock.withLock { $0 = handler }
+    }
+
+    internal nonisolated var currentOnUnexpectedExit: (@Sendable () async -> Void)? {
+        onUnexpectedExitLock.withLock { $0 }
     }
 
     public var currentPID: Int32? {
@@ -313,10 +335,30 @@ public actor RootCoreExecutor {
         process.standardInput = inputReader
 
         let exitWaiter = ProcessExitWaiter()
-        process.terminationHandler = { finished in
+        let exitMonitor = OSAllocatedUnfairLock(initialState: ExitMonitorState())
+        process.terminationHandler = { [weak self] finished in
             let raw = finished.terminationStatus
             let status = finished.terminationReason == .uncaughtSignal ? 128 + raw : raw
+            let terminatedPID = finished.processIdentifier
             exitWaiter.markExited(status: status)
+            let shouldNotify = exitMonitor.withLock { state -> Bool in
+                state.exited = true
+                state.exitStatus = status
+                guard state.armed, !state.intentionalStop, !state.callbackFired else {
+                    return false
+                }
+                state.callbackFired = true
+                return true
+            }
+            if shouldNotify {
+                Task { [weak self] in
+                    await self?.handleUnexpectedProcessExit(
+                        pid: terminatedPID,
+                        status: status,
+                        exitMonitor: exitMonitor
+                    )
+                }
+            }
         }
 
         do {
@@ -338,6 +380,7 @@ public actor RootCoreExecutor {
             mixedPort: mixedPort,
             controllerPort: controllerPort,
             exitWaiter: exitWaiter,
+            exitMonitor: exitMonitor,
             log: log
         )
         running = active
@@ -398,7 +441,14 @@ public actor RootCoreExecutor {
             return .failure(code: .coreFailed, message: "Failed to write config over stdin: \(detail)")
         }
 
-        if let status = exitWaiter.exitStatus {
+        let alreadyExitedStatus: Int32? = exitMonitor.withLock { state in
+            if state.exited {
+                return state.exitStatus
+            }
+            state.armed = true
+            return nil
+        }
+        if let status = alreadyExitedStatus {
             self.running = nil
             _ = await log.waitUntilFinished(timeout: logDrainTimeout)
             removePIDRecord()
@@ -452,10 +502,44 @@ public actor RootCoreExecutor {
 
     // MARK: - Stop Lifecycle
 
+    private func handleUnexpectedProcessExit(
+        pid: pid_t,
+        status: Int32,
+        exitMonitor: OSAllocatedUnfairLock<ExitMonitorState>
+    ) async {
+        let callbackToInvoke: (@Sendable () async -> Void)? = await {
+            await takeTurn()
+            defer { endTurn() }
+
+            guard exitMonitor.withLock({ !$0.intentionalStop }) else {
+                return nil
+            }
+
+            if let active = running, active.pid == pid {
+                running = nil
+                _ = await active.log.waitUntilFinished(timeout: logDrainTimeout)
+                removePIDRecord()
+                removeForwardingMarker()
+                removeStagedBinary(atPath: active.stagedBinaryPath)
+            }
+
+            Log.helper.error(
+                "Root core pid=\(pid, privacy: .public) exited unexpectedly (status \(status, privacy: .public))"
+            )
+            return onUnexpectedExitLock.withLock { $0 }
+        }()
+
+        if let callbackToInvoke {
+            await callbackToInvoke()
+        }
+    }
+
     private func stopRunningCore() async -> HelperResponse<HelperAck> {
         guard let active = running else {
             return .ok(HelperAck())
         }
+
+        active.exitMonitor.withLock { $0.intentionalStop = true }
 
         if !active.exitWaiter.hasExited {
             _ = Darwin.kill(active.pid, SIGTERM)

@@ -26,6 +26,18 @@
             }
         }
 
+        public struct SetSystemProxyCall: Equatable, Sendable {
+            public let host: String
+            public let mixedPort: UInt16
+            public let bypassDomains: [String]
+
+            public init(host: String, mixedPort: UInt16, bypassDomains: [String]) {
+                self.host = host
+                self.mixedPort = mixedPort
+                self.bypassDomains = bypassDomains
+            }
+        }
+
         public typealias RegisterHandler = @Sendable () async -> Result<Void, HelperClientError>
         public typealias PingHandler = @Sendable () async -> Result<HelperPingInfo, HelperClientError>
         public typealias StartCoreHandler =
@@ -37,6 +49,17 @@
                 _ secret: String
             ) async -> Result<HelperStartCoreInfo, HelperClientError>
         public typealias StopCoreHandler = @Sendable () async -> Result<Void, HelperClientError>
+        public typealias SetSystemProxyHandler =
+            @Sendable (
+                _ host: String,
+                _ mixedPort: UInt16,
+                _ bypassDomains: [String]
+            ) async -> Result<Void, HelperClientError>
+        public typealias RestoreSystemProxyHandler = @Sendable () async -> Result<Void, HelperClientError>
+        public typealias PublishDNSHandler =
+            @Sendable (_ serverAddresses: [String]) async -> Result<Void, HelperClientError>
+        public typealias ClearDNSHandler = @Sendable () async -> Result<Void, HelperClientError>
+        public typealias OpenLoginItemsSettingsHandler = @Sendable () async -> Void
 
         private struct State: Sendable {
             var status: HelperRegistrationStatus
@@ -44,10 +67,20 @@
             var pingCount = 0
             var startCoreCalls: [StartCoreCall] = []
             var stopCoreCount = 0
+            var setSystemProxyCalls: [SetSystemProxyCall] = []
+            var restoreSystemProxyCount = 0
+            var publishDNSCalls: [[String]] = []
+            var clearDNSCount = 0
+            var openLoginItemsSettingsCount = 0
             var registerHandler: RegisterHandler?
             var pingHandler: PingHandler?
             var startCoreHandler: StartCoreHandler?
             var stopCoreHandler: StopCoreHandler?
+            var setSystemProxyHandler: SetSystemProxyHandler?
+            var restoreSystemProxyHandler: RestoreSystemProxyHandler?
+            var publishDNSHandler: PublishDNSHandler?
+            var clearDNSHandler: ClearDNSHandler?
+            var openLoginItemsSettingsHandler: OpenLoginItemsSettingsHandler?
         }
 
         private let state: OSAllocatedUnfairLock<State>
@@ -57,7 +90,12 @@
             registerHandler: RegisterHandler? = nil,
             pingHandler: PingHandler? = nil,
             startCoreHandler: StartCoreHandler? = nil,
-            stopCoreHandler: StopCoreHandler? = nil
+            stopCoreHandler: StopCoreHandler? = nil,
+            setSystemProxyHandler: SetSystemProxyHandler? = nil,
+            restoreSystemProxyHandler: RestoreSystemProxyHandler? = nil,
+            publishDNSHandler: PublishDNSHandler? = nil,
+            clearDNSHandler: ClearDNSHandler? = nil,
+            openLoginItemsSettingsHandler: OpenLoginItemsSettingsHandler? = nil
         ) {
             self.state = OSAllocatedUnfairLock(
                 initialState: State(
@@ -65,7 +103,12 @@
                     registerHandler: registerHandler,
                     pingHandler: pingHandler,
                     startCoreHandler: startCoreHandler,
-                    stopCoreHandler: stopCoreHandler
+                    stopCoreHandler: stopCoreHandler,
+                    setSystemProxyHandler: setSystemProxyHandler,
+                    restoreSystemProxyHandler: restoreSystemProxyHandler,
+                    publishDNSHandler: publishDNSHandler,
+                    clearDNSHandler: clearDNSHandler,
+                    openLoginItemsSettingsHandler: openLoginItemsSettingsHandler
                 )
             )
         }
@@ -91,6 +134,26 @@
             state.withLock { $0.stopCoreCount }
         }
 
+        public var setSystemProxyCalls: [SetSystemProxyCall] {
+            state.withLock { $0.setSystemProxyCalls }
+        }
+
+        public var restoreSystemProxyCount: Int {
+            state.withLock { $0.restoreSystemProxyCount }
+        }
+
+        public var publishDNSCalls: [[String]] {
+            state.withLock { $0.publishDNSCalls }
+        }
+
+        public var clearDNSCount: Int {
+            state.withLock { $0.clearDNSCount }
+        }
+
+        public var openLoginItemsSettingsCount: Int {
+            state.withLock { $0.openLoginItemsSettingsCount }
+        }
+
         public var registerHandler: RegisterHandler? {
             get { state.withLock { $0.registerHandler } }
             set { state.withLock { $0.registerHandler = newValue } }
@@ -109,6 +172,31 @@
         public var stopCoreHandler: StopCoreHandler? {
             get { state.withLock { $0.stopCoreHandler } }
             set { state.withLock { $0.stopCoreHandler = newValue } }
+        }
+
+        public var setSystemProxyHandler: SetSystemProxyHandler? {
+            get { state.withLock { $0.setSystemProxyHandler } }
+            set { state.withLock { $0.setSystemProxyHandler = newValue } }
+        }
+
+        public var restoreSystemProxyHandler: RestoreSystemProxyHandler? {
+            get { state.withLock { $0.restoreSystemProxyHandler } }
+            set { state.withLock { $0.restoreSystemProxyHandler = newValue } }
+        }
+
+        public var publishDNSHandler: PublishDNSHandler? {
+            get { state.withLock { $0.publishDNSHandler } }
+            set { state.withLock { $0.publishDNSHandler = newValue } }
+        }
+
+        public var clearDNSHandler: ClearDNSHandler? {
+            get { state.withLock { $0.clearDNSHandler } }
+            set { state.withLock { $0.clearDNSHandler = newValue } }
+        }
+
+        public var openLoginItemsSettingsHandler: OpenLoginItemsSettingsHandler? {
+            get { state.withLock { $0.openLoginItemsSettingsHandler } }
+            set { state.withLock { $0.openLoginItemsSettingsHandler = newValue } }
         }
 
         public func registrationStatus() async -> HelperRegistrationStatus {
@@ -175,6 +263,62 @@
             }
             if let handler {
                 try await handler().get()
+            }
+        }
+
+        public func setSystemProxy(
+            host: String,
+            mixedPort: UInt16,
+            bypassDomains: [String]
+        ) async throws(HelperClientError) {
+            let handler = state.withLock { current -> SetSystemProxyHandler? in
+                current.setSystemProxyCalls.append(
+                    SetSystemProxyCall(host: host, mixedPort: mixedPort, bypassDomains: bypassDomains)
+                )
+                return current.setSystemProxyHandler
+            }
+            if let handler {
+                try await handler(host, mixedPort, bypassDomains).get()
+            }
+        }
+
+        public func restoreSystemProxy() async throws(HelperClientError) {
+            let handler = state.withLock { current -> RestoreSystemProxyHandler? in
+                current.restoreSystemProxyCount += 1
+                return current.restoreSystemProxyHandler
+            }
+            if let handler {
+                try await handler().get()
+            }
+        }
+
+        public func publishDNS(serverAddresses: [String]) async throws(HelperClientError) {
+            let handler = state.withLock { current -> PublishDNSHandler? in
+                current.publishDNSCalls.append(serverAddresses)
+                return current.publishDNSHandler
+            }
+            if let handler {
+                try await handler(serverAddresses).get()
+            }
+        }
+
+        public func clearDNS() async throws(HelperClientError) {
+            let handler = state.withLock { current -> ClearDNSHandler? in
+                current.clearDNSCount += 1
+                return current.clearDNSHandler
+            }
+            if let handler {
+                try await handler().get()
+            }
+        }
+
+        public func openLoginItemsSettings() async {
+            let handler = state.withLock { current -> OpenLoginItemsSettingsHandler? in
+                current.openLoginItemsSettingsCount += 1
+                return current.openLoginItemsSettingsHandler
+            }
+            if let handler {
+                await handler()
             }
         }
     }

@@ -3,7 +3,8 @@ import Profiles
 import SwiftUI
 
 /// Three rows in the panel's `icon | title … control` grammar: System Proxy, TUN Mode,
-/// and Outbound Mode. Control rows never highlight on hover.
+/// and Outbound Mode, plus an optional restrained inline notice when helper approval or
+/// takeover errors need attention. Control rows never highlight on hover.
 struct ControlsSection: View {
     let model: MenuBarModel
 
@@ -12,18 +13,32 @@ struct ControlsSection: View {
             controlRow(icon: "network") {
                 Text("System Proxy", bundle: .module)
             } control: { label in
-                unavailableSwitchControl(
+                takeoverSwitchControl(
                     label: label,
-                    reason: model.systemProxyUnavailableReason
+                    isOn: Binding(
+                        get: { model.isSystemProxyOn },
+                        set: { model.setSystemProxyEnabled($0) }
+                    ),
+                    isBusy: model.isSystemProxyBusy,
+                    isDisabledByCoreState: !model.isCoreRunning && !model.isSystemProxyOn,
+                    hint: Text("Route macOS HTTP, HTTPS, and SOCKS traffic through Mew.", bundle: .module),
+                    disabledHint: Text("Start the core to enable System Proxy.", bundle: .module)
                 )
             }
 
             controlRow(icon: "shield.lefthalf.filled") {
                 Text("TUN Mode", bundle: .module)
             } control: { label in
-                unavailableSwitchControl(
+                takeoverSwitchControl(
                     label: label,
-                    reason: model.tunUnavailableReason
+                    isOn: Binding(
+                        get: { model.isTUNOn },
+                        set: { model.setTUNEnabled($0) }
+                    ),
+                    isBusy: model.isTUNBusy,
+                    isDisabledByCoreState: !model.isCoreRunning && !model.isTUNOn,
+                    hint: Text("Capture all device traffic through a virtual network interface.", bundle: .module),
+                    disabledHint: Text("Start the core to enable TUN Mode.", bundle: .module)
                 )
             }
 
@@ -56,31 +71,45 @@ struct ControlsSection: View {
                         bundle: .module
                     ))
             }
+
+            if let notice = model.takeoverNotice {
+                TakeoverNoticeRow(
+                    notice: notice,
+                    onOpenLoginItems: { model.requestOpenLoginItemsSettings() },
+                    onDismiss: { model.dismissTakeoverNotice() }
+                )
+            }
         }
         .padding(.vertical, Metrics.sectionSpacing)
     }
 
-    private func unavailableSwitchControl(
+    private func takeoverSwitchControl(
         label: Text,
-        reason: String
+        isOn: Binding<Bool>,
+        isBusy: Bool,
+        isDisabledByCoreState: Bool,
+        hint: Text,
+        disabledHint: Text
     ) -> some View {
-        HStack(spacing: Metrics.columnSpacing) {
-            Text("Unavailable", bundle: .module)
-                .font(Typography.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .accessibilityHidden(true)
-            Toggle(isOn: .constant(false)) { label }
+        let isDisabled = isBusy || isDisabledByCoreState
+        let effectiveHint = isDisabledByCoreState ? disabledHint : hint
+        return HStack(spacing: Metrics.columnSpacing) {
+            if isBusy {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.75)
+                    .frame(width: 14, height: 14)
+                    .accessibilityHidden(true)
+            }
+            Toggle(isOn: isOn) { label }
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .labelsHidden()
-                .focusable(false)
-                .disabled(true)
-                .opacity(0.5)
-                .accessibilityValue(Text("Unavailable", bundle: .module))
-                .accessibilityHint(Text(verbatim: reason))
+                .disabled(isDisabled)
+                .opacity(isDisabledByCoreState ? 0.5 : 1)
+                .accessibilityHint(effectiveHint)
         }
-        .help(Text(verbatim: reason))
+        .help(effectiveHint)
     }
 
     private func controlRow(
@@ -109,5 +138,60 @@ struct ControlsSection: View {
         case .global: Text("Global", bundle: .module)
         case .direct: Text("Direct", bundle: .module)
         }
+    }
+}
+
+private struct TakeoverNoticeRow: View {
+    let notice: TakeoverNotice
+    let onOpenLoginItems: () -> Void
+    let onDismiss: () -> Void
+    @State private var isActionHovered = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Metrics.columnSpacing) {
+            Image(systemName: notice.symbolName)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(notice.color)
+                .frame(width: Metrics.iconColumn, alignment: .center)
+                .accessibilityHidden(true)
+
+            Text(verbatim: notice.localizedMessage)
+                .font(Typography.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(Text(verbatim: notice.localizedMessage))
+
+            if notice == .requiresHelperApproval {
+                Button(action: onOpenLoginItems) {
+                    Text("Login Items…", bundle: .module)
+                        .font(Typography.inlineButton)
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background {
+                            if isActionHovered {
+                                RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
+                                    .fill(Color(nsColor: .secondarySystemFill))
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, -6)
+                .onHover { isActionHovered = $0 }
+                .help(Text("Open Login Items in System Settings to approve Mew's helper.", bundle: .module))
+            } else {
+                PanelIconButton(
+                    systemName: "xmark",
+                    label: Text("Dismiss notice", bundle: .module),
+                    tooltip: Text("Dismiss this message.", bundle: .module),
+                    action: onDismiss
+                )
+            }
+        }
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
     }
 }

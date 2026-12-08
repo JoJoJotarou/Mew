@@ -684,6 +684,47 @@ final class SystemProxyExecutorTests {
         #expect(backend.state(for: "eth") == originalEth)
         #expect(try store.read() == nil)
     }
+
+    @Test func journalStoreRequireRootOwnershipRejectsInsecureOrSymlinkedParentDirectory() throws {
+        let insecureDir = tempRoot.appendingPathComponent("insecure-state", isDirectory: true)
+        try FileManager.default.createDirectory(at: insecureDir, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: insecureDir.path)
+
+        let insecureJournalURL = insecureDir.appendingPathComponent("system-proxy-journal.json", isDirectory: false)
+        let rootStrictStore = SystemProxyJournalStore(
+            journalURL: insecureJournalURL,
+            requireRootOwnership: true
+        )
+        let sampleJournal = SystemProxyJournal(entries: [])
+
+        #expect(throws: SystemProxyJournalError.insecurePermissions(insecureDir.path)) {
+            try rootStrictStore.write(sampleJournal)
+        }
+        #expect(throws: SystemProxyJournalError.insecurePermissions(insecureDir.path)) {
+            _ = try rootStrictStore.read()
+        }
+        #expect(throws: SystemProxyJournalError.insecurePermissions(insecureDir.path)) {
+            try rootStrictStore.remove()
+        }
+
+        // Symlinked parent directory is rejected with .symlinkDetected.
+        let symlinkParent = tempRoot.appendingPathComponent("symlink-state", isDirectory: false)
+        try FileManager.default.createSymbolicLink(at: symlinkParent, withDestinationURL: insecureDir)
+        let symlinkJournalURL = symlinkParent.appendingPathComponent("system-proxy-journal.json", isDirectory: false)
+        let symlinkStore = SystemProxyJournalStore(
+            journalURL: symlinkJournalURL,
+            requireRootOwnership: true
+        )
+        #expect(throws: SystemProxyJournalError.symlinkDetected(symlinkParent.path)) {
+            try symlinkStore.write(sampleJournal)
+        }
+        #expect(throws: SystemProxyJournalError.symlinkDetected(symlinkParent.path)) {
+            _ = try symlinkStore.read()
+        }
+        #expect(throws: SystemProxyJournalError.symlinkDetected(symlinkParent.path)) {
+            try symlinkStore.remove()
+        }
+    }
 }
 
 // MARK: - In-Memory Mock Backend (never touches live SCPreferences)

@@ -24,6 +24,7 @@ struct StatusIconTests {
             ) == .stopped
         )
         #expect(StatusIconState.resolve(coreState: .running(Self.sampleInfo)) == .running)
+        #expect(StatusIconState.resolve(coreState: .running(Self.sampleInfo), isActive: true) == .active)
         #expect(
             StatusIconState.resolve(
                 coreState: .failed(.samePort(7890))
@@ -32,7 +33,8 @@ struct StatusIconTests {
         #expect(
             StatusIconState.resolve(
                 coreState: .running(Self.sampleInfo),
-                hasBlockingIssue: true
+                hasBlockingIssue: true,
+                isActive: true
             ) == .error
         )
         #expect(
@@ -44,7 +46,8 @@ struct StatusIconTests {
         #expect(
             StatusIconState.resolve(
                 coreState: .stopped,
-                hasBlockingIssue: true
+                hasBlockingIssue: true,
+                isActive: true
             ) == .stopped
         )
     }

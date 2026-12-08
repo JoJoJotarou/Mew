@@ -65,13 +65,22 @@ public final class HelperXPCServer {
         listener.endpoint
     }
 
+    public var hasActiveConnections: Bool {
+        delegate.hasActiveConnections
+    }
+
+    public func connectionEpoch() -> UInt64 {
+        delegate.connectionEpoch()
+    }
+
     public init(
         machServiceName: String,
         authorizer: any ConnectionAuthorizing,
         handler: any HelperCommandHandler = UnimplementedCommandHandler(),
         hostAppBundlePath: String? = nil,
         resolveBinarySymlinks: Bool = true,
-        onConnectionInvalidated: (@Sendable () -> Void)? = nil
+        onConnectionAccepted: (@Sendable () -> Void)? = nil,
+        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)? = nil
     ) {
         self.listener = NSXPCListener(machServiceName: machServiceName)
         self.delegate = ListenerDelegate(
@@ -79,6 +88,7 @@ public final class HelperXPCServer {
             handler: handler,
             hostAppBundlePath: hostAppBundlePath,
             resolveBinarySymlinks: resolveBinarySymlinks,
+            onConnectionAccepted: onConnectionAccepted,
             onConnectionInvalidated: onConnectionInvalidated
         )
         self.listener.delegate = self.delegate
@@ -90,7 +100,8 @@ public final class HelperXPCServer {
         handler: any HelperCommandHandler = UnimplementedCommandHandler(),
         hostAppBundlePath: String? = nil,
         resolveBinarySymlinks: Bool = true,
-        onConnectionInvalidated: (@Sendable () -> Void)? = nil
+        onConnectionAccepted: (@Sendable () -> Void)? = nil,
+        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)? = nil
     ) {
         self.listener = listener
         self.delegate = ListenerDelegate(
@@ -98,6 +109,7 @@ public final class HelperXPCServer {
             handler: handler,
             hostAppBundlePath: hostAppBundlePath,
             resolveBinarySymlinks: resolveBinarySymlinks,
+            onConnectionAccepted: onConnectionAccepted,
             onConnectionInvalidated: onConnectionInvalidated
         )
         self.listener.delegate = self.delegate
@@ -127,25 +139,41 @@ public final class HelperXPCServer {
 }
 
 private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable {
+    private struct ConnectionState: Sendable {
+        var activeCount = 0
+        var epoch: UInt64 = 0
+    }
+
     let authorizer: any ConnectionAuthorizing
     let handler: any HelperCommandHandler
     let hostAppBundlePath: String?
     let resolveBinarySymlinks: Bool
-    let onConnectionInvalidated: (@Sendable () -> Void)?
-    private let activeConnections = OSAllocatedUnfairLock(initialState: 0)
+    let onConnectionAccepted: (@Sendable () -> Void)?
+    let onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)?
+    private let connectionState = OSAllocatedUnfairLock(initialState: ConnectionState())
 
     init(
         authorizer: any ConnectionAuthorizing,
         handler: any HelperCommandHandler,
         hostAppBundlePath: String?,
         resolveBinarySymlinks: Bool,
-        onConnectionInvalidated: (@Sendable () -> Void)?
+        onConnectionAccepted: (@Sendable () -> Void)?,
+        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)?
     ) {
         self.authorizer = authorizer
         self.handler = handler
         self.hostAppBundlePath = hostAppBundlePath
         self.resolveBinarySymlinks = resolveBinarySymlinks
+        self.onConnectionAccepted = onConnectionAccepted
         self.onConnectionInvalidated = onConnectionInvalidated
+    }
+
+    var hasActiveConnections: Bool {
+        connectionState.withLock { $0.activeCount > 0 }
+    }
+
+    func connectionEpoch() -> UInt64 {
+        connectionState.withLock { $0.epoch }
     }
 
     func listener(
@@ -154,7 +182,11 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     ) -> Bool {
         switch authorizer.authorize(newConnection) {
         case .success:
-            activeConnections.withLock { $0 += 1 }
+            connectionState.withLock { state in
+                state.activeCount += 1
+                state.epoch &+= 1
+            }
+            onConnectionAccepted?()
             newConnection.exportedInterface = HelperXPCInterface.make()
             newConnection.exportedObject = ExportedHandler(
                 handler: handler,
@@ -162,7 +194,7 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
                 resolveBinarySymlinks: resolveBinarySymlinks
             )
             let onInvalidated = onConnectionInvalidated
-            let counter = activeConnections
+            let stateLock = connectionState
             let invalidatedOnce = OSAllocatedUnfairLock(initialState: false)
             newConnection.interruptionHandler = {
                 Log.helper.notice("XPC connection interrupted")
@@ -174,13 +206,19 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
                     return true
                 }
                 guard shouldProcess else { return }
-                let remaining = counter.withLock { count -> Int in
-                    count = max(0, count - 1)
-                    return count
+                let (remaining, invalidatedEpoch) = stateLock.withLock { state -> (Int, UInt64) in
+                    state.activeCount = max(0, state.activeCount - 1)
+                    state.epoch &+= 1
+                    return (state.activeCount, state.epoch)
                 }
-                Log.helper.notice("XPC connection invalidated (remaining active: \(remaining, privacy: .public))")
+                Log.helper.notice(
+                    "XPC connection invalidated (remaining active: \(remaining, privacy: .public), epoch: \(invalidatedEpoch, privacy: .public))"
+                )
                 if remaining == 0 {
-                    onInvalidated?()
+                    let shouldContinue: @Sendable () -> Bool = {
+                        stateLock.withLock { $0.activeCount == 0 && $0.epoch == invalidatedEpoch }
+                    }
+                    onInvalidated?(shouldContinue)
                 }
             }
             newConnection.resume()

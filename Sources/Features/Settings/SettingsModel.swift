@@ -100,13 +100,15 @@ public final class SettingsModel {
         onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16) -> Void)? = nil,
         onRestartCore: (@MainActor () -> Void)? = nil,
         onOpenLogsFolder: (@MainActor () -> Void)? = nil,
-        onUpdateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)? = nil
+        onUpdateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)? = nil,
+        onBypassConfigChanged: (@MainActor () -> Void)? = nil
     ) {
         updater = platform.updater
         launchAtLogin = LaunchAtLoginModel(service: platform.launchAtLogin)
         bypassNetworks = BypassNetworksModel(
             preferences: platform.preferences,
-            networkDetector: platform.networkDetector
+            networkDetector: platform.networkDetector,
+            onBypassConfigChanged: onBypassConfigChanged
         )
         preferences = platform.preferences
         appearanceService = platform.appearance

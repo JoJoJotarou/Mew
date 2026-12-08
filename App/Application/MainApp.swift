@@ -59,6 +59,7 @@ private func makeServices() -> AppServices {
     } catch {
         preconditionFailure("the app bundle has no MewCoreVersion: \(error)")
     }
+    let helperClient = LiveHelperClient()
     return AppServices(
         platform: PlatformServices(
             updater: LiveUpdaterService(),
@@ -73,9 +74,11 @@ private func makeServices() -> AppServices {
         ),
         subscriptionStore: profileStore,
         subscriptionUpdater: SubscriptionUpdater(store: profileStore, userAgent: "Mew/\(appVersion) clash.meta"),
-        coreProcess: bundle.makeProcess { port, secret in
+        coreProcess: bundle.makeHybridProcess(helperClient: helperClient) { port, secret in
             LiveMihomoClient(port: port, secret: secret)
         },
+        helperClient: helperClient,
+        systemProxyMonitor: LiveSystemProxyMonitor(),
         trafficLedgerStore: LiveTrafficLedgerStore(root: root),
         openLogsFolder: { openDirectory(bundle.logsDirectory) },
         geoUpdatedAt: { bundle.geoUpdatedAt() },

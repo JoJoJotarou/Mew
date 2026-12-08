@@ -6,6 +6,26 @@ import Helper
 import Testing
 import os
 
+private final class NoOpSystemProxyBackend: SystemProxyBackend {
+    private final class Session: SystemProxySession {
+        func enabledServices() throws(SystemProxyBackendError) -> [SystemProxyServiceRecord] { [] }
+        func readProxies(serviceID: String) throws(SystemProxyBackendError) -> ServiceProxyState? { nil }
+        func writeProxies(serviceID: String, state: ServiceProxyState) throws(SystemProxyBackendError) {}
+        func commitAndApply() throws(SystemProxyBackendError) {}
+    }
+
+    func withLockedSession<T: Sendable>(
+        _ body: @Sendable (any SystemProxySession) throws(SystemProxyBackendError) -> T
+    ) throws(SystemProxyBackendError) -> T {
+        try body(Session())
+    }
+}
+
+private final class NoOpEphemeralDNSBackend: EphemeralDNSBackend {
+    func publishDNS(key: String, payload: EphemeralDNSPayload) throws(EphemeralDNSError) {}
+    func clearDNS(key: String) throws(EphemeralDNSError) {}
+}
+
 private struct AllowAllAuthorizer: ConnectionAuthorizing {
     func authorize(_ connection: NSXPCConnection) -> Result<Void, CallerRejection> {
         .success(())
@@ -606,7 +626,12 @@ final class RootCoreExecutorTests {
             verifier: scriptFixtureVerifier,
             portInUseProbe: { _ in false }
         )
-        let router = HelperCommandRouter(coreExecutor: executor)
+        let proxyStore = SystemProxyJournalStore(journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        let router = HelperCommandRouter(
+            coreExecutor: executor,
+            systemProxyExecutor: SystemProxyExecutor(backend: NoOpSystemProxyBackend(), journalStore: proxyStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: NoOpEphemeralDNSBackend())
+        )
         await router.shutdown()
 
         let request = StartCoreRequest(
@@ -676,14 +701,22 @@ final class RootCoreExecutorTests {
             portInUseProbe: { _ in false },
             gracefulStopTimeout: .seconds(2)
         )
-        let router = HelperCommandRouter(coreExecutor: executor)
+        let proxyStore = SystemProxyJournalStore(journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        let router = HelperCommandRouter(
+            coreExecutor: executor,
+            systemProxyExecutor: SystemProxyExecutor(backend: NoOpSystemProxyBackend(), journalStore: proxyStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: NoOpEphemeralDNSBackend())
+        )
         let server = HelperXPCServer(
             authorizer: AllowAllAuthorizer(),
             handler: router,
             hostAppBundlePath: resolvedAppBundle.path,
-            onConnectionInvalidated: {
+            onConnectionAccepted: {
+                router.noteClientConnected()
+            },
+            onConnectionInvalidated: { shouldContinue in
                 Task {
-                    _ = await router.stopCore()
+                    await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
                     shutdownDone.signal()
                 }
             }
@@ -721,12 +754,12 @@ final class RootCoreExecutorTests {
         #expect(await Self.waitUntilFileAppears(readyMarker, withinSeconds: 15))
         #expect(Self.isAlive(started.pid))
 
-        // Unimplemented M3-04/M3-05 commands still report .notImplemented.
+        // System proxy restore succeeds cleanly through the wired router.
         let proxyRaw = try await Self.callXPC(on: connection) { proxy, reply in
             proxy.restoreSystemProxy(reply: reply)
         }
         let proxyResp = try HelperWireCodec.decode(HelperResponse<HelperAck>.self, from: proxyRaw)
-        #expect(proxyResp.error?.code == .notImplemented)
+        #expect(proxyResp.isSuccess)
 
         // Simulate client crash by invalidating connection -> server stops root core automatically.
         connection.invalidate()

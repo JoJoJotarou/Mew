@@ -61,4 +61,9 @@ public protocol HelperClient: Sendable {
         secret: String
     ) async throws(HelperClientError) -> HelperStartCoreInfo
     func stopCore() async throws(HelperClientError)
+    func setSystemProxy(host: String, mixedPort: UInt16, bypassDomains: [String]) async throws(HelperClientError)
+    func restoreSystemProxy() async throws(HelperClientError)
+    func publishDNS(serverAddresses: [String]) async throws(HelperClientError)
+    func clearDNS() async throws(HelperClientError)
+    func openLoginItemsSettings() async
 }

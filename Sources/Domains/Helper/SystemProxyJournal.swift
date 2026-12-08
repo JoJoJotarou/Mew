@@ -260,6 +260,7 @@ public struct SystemProxyJournalStore: Sendable {
         guard (parentStat.st_mode & S_IFMT) == S_IFDIR else {
             throw .notDirectory(paths.parentPath)
         }
+        try validateParentDirectoryOwnershipAndPermissions(parentStat, at: paths.parentPath)
 
         try ensureTargetIsNotSymlinkOrSpecial(at: paths.journalPath)
 
@@ -326,6 +327,7 @@ public struct SystemProxyJournalStore: Sendable {
         guard (parentStat.st_mode & S_IFMT) == S_IFDIR else {
             throw .notDirectory(paths.parentPath)
         }
+        try validateParentDirectoryOwnershipAndPermissions(parentStat, at: paths.parentPath)
 
         if unlink(paths.journalPath) != 0 {
             let err = errno
@@ -374,6 +376,7 @@ public struct SystemProxyJournalStore: Sendable {
             guard (st.st_mode & S_IFMT) == S_IFDIR else {
                 throw .notDirectory(parentPath)
             }
+            try validateParentDirectoryOwnershipAndPermissions(st, at: parentPath)
             return
         }
 
@@ -428,6 +431,30 @@ public struct SystemProxyJournalStore: Sendable {
                     throw .ioFailed(operation: "mkdir", errno: err)
                 }
             }
+        }
+
+        var finalStat = stat()
+        guard lstat(parentPath, &finalStat) == 0 else {
+            throw .ioFailed(operation: "lstat", errno: errno)
+        }
+        if (finalStat.st_mode & S_IFMT) == S_IFLNK {
+            throw .symlinkDetected(parentPath)
+        }
+        guard (finalStat.st_mode & S_IFMT) == S_IFDIR else {
+            throw .notDirectory(parentPath)
+        }
+        try validateParentDirectoryOwnershipAndPermissions(finalStat, at: parentPath)
+    }
+
+    private func validateParentDirectoryOwnershipAndPermissions(
+        _ parentStat: stat,
+        at parentPath: String
+    ) throws(SystemProxyJournalError) {
+        // Parent `state/` is shared with `core.forwarding` (0o755 so the unprivileged host app
+        // can check readiness), so require root ownership and forbid group/other write bits (0o022)
+        // while keeping the journal file itself strictly 0o600 (`& 0o077 == 0`).
+        if requireRootOwnership && (parentStat.st_uid != 0 || (parentStat.st_mode & 0o022) != 0) {
+            throw .insecurePermissions(parentPath)
         }
     }
 

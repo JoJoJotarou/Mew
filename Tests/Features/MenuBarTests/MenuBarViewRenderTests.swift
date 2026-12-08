@@ -24,6 +24,26 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
+    @Test func panelTakeoverActive() async throws {
+        let model = await makeSessionModel(isSystemProxyOn: true, isTUNOn: true)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelTakeoverActiveDark() async throws {
+        let model = await makeSessionModel(isSystemProxyOn: true, isTUNOn: true)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func panelHelperApprovalNotice() async throws {
+        let model = await makeSessionModel(takeoverNotice: .requiresHelperApproval)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelHelperApprovalNoticeDark() async throws {
+        let model = await makeSessionModel(takeoverNotice: .requiresHelperApproval)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
     @Test func panelDirectMode() throws {
         let model = makeRunningModel(mode: .direct)
         try renderPanel(model, appearance: .aqua)
@@ -490,7 +510,10 @@ struct MenuBarViewRenderTests {
         chartStyle: HeroChartStyle = .curve,
         sendTrafficSamples: Bool = true,
         subscriptions customSubscriptions: [Subscription]? = nil,
-        activeID customActiveID: String? = nil
+        activeID customActiveID: String? = nil,
+        isSystemProxyOn: Bool = false,
+        isTUNOn: Bool = false,
+        takeoverNotice: TakeoverNotice? = nil
     ) async -> MenuBarModel {
         let snapshot = ProxySnapshot(proxies: [
             "GLOBAL": ProxyNode(
@@ -635,6 +658,9 @@ struct MenuBarViewRenderTests {
             coreState: { .running(info) },
             subscriptions: { activeSub },
             activeSubscriptionID: { resolvedActiveID },
+            isSystemProxyOn: { isSystemProxyOn },
+            isTUNOn: { isTUNOn },
+            takeoverNotice: { takeoverNotice },
             now: { Self.now }
         )
         model.chartStyle = chartStyle

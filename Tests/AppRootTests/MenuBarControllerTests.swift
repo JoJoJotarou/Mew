@@ -330,7 +330,9 @@ struct MenuBarControllerTests {
         let inputs = ObservableStatusInputs()
         let model = MenuBarModel(
             coreState: { inputs.coreState },
-            subscriptionsLoadError: { inputs.subscriptionsLoadError }
+            subscriptionsLoadError: { inputs.subscriptionsLoadError },
+            isSystemProxyOn: { inputs.isSystemProxyOn },
+            isTUNOn: { inputs.isTUNOn }
         )
         var controller: MenuBarController? = MenuBarController(
             model: model,
@@ -354,6 +356,27 @@ struct MenuBarControllerTests {
             inputs.coreState = .running(runningInfo)
         }
         #expect(afterRunning == .running)
+
+        // Enabling System Proxy or TUN while running transitions icon to .active, disabling restores .running.
+        let afterSystemProxy = await observeNextIconState(of: controller) {
+            inputs.isSystemProxyOn = true
+        }
+        #expect(afterSystemProxy == .active)
+
+        let afterSystemProxyOff = await observeNextIconState(of: controller) {
+            inputs.isSystemProxyOn = false
+        }
+        #expect(afterSystemProxyOff == .running)
+
+        let afterTUN = await observeNextIconState(of: controller) {
+            inputs.isTUNOn = true
+        }
+        #expect(afterTUN == .active)
+
+        let afterTUNOff = await observeNextIconState(of: controller) {
+            inputs.isTUNOn = false
+        }
+        #expect(afterTUNOff == .running)
 
         // Blocking subscription store load error while running flips status icon to .error,
         // clearing it restores .running.
@@ -658,4 +681,6 @@ struct MenuBarControllerTests {
 private final class ObservableStatusInputs {
     var coreState: CoreState = .stopped
     var subscriptionsLoadError: String?
+    var isSystemProxyOn = false
+    var isTUNOn = false
 }

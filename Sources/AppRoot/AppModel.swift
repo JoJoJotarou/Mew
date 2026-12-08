@@ -21,12 +21,14 @@ public final class AppModel {
     public let core: CoreController
     public let session: CoreSession
     public let trafficLedger: TrafficLedger
+    public let takeover: TakeoverCoordinator
     public let settings: SettingsModel
     public let subscriptions: SubscriptionsModel
     public let menuBar: MenuBarModel
     public let windows = WindowCoordinator()
     public let notifications: AppNotificationCoordinator
     public var updater: any UpdaterService { services.platform.updater }
+    public var isTakingOverTraffic: Bool { takeover.isTakingOverTraffic }
     @ObservationIgnored public var onLifecycleRefresh: (@MainActor (SystemLifecycleEvent) async -> Void)?
 
     @ObservationIgnored private let services: AppServices
@@ -39,6 +41,7 @@ public final class AppModel {
     @ObservationIgnored private var geoUpdateTask: Task<Result<Void, MihomoError>, Never>?
     @ObservationIgnored private let lifecycleTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     @ObservationIgnored private let lifecycleRefreshTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    @ObservationIgnored private let coreHealthCheckTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     @ObservationIgnored private var lifecycleRefreshGeneration: UInt64 = 0
     @ObservationIgnored private weak var attachedClientObject: AnyObject?
 
@@ -62,6 +65,18 @@ public final class AppModel {
         session.onConnectionSnapshot = { [weak trafficLedger] snapshot in
             trafficLedger?.ingest(snapshot)
         }
+        let preferences = services.platform.preferences
+        let updater = services.platform.updater
+        let takeover = TakeoverCoordinator(
+            helperClient: services.helperClient,
+            systemProxyMonitor: services.systemProxyMonitor,
+            preferences: preferences,
+            coreState: { [weak core] in core?.state ?? .stopped },
+            reloadCoreWithTUN: { tun in
+                await callbacks.applyCoreWithTUN?(tun)
+            }
+        )
+        self.takeover = takeover
         self.settings = SettingsModel(
             platform: services.platform,
             coreState: { [weak core] in core?.state ?? .stopped },
@@ -75,6 +90,9 @@ public final class AppModel {
             onOpenLogsFolder: services.openLogsFolder,
             onUpdateGeoData: {
                 await callbacks.updateGeoData?() ?? .failure(.unreachable(""))
+            },
+            onBypassConfigChanged: {
+                callbacks.bypassConfigChanged?()
             }
         )
         let subscriptionsModel = SubscriptionsModel(
@@ -84,8 +102,6 @@ public final class AppModel {
             onActiveSubscriptionDidChange: { callbacks.reload?() }
         )
         self.subscriptions = subscriptionsModel
-        let preferences = services.platform.preferences
-        let updater = services.platform.updater
         core.onRunningModeChanged = { mode in
             preferences[.outboundMode] = mode.rawValue
         }
@@ -131,10 +147,37 @@ public final class AppModel {
                     .compactMap { $0 }
                     .max()
             },
+            isSystemProxyOn: { [weak takeover] in
+                takeover?.isSystemProxyActive ?? false
+            },
+            isSystemProxyBusy: { [weak takeover] in
+                takeover?.isSystemProxyBusy ?? false
+            },
+            isTUNOn: { [weak takeover] in
+                takeover?.isTUNActive ?? false
+            },
+            isTUNBusy: { [weak takeover] in
+                takeover?.isTUNBusy ?? false
+            },
+            takeoverNotice: { [weak takeover] in
+                takeover?.notice
+            },
             copyToPasteboard: services.copyToPasteboard,
             clock: services.platform.clock,
             now: services.platform.now,
             clipboardText: clipboardText,
+            onToggleSystemProxy: { [weak takeover] enabled in
+                await takeover?.setSystemProxyEnabled(enabled)
+            },
+            onToggleTUN: { [weak takeover] enabled in
+                await takeover?.setTUNEnabled(enabled)
+            },
+            onOpenLoginItemsSettings: { [weak takeover] in
+                await takeover?.openLoginItemsSettings()
+            },
+            onDismissTakeoverNotice: { [weak takeover] in
+                takeover?.dismissNotice()
+            },
             onSelectMode: { mode in
                 await callbacks.selectMode?(mode)
             },
@@ -187,6 +230,12 @@ public final class AppModel {
         callbacks.reload = { [weak self] in
             self?.scheduleCoreReload()
         }
+        callbacks.applyCoreWithTUN = { [weak self] tun in
+            await self?.applyCore(tun: tun)
+        }
+        callbacks.bypassConfigChanged = { [weak self] in
+            self?.takeover.scheduleBypassConfigChanged()
+        }
         callbacks.selectMode = { [weak self] mode in
             await self?.setOutboundMode(mode)
         }
@@ -206,12 +255,14 @@ public final class AppModel {
             }
         }
         observeCoreSession()
+        observeSessionHealth()
         observeGeoUpdates()
     }
 
     deinit {
         lifecycleTask.withLock { $0 }?.cancel()
         lifecycleRefreshTask.withLock { $0 }?.cancel()
+        coreHealthCheckTask.withLock { $0 }?.cancel()
     }
 
     /// Registers window-opening actions from the SwiftUI `App` scene before any window or panel appears.
@@ -233,7 +284,23 @@ public final class AppModel {
         notifications.start()
         subscriptions.load()
         startLifecycleMonitor()
-        scheduleCoreReload()
+        takeover.startMonitoring()
+        scheduleInitialStartup()
+    }
+
+    private func scheduleInitialStartup() {
+        guard !isStopping else { return }
+        reloadGeneration &+= 1
+        let myGeneration = reloadGeneration
+        reloadTask?.cancel()
+        reloadTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.reloadGeneration == myGeneration {
+                    self.reloadTask = nil
+                }
+            }
+            await self?.takeover.restoreOnStartup()
+        }
     }
 
     /// Cancels any pending core reload and starts a fresh reload from saved preferences and store.
@@ -253,14 +320,23 @@ public final class AppModel {
     }
 
     /// Reads current ports, mode, and active subscription from preferences and store, then
-    /// applies them to `core` (or transitions `core` to `.failed(.profileReadFailed(_))` on read failure).
+    /// applies them to `core` (preserving active TUN if enabled) and updates active takeover state
+    /// inside `TakeoverCoordinator`'s serialized queue.
     public func reloadCore() async {
+        guard !Task.isCancelled, !isStopping else { return }
+        await takeover.performCoreReload { tun in
+            await self.applyCore(tun: tun)
+        }
+    }
+
+    private func applyCore(tun: TUNSettings?) async {
         let mixedPort = UInt16(exactly: services.platform.preferences[.mixedPort]) ?? 0
         let controllerPort = UInt16(exactly: services.platform.preferences[.controllerPort]) ?? 0
         let coreSettings = CoreSettings(
             mixedPort: mixedPort,
             controllerPort: controllerPort,
-            mode: Self.savedOutboundMode(from: services.platform.preferences)
+            mode: Self.savedOutboundMode(from: services.platform.preferences),
+            tun: tun
         )
 
         let activeID = services.platform.preferences[.activeSubscriptionID]
@@ -346,11 +422,13 @@ public final class AppModel {
         return await task.value
     }
 
-    /// Cancels any scheduled core reload or GEO update, stops lifecycle observation, detaches
-    /// `CoreSession`, and stops the running core cleanly.
+    /// Cancels any scheduled core reload or GEO update, stops lifecycle observation, tears down
+    /// active DNS and System Proxy takeover BEFORE stopping core (Q10 = A), detaches `CoreSession`,
+    /// and stops the running core cleanly.
     public func stop() async {
         isStopping = true
         notifications.stop()
+        takeover.beginStopping()
         let currentLifecycleTask = lifecycleTask.withLock { state -> Task<Void, Never>? in
             let task = state
             state = nil
@@ -365,6 +443,12 @@ public final class AppModel {
             return task
         }
         currentLifecycleRefreshTask?.cancel()
+        let currentHealthCheckTask = coreHealthCheckTask.withLock { state -> Task<Void, Never>? in
+            let task = state
+            state = nil
+            return task
+        }
+        currentHealthCheckTask?.cancel()
         reloadGeneration &+= 1
         let task = reloadTask
         reloadTask = nil
@@ -372,6 +456,7 @@ public final class AppModel {
 
         await currentLifecycleTask?.value
         await currentLifecycleRefreshTask?.value
+        await currentHealthCheckTask?.value
         await task?.value
         let geoTask = geoUpdateTask
         geoUpdateTask = nil
@@ -379,6 +464,9 @@ public final class AppModel {
         _ = await geoTask?.value
         settings.cancelGeoUpdate()
         menuBar.cancelGeoUpdate()
+
+        await takeover.teardownOnQuit()
+
         attachedClientObject = nil
         session.clearDemands(for: Self.trafficLedgerStreamConsumerID)
         session.clearDemands(for: MenuBarModel.heroStreamConsumerID)
@@ -451,10 +539,77 @@ public final class AppModel {
 
     private func performLifecycleRefresh(for event: SystemLifecycleEvent) async {
         guard !Task.isCancelled, !isStopping else { return }
+        if case .running = core.state, let client = core.client {
+            do throws(MihomoError) {
+                _ = try await client.configs()
+            } catch .cancelled {
+                return
+            } catch .unreachable(let detail) {
+                guard !Task.isCancelled, !isStopping, case .running = core.state else { return }
+                Log.app.error(
+                    "core health check failed after lifecycle refresh: \(detail, privacy: .public)"
+                )
+                await handleUnexpectedCoreUnreachable(detail: detail)
+                await onLifecycleRefresh?(event)
+                return
+            } catch {
+                // Non-unreachable errors still attempt stream reconnect below.
+            }
+        }
+        guard !Task.isCancelled, !isStopping else { return }
         if session.isAttached, case .running = core.state {
             session.reconnectStreams()
         }
+        await takeover.recheckExternalSystemProxyState()
         await onLifecycleRefresh?(event)
+    }
+
+    private func observeSessionHealth() {
+        withObservationTracking {
+            let health = session.streamHealth
+            if !isStopping, case .failed(.unreachable) = health, case .running = core.state {
+                scheduleCoreLivenessVerification()
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopping else { return }
+                self.observeSessionHealth()
+            }
+        }
+    }
+
+    private func scheduleCoreLivenessVerification() {
+        guard !isStopping, case .running = core.state, let client = core.client else { return }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.coreHealthCheckTask.withLock { $0 = nil } }
+            do throws(MihomoError) {
+                _ = try await client.configs()
+            } catch .unreachable(let detail) {
+                guard !Task.isCancelled, !self.isStopping, case .running = self.core.state else { return }
+                Log.app.error(
+                    "core liveness check failed after persistent stream failure: \(detail, privacy: .public)"
+                )
+                await self.handleUnexpectedCoreUnreachable(detail: detail)
+            } catch {
+                // Core still reachable or task cancelled.
+            }
+        }
+        let previous = coreHealthCheckTask.withLock { current -> Task<Void, Never>? in
+            let prev = current
+            current = task
+            return prev
+        }
+        previous?.cancel()
+    }
+
+    private func handleUnexpectedCoreUnreachable(detail: String) async {
+        guard !isStopping, case .running = core.state else { return }
+        let message = detail.isEmpty ? "Core process became unreachable" : detail
+        await core.fail(with: .verificationFailed(message))
+        syncCoreSession()
+        guard !isStopping else { return }
+        await takeover.handleUnexpectedCoreFailure()
     }
 
     private func observeCoreSession() {
@@ -491,6 +646,11 @@ public final class AppModel {
                 trafficLedger.resetSessionBaseline()
                 trafficLedger.flushIfNeeded()
             }
+            if !isStopping, case .stopped = state, takeover.needsCoreStopReconciliation {
+                takeover.scheduleCoreFailureReconciliation()
+            } else if !isStopping, case .failed = state, takeover.needsCoreStopReconciliation {
+                takeover.scheduleCoreFailureReconciliation()
+            }
             return
         }
 
@@ -524,6 +684,8 @@ public final class AppModel {
 @MainActor
 private final class CallbackBox {
     var reload: (@MainActor () -> Void)?
+    var applyCoreWithTUN: (@MainActor (TUNSettings?) async -> Void)?
+    var bypassConfigChanged: (@MainActor () -> Void)?
     var selectMode: (@MainActor (ProxyMode) async -> Void)?
     var updateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)?
     var lastManualGeoUpdatedAt: Date?

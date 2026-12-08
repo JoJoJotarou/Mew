@@ -671,7 +671,8 @@ public final class MenuBarController: NSObject {
     private func updateIcon() {
         let state = StatusIconState.resolve(
             coreState: model.coreState,
-            hasBlockingIssue: model.hasBlockingIssue
+            hasBlockingIssue: model.hasBlockingIssue,
+            isActive: model.isTakingOverTraffic
         )
         currentStatusIconState = state
         onStatusIconStateUpdated?(state)

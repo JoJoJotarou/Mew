@@ -298,7 +298,7 @@ public actor SystemProxyExecutor {
     private let journalStore: SystemProxyJournalStore
 
     public init(
-        backend: any SystemProxyBackend,
+        backend: any SystemProxyBackend = LiveSCPreferencesBackend(),
         journalStore: SystemProxyJournalStore = SystemProxyJournalStore()
     ) {
         self.backend = backend

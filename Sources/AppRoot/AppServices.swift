@@ -13,6 +13,8 @@ public struct AppServices {
     public let subscriptionStore: any SubscriptionStore
     public let subscriptionUpdater: any SubscriptionUpdating
     public let coreProcess: any CoreProcess
+    public let helperClient: any HelperClient
+    public let systemProxyMonitor: any SystemProxyMonitor
     public let trafficLedgerStore: any TrafficLedgerStore
     public let openLogsFolder: @MainActor () -> Void
     public let geoUpdatedAt: @MainActor () -> Date?
@@ -23,6 +25,8 @@ public struct AppServices {
         subscriptionStore: any SubscriptionStore,
         subscriptionUpdater: any SubscriptionUpdating,
         coreProcess: any CoreProcess,
+        helperClient: any HelperClient,
+        systemProxyMonitor: any SystemProxyMonitor,
         trafficLedgerStore: any TrafficLedgerStore,
         openLogsFolder: @escaping @MainActor () -> Void,
         geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
@@ -32,6 +36,8 @@ public struct AppServices {
         self.subscriptionStore = subscriptionStore
         self.subscriptionUpdater = subscriptionUpdater
         self.coreProcess = coreProcess
+        self.helperClient = helperClient
+        self.systemProxyMonitor = systemProxyMonitor
         self.trafficLedgerStore = trafficLedgerStore
         self.openLogsFolder = openLogsFolder
         self.geoUpdatedAt = geoUpdatedAt
@@ -49,6 +55,8 @@ public struct AppServices {
             subscriptionStore: any SubscriptionStore = MockSubscriptionStore(),
             subscriptionUpdater: any SubscriptionUpdating = MockSubscriptionUpdater(),
             coreProcess: any CoreProcess = MockCoreProcess(),
+            helperClient: any HelperClient = MockHelperClient(status: .enabled),
+            systemProxyMonitor: any SystemProxyMonitor = MockSystemProxyMonitor(),
             trafficLedgerStore: any TrafficLedgerStore = MockTrafficLedgerStore(),
             openLogsFolder: @escaping @MainActor () -> Void = {},
             geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
@@ -59,6 +67,8 @@ public struct AppServices {
                 subscriptionStore: subscriptionStore,
                 subscriptionUpdater: subscriptionUpdater,
                 coreProcess: coreProcess,
+                helperClient: helperClient,
+                systemProxyMonitor: systemProxyMonitor,
                 trafficLedgerStore: trafficLedgerStore,
                 openLogsFolder: openLogsFolder,
                 geoUpdatedAt: geoUpdatedAt,

@@ -1,0 +1,693 @@
+import CryptoKit
+import Darwin
+import Foundation
+import Helper
+import Testing
+import os
+
+private struct AllowAllRouterAuthorizer: ConnectionAuthorizing {
+    func authorize(_ connection: NSXPCConnection) -> Result<Void, CallerRejection> {
+        .success(())
+    }
+}
+
+private enum RouterXPCError: Error {
+    case invalidProxy
+}
+
+/// Thread-safe event log recording exact teardown ordering across DNS, System Proxy, and Core.
+private final class EventTrace: Sendable {
+    private let lock = OSAllocatedUnfairLock(initialState: [String]())
+
+    func record(_ event: String) {
+        lock.withLock { $0.append(event) }
+    }
+
+    var events: [String] {
+        lock.withLock { $0 }
+    }
+}
+
+/// One-shot async signal usable from both synchronous callbacks and async test code.
+private final class AsyncSignal: Sendable {
+    private struct State {
+        var signaled = false
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func signal() {
+        let waiters = state.withLock { current -> [CheckedContinuation<Void, Never>] in
+            guard !current.signaled else { return [] }
+            current.signaled = true
+            let pending = current.waiters
+            current.waiters.removeAll()
+            return pending
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let alreadySignaled = state.withLock { current -> Bool in
+                if current.signaled {
+                    return true
+                }
+                current.waiters.append(continuation)
+                return false
+            }
+            if alreadySignaled {
+                continuation.resume()
+            }
+        }
+    }
+}
+
+private final class RecordingSystemProxyBackend: SystemProxyBackend {
+    private struct State: Sendable {
+        var services: [String: ServiceProxyState]
+    }
+
+    private let lock: OSAllocatedUnfairLock<State>
+    private let trace: EventTrace
+    private let beforeCommit: (@Sendable (_ isRestore: Bool) -> Void)?
+
+    init(
+        services: [String: ServiceProxyState],
+        trace: EventTrace,
+        beforeCommit: (@Sendable (_ isRestore: Bool) -> Void)? = nil
+    ) {
+        self.lock = OSAllocatedUnfairLock(initialState: State(services: services))
+        self.trace = trace
+        self.beforeCommit = beforeCommit
+    }
+
+    func proxyState(for serviceID: String) -> ServiceProxyState? {
+        lock.withLock { $0.services[serviceID] }
+    }
+
+    func withLockedSession<T: Sendable>(
+        _ body: @Sendable (any SystemProxySession) throws(SystemProxyBackendError) -> T
+    ) throws(SystemProxyBackendError) -> T {
+        let session = Session(lock: lock, trace: trace, beforeCommit: beforeCommit)
+        return try body(session)
+    }
+
+    private final class Session: SystemProxySession {
+        let lock: OSAllocatedUnfairLock<State>
+        let trace: EventTrace
+        let beforeCommit: (@Sendable (_ isRestore: Bool) -> Void)?
+        var pending: [String: ServiceProxyState] = [:]
+
+        init(
+            lock: OSAllocatedUnfairLock<State>,
+            trace: EventTrace,
+            beforeCommit: (@Sendable (_ isRestore: Bool) -> Void)?
+        ) {
+            self.lock = lock
+            self.trace = trace
+            self.beforeCommit = beforeCommit
+        }
+
+        func enabledServices() throws(SystemProxyBackendError) -> [SystemProxyServiceRecord] {
+            lock.withLock { state in
+                state.services.keys.sorted().compactMap { id in
+                    guard let proxies = state.services[id] else { return nil }
+                    return SystemProxyServiceRecord(id: id, name: id, proxies: proxies)
+                }
+            }
+        }
+
+        func readProxies(serviceID: String) throws(SystemProxyBackendError) -> ServiceProxyState? {
+            if let staged = pending[serviceID] { return staged }
+            return lock.withLock { $0.services[serviceID] }
+        }
+
+        func writeProxies(serviceID: String, state: ServiceProxyState) throws(SystemProxyBackendError) {
+            pending[serviceID] = state
+        }
+
+        func commitAndApply() throws(SystemProxyBackendError) {
+            let writes = pending
+            let isRestore = writes.values.allSatisfy { !$0.http.enabled && !$0.https.enabled && !$0.socks.enabled }
+            beforeCommit?(isRestore)
+            lock.withLock { state in
+                for (id, value) in writes {
+                    state.services[id] = value
+                }
+            }
+            trace.record(isRestore ? "restoreSystemProxy" : "setSystemProxy")
+        }
+    }
+}
+
+private final class RecordingEphemeralDNSBackend: EphemeralDNSBackend {
+    private let lock = OSAllocatedUnfairLock(initialState: [String: EphemeralDNSPayload]())
+    private let trace: EventTrace
+
+    init(trace: EventTrace) {
+        self.trace = trace
+    }
+
+    var currentEntries: [String: EphemeralDNSPayload] {
+        lock.withLock { $0 }
+    }
+
+    func publishDNS(key: String, payload: EphemeralDNSPayload) throws(EphemeralDNSError) {
+        lock.withLock { $0[key] = payload }
+        trace.record("publishDNS")
+    }
+
+    func clearDNS(key: String) throws(EphemeralDNSError) {
+        lock.withLock { _ = $0.removeValue(forKey: key) }
+        trace.record("clearDNS")
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+final class HelperCommandRouterTests {
+    private let tempRoot: URL
+    private let appBundle: URL
+    private let helpersDir: URL
+    private let layout: HelperPaths.Layout
+    private let validSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+    init() throws {
+        tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mew-router-tests-\(UUID().uuidString)", isDirectory: true)
+        appBundle = tempRoot.appendingPathComponent("Mew.app", isDirectory: true)
+        helpersDir = appBundle.appendingPathComponent("Contents/Helpers", isDirectory: true)
+        let helperBase = tempRoot.appendingPathComponent("helper-root", isDirectory: true)
+        layout = HelperPaths.Layout(baseDirectory: helperBase)
+        try FileManager.default.createDirectory(at: helpersDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: helperBase, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: tempRoot)
+    }
+
+    @Test func routesSystemProxyAndDNSAndGatesMutatingCommandsDuringShutdown() async throws {
+        let trace = EventTrace()
+        let proxyBackend = RecordingSystemProxyBackend(services: ["wifi": ServiceProxyState()], trace: trace)
+        let dnsBackend = RecordingEphemeralDNSBackend(trace: trace)
+        let journalStore = SystemProxyJournalStore(
+            journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false }
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: journalStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
+
+        let setResp = await router.setSystemProxy(
+            SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 7890, bypassDomains: ["localhost"])
+        )
+        #expect(setResp == .ok(HelperAck()))
+        #expect(proxyBackend.proxyState(for: "wifi")?.http.port == 7890)
+
+        let dnsResp = await router.publishDNS(PublishDNSRequest(serverAddresses: ["198.18.0.2"]))
+        #expect(dnsResp == .ok(HelperAck()))
+        #expect(dnsBackend.currentEntries[EphemeralDNSExecutor.dynamicStoreKey]?.serverAddresses == ["198.18.0.2"])
+
+        // Shutdown enforces clearDNS -> restoreSystemProxy -> stopCore order and sets isShuttingDown.
+        await router.shutdown()
+        #expect(router.isShuttingDown)
+        #expect(trace.events == ["setSystemProxy", "publishDNS", "clearDNS", "restoreSystemProxy"])
+        #expect(dnsBackend.currentEntries.isEmpty)
+        #expect(proxyBackend.proxyState(for: "wifi") == ServiceProxyState())
+        #expect(try journalStore.read() == nil)
+
+        // Subsequent mutating commands are rejected while shutting down.
+        let lateProxy = await router.setSystemProxy(
+            SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 7890, bypassDomains: ["localhost"])
+        )
+        #expect(lateProxy.error?.code == .proxyFailed)
+        #expect(lateProxy.error?.message == "Helper is shutting down")
+
+        let lateDNS = await router.publishDNS(PublishDNSRequest(serverAddresses: ["198.18.0.2"]))
+        #expect(lateDNS.error?.code == .dnsFailed)
+        #expect(lateDNS.error?.message == "Helper is shutting down")
+    }
+
+    @Test func cleanupAfterClientDisconnectOrdersClearDNSRestoreProxyStopCoreWithoutPermanentShutdown() async throws {
+        let trace = EventTrace()
+        let proxyBackend = RecordingSystemProxyBackend(services: ["wifi": ServiceProxyState()], trace: trace)
+        let dnsBackend = RecordingEphemeralDNSBackend(trace: trace)
+        let journalStore = SystemProxyJournalStore(
+            journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+
+        let readyMarker = tempRoot.appendingPathComponent("core-ready")
+        let stoppedMarker = tempRoot.appendingPathComponent("core-stopped")
+        let script = helpersDir.appendingPathComponent("mihomo")
+        let scriptBody = """
+            #!/bin/sh
+            trap 'touch "\(stoppedMarker.path)"; exit 0' TERM INT
+            cat >/dev/null
+            touch "\(readyMarker.path)"
+            while true; do /bin/sleep 1; done
+            """
+        try Data(scriptBody.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let sha = try BinaryIntegrityVerifier.computeSHA256(atPath: script.path).get()
+
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false },
+            gracefulStopTimeout: .seconds(2)
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: journalStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
+
+        let startResp = await router.startCore(
+            StartCoreRequest(
+                coreBinaryPath: script.path,
+                coreBinarySHA256: sha,
+                configData: Data("mixed-port: 27890\n".utf8),
+                mixedPort: 27890,
+                controllerPort: 29090,
+                controllerSecret: validSecret
+            ),
+            resolvedBinaryPath: script.path
+        )
+        let started = try #require(startResp.payload)
+        defer {
+            if kill(started.pid, 0) == 0 {
+                _ = kill(started.pid, SIGKILL)
+            }
+        }
+        #expect(await Self.waitUntilFileAppears(readyMarker, withinSeconds: 10))
+
+        #expect(
+            await router.setSystemProxy(
+                SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 27890, bypassDomains: ["localhost"])
+            ) == .ok(HelperAck())
+        )
+        #expect(await router.publishDNS(PublishDNSRequest(serverAddresses: ["198.18.0.2"])) == .ok(HelperAck()))
+
+        // Disconnect cleanup clears DNS, restores system proxy, and stops root core — without setting shuttingDown.
+        await router.cleanupAfterClientDisconnect()
+        #expect(!router.isShuttingDown)
+        #expect(await coreExecutor.currentPID == nil)
+        #expect(FileManager.default.fileExists(atPath: stoppedMarker.path))
+        #expect(dnsBackend.currentEntries.isEmpty)
+        #expect(proxyBackend.proxyState(for: "wifi") == ServiceProxyState())
+        #expect(trace.events == ["setSystemProxy", "publishDNS", "clearDNS", "restoreSystemProxy"])
+
+        // New client can still use the router after disconnect cleanup.
+        let secondProxy = await router.setSystemProxy(
+            SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 27890, bypassDomains: ["localhost"])
+        )
+        #expect(secondProxy == .ok(HelperAck()))
+        _ = await router.restoreSystemProxy()
+    }
+
+    @Test func recoverOnStartupRestoresLeftoverCrashJournalBeforeServing() async throws {
+        let trace = EventTrace()
+        let mewApplied = ServiceProxyState(
+            http: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            https: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            socks: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            bypassDomains: ["localhost"],
+            excludeSimpleHostnames: true
+        )
+        let proxyBackend = RecordingSystemProxyBackend(services: ["wifi": mewApplied], trace: trace)
+        let dnsBackend = RecordingEphemeralDNSBackend(trace: trace)
+        let journalStore = SystemProxyJournalStore(
+            journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        try journalStore.write(
+            SystemProxyJournal(entries: [
+                ServiceProxyJournalEntry(serviceID: "wifi", original: ServiceProxyState(), applied: mewApplied)
+            ])
+        )
+
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false }
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: journalStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
+
+        await router.recoverOnStartup()
+        #expect(proxyBackend.proxyState(for: "wifi") == ServiceProxyState())
+        #expect(try journalStore.read() == nil)
+        #expect(trace.events == ["restoreSystemProxy"])
+    }
+
+    @Test func anonymousXPCRoundTripForSystemProxyAndDNS() async throws {
+        let trace = EventTrace()
+        let proxyBackend = RecordingSystemProxyBackend(services: ["wifi": ServiceProxyState()], trace: trace)
+        let dnsBackend = RecordingEphemeralDNSBackend(trace: trace)
+        let journalStore = SystemProxyJournalStore(
+            journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false }
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: journalStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
+        let server = HelperXPCServer(
+            authorizer: AllowAllRouterAuthorizer(),
+            handler: router,
+            hostAppBundlePath: appBundle.resolvingSymlinksInPath().path
+        )
+        server.resume()
+        defer { server.invalidate() }
+
+        let connection = NSXPCConnection(listenerEndpoint: server.endpoint)
+        connection.remoteObjectInterface = HelperXPCInterface.make()
+        connection.resume()
+        defer { connection.invalidate() }
+
+        let encodedProxy = try HelperWireCodec.encode(
+            SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 7890, bypassDomains: ["localhost", "*.local"])
+        )
+        let setRaw = try await Self.callXPC(on: connection) { proxy, reply in
+            proxy.setSystemProxy(requestData: encodedProxy, reply: reply)
+        }
+        let setResp = try HelperWireCodec.decode(HelperResponse<HelperAck>.self, from: setRaw)
+        #expect(setResp == .ok(HelperAck()))
+
+        let encodedDNS = try HelperWireCodec.encode(PublishDNSRequest(serverAddresses: ["198.18.0.2"]))
+        let pubRaw = try await Self.callXPC(on: connection) { proxy, reply in
+            proxy.publishDNS(requestData: encodedDNS, reply: reply)
+        }
+        let pubResp = try HelperWireCodec.decode(HelperResponse<HelperAck>.self, from: pubRaw)
+        #expect(pubResp == .ok(HelperAck()))
+
+        let clearRaw = try await Self.callXPC(on: connection) { proxy, reply in
+            proxy.clearDNS(reply: reply)
+        }
+        let clearResp = try HelperWireCodec.decode(HelperResponse<HelperAck>.self, from: clearRaw)
+        #expect(clearResp == .ok(HelperAck()))
+
+        let restoreRaw = try await Self.callXPC(on: connection) { proxy, reply in
+            proxy.restoreSystemProxy(reply: reply)
+        }
+        let restoreResp = try HelperWireCodec.decode(HelperResponse<HelperAck>.self, from: restoreRaw)
+        #expect(restoreResp == .ok(HelperAck()))
+        #expect(trace.events == ["setSystemProxy", "publishDNS", "clearDNS", "restoreSystemProxy"])
+    }
+
+    @Test func disconnectCleanupAbortsWhenNewClientConnectsOrMutatesBeforeExecution() async throws {
+        let trace = EventTrace()
+        let proxyBackend = RecordingSystemProxyBackend(services: ["wifi": ServiceProxyState()], trace: trace)
+        let dnsBackend = RecordingEphemeralDNSBackend(trace: trace)
+        let journalStore = SystemProxyJournalStore(
+            journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+
+        let readyMarker = tempRoot.appendingPathComponent("c1-core-ready")
+        let script = helpersDir.appendingPathComponent("mihomo-c1")
+        let scriptBody = """
+            #!/bin/sh
+            cat >/dev/null
+            touch "\(readyMarker.path)"
+            while true; do /bin/sleep 1; done
+            """
+        try Data(scriptBody.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let sha = try BinaryIntegrityVerifier.computeSHA256(atPath: script.path).get()
+
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false },
+            gracefulStopTimeout: .seconds(2)
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: journalStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
+
+        let capturedGuard = OSAllocatedUnfairLock<(@Sendable () -> Bool)?>(initialState: nil)
+        let disconnectedOnce = AsyncSignal()
+        let server = HelperXPCServer(
+            authorizer: AllowAllRouterAuthorizer(),
+            handler: router,
+            hostAppBundlePath: appBundle.resolvingSymlinksInPath().path,
+            onConnectionAccepted: {
+                router.noteClientConnected()
+            },
+            onConnectionInvalidated: { shouldContinue in
+                capturedGuard.withLock { current in
+                    if current == nil {
+                        current = shouldContinue
+                        disconnectedOnce.signal()
+                    }
+                }
+            }
+        )
+        server.resume()
+        defer { server.invalidate() }
+
+        // Client 1 connects and immediately disconnects; capture its disconnect guard before running cleanup.
+        let conn1 = NSXPCConnection(listenerEndpoint: server.endpoint)
+        conn1.remoteObjectInterface = HelperXPCInterface.make()
+        conn1.resume()
+        _ = try await Self.callXPC(on: conn1) { proxy, reply in
+            proxy.ping(reply: reply)
+        }
+        #expect(server.hasActiveConnections)
+        let epochAfterConn1 = server.connectionEpoch()
+        conn1.invalidate()
+        await disconnectedOnce.wait()
+        let staleGuard = try #require(capturedGuard.withLock { $0 })
+        #expect(staleGuard())
+
+        // Client 2 connects and sets up active core, System Proxy, and DNS BEFORE Client 1's cleanup executes.
+        let conn2 = NSXPCConnection(listenerEndpoint: server.endpoint)
+        conn2.remoteObjectInterface = HelperXPCInterface.make()
+        conn2.resume()
+        defer { conn2.invalidate() }
+        _ = try await Self.callXPC(on: conn2) { proxy, reply in
+            proxy.ping(reply: reply)
+        }
+        #expect(server.hasActiveConnections)
+        #expect(server.connectionEpoch() > epochAfterConn1)
+        #expect(!staleGuard())
+
+        let startResp = await router.startCore(
+            StartCoreRequest(
+                coreBinaryPath: script.path,
+                coreBinarySHA256: sha,
+                configData: Data("mixed-port: 27891\n".utf8),
+                mixedPort: 27891,
+                controllerPort: 29091,
+                controllerSecret: validSecret
+            ),
+            resolvedBinaryPath: script.path
+        )
+        let started = try #require(startResp.payload)
+        defer {
+            if kill(started.pid, 0) == 0 {
+                _ = kill(started.pid, SIGKILL)
+            }
+        }
+        #expect(await Self.waitUntilFileAppears(readyMarker, withinSeconds: 10))
+        #expect(
+            await router.setSystemProxy(
+                SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 27891, bypassDomains: ["localhost"])
+            ) == .ok(HelperAck())
+        )
+        #expect(await router.publishDNS(PublishDNSRequest(serverAddresses: ["198.18.0.2"])) == .ok(HelperAck()))
+
+        // Running Client 1's stale disconnect cleanup MUST abort without touching Client 2's state.
+        await router.cleanupAfterClientDisconnect(shouldContinue: staleGuard)
+        #expect(await coreExecutor.currentPID == started.pid)
+        #expect(proxyBackend.proxyState(for: "wifi")?.http.port == 27891)
+        #expect(dnsBackend.currentEntries[EphemeralDNSExecutor.dynamicStoreKey]?.serverAddresses == ["198.18.0.2"])
+        #expect(trace.events == ["setSystemProxy", "publishDNS"])
+
+        // Clean up Client 2 explicitly so no process leaks.
+        await router.shutdown()
+    }
+
+    @Test func beginStartupRecoveryBlocksConcurrentSetSystemProxyUntilRecoveryCompletes() async throws {
+        let trace = EventTrace()
+        let mewApplied = ServiceProxyState(
+            http: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            https: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            socks: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            bypassDomains: ["localhost"],
+            excludeSimpleHostnames: true
+        )
+        let recoveryEntered = AsyncSignal()
+        let allowRecoveryFinish = DispatchSemaphore(value: 0)
+        let proxyBackend = RecordingSystemProxyBackend(
+            services: ["wifi": mewApplied],
+            trace: trace,
+            beforeCommit: { isRestore in
+                if isRestore {
+                    recoveryEntered.signal()
+                    _ = allowRecoveryFinish.wait(timeout: .now() + .seconds(5))
+                }
+            }
+        )
+        let dnsBackend = RecordingEphemeralDNSBackend(trace: trace)
+        let journalStore = SystemProxyJournalStore(
+            journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        try journalStore.write(
+            SystemProxyJournal(entries: [
+                ServiceProxyJournalEntry(serviceID: "wifi", original: ServiceProxyState(), applied: mewApplied)
+            ])
+        )
+
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false }
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: journalStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
+
+        // beginStartupRecovery returns immediately without blocking the caller.
+        router.beginStartupRecovery()
+        await recoveryEntered.wait()
+
+        // Issue a concurrent setSystemProxy while recovery is still mid-commit.
+        let epochBeforeSet = router.currentActivityEpoch()
+        let setTask = Task {
+            await router.setSystemProxy(
+                SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 7899, bypassDomains: ["localhost"])
+            )
+        }
+        while router.currentActivityEpoch() == epochBeforeSet {
+            await Task.yield()
+        }
+        // setSystemProxy has entered HelperCommandRouter and is gated behind startup recovery.
+        #expect(trace.events.isEmpty)
+
+        allowRecoveryFinish.signal()
+        let setResp = await setTask.value
+        #expect(setResp == .ok(HelperAck()))
+        // Recovery MUST complete BEFORE setSystemProxy applies so the new proxy is never clobbered.
+        #expect(trace.events == ["restoreSystemProxy", "setSystemProxy"])
+        #expect(proxyBackend.proxyState(for: "wifi")?.http.port == 7899)
+    }
+
+    @Test func unexpectedCoreExitTriggersClearDNSAndRestoreSystemProxyInSafeOrder() async throws {
+        let trace = EventTrace()
+        let proxyBackend = RecordingSystemProxyBackend(services: ["wifi": ServiceProxyState()], trace: trace)
+        let dnsBackend = RecordingEphemeralDNSBackend(trace: trace)
+        let journalStore = SystemProxyJournalStore(
+            journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+
+        let readyMarker = tempRoot.appendingPathComponent("c3-core-ready")
+        let script = helpersDir.appendingPathComponent("mihomo-c3")
+        let scriptBody = """
+            #!/bin/sh
+            cat >/dev/null
+            touch "\(readyMarker.path)"
+            while true; do /bin/sleep 1; done
+            """
+        try Data(scriptBody.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let sha = try BinaryIntegrityVerifier.computeSHA256(atPath: script.path).get()
+
+        let cleanupDone = AsyncSignal()
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false },
+            gracefulStopTimeout: .seconds(2),
+            onUnexpectedExit: {
+                cleanupDone.signal()
+            }
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: journalStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: dnsBackend)
+        )
+
+        let startResp = await router.startCore(
+            StartCoreRequest(
+                coreBinaryPath: script.path,
+                coreBinarySHA256: sha,
+                configData: Data("mixed-port: 27892\n".utf8),
+                mixedPort: 27892,
+                controllerPort: 29092,
+                controllerSecret: validSecret
+            ),
+            resolvedBinaryPath: script.path
+        )
+        let started = try #require(startResp.payload)
+        #expect(await Self.waitUntilFileAppears(readyMarker, withinSeconds: 10))
+        #expect(
+            await router.setSystemProxy(
+                SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 27892, bypassDomains: ["localhost"])
+            ) == .ok(HelperAck())
+        )
+        #expect(await router.publishDNS(PublishDNSRequest(serverAddresses: ["198.18.0.2"])) == .ok(HelperAck()))
+
+        // Crash the root core process with SIGKILL outside stopCore().
+        #expect(kill(started.pid, SIGKILL) == 0)
+        await cleanupDone.wait()
+
+        // HelperCommandRouter must have cleared DNS -> restored System Proxy and cleaned up core state.
+        #expect(await coreExecutor.currentPID == nil)
+        #expect(dnsBackend.currentEntries.isEmpty)
+        #expect(proxyBackend.proxyState(for: "wifi") == ServiceProxyState())
+        #expect(try journalStore.read() == nil)
+        #expect(trace.events == ["setSystemProxy", "publishDNS", "clearDNS", "restoreSystemProxy"])
+    }
+
+    private static func callXPC(
+        on connection: NSXPCConnection,
+        invoke: @escaping @Sendable (any HelperXPCProtocol, @escaping @Sendable (Data) -> Void) -> Void
+    ) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            let slot = OSAllocatedUnfairLock<CheckedContinuation<Data, any Error>?>(initialState: continuation)
+            guard
+                let proxy = connection.remoteObjectProxyWithErrorHandler({ error in
+                    slot.withLock { $0.take() }?.resume(throwing: error)
+                }) as? any HelperXPCProtocol
+            else {
+                slot.withLock { $0.take() }?.resume(throwing: RouterXPCError.invalidProxy)
+                return
+            }
+            invoke(proxy) { data in
+                slot.withLock { $0.take() }?.resume(returning: data)
+            }
+        }
+    }
+
+    private static func waitUntilFileAppears(_ file: URL, withinSeconds seconds: Int) async -> Bool {
+        let deadline = DispatchTime.now() + .seconds(seconds)
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                while DispatchTime.now() < deadline {
+                    if FileManager.default.fileExists(atPath: file.path) {
+                        continuation.resume(returning: true)
+                        return
+                    }
+                    usleep(20_000)
+                }
+                continuation.resume(returning: FileManager.default.fileExists(atPath: file.path))
+            }
+        }
+    }
+}
