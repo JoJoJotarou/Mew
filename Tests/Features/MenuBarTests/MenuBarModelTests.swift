@@ -152,7 +152,9 @@ struct MenuBarModelTests {
         )
         model.panelDidOpen()
 
-        // Navigate down to Proxy Groups (2nd row) and open with →.
+        // Navigate down past Outbound Mode (1st) and Subscriptions (2nd) to Proxy Groups (3rd) and open with →.
+        #expect(model.moveFocusDown())
+        #expect(model.keyboard.focusedRowID == PanelRowID.outboundMode)
         #expect(model.moveFocusDown())
         #expect(model.keyboard.focusedRowID == PanelRowID.subscriptions)
         #expect(model.moveFocusDown())
@@ -193,6 +195,94 @@ struct MenuBarModelTests {
         #expect(model.activateFocusedRow())
         #expect(openedSettings == 1)
         #expect(!model.isPanelOpen)
+    }
+
+    @Test func keyboardControlsOutboundModeNodeHeaderActionsAndSecondaryRowActions() async throws {
+        var selectedModes: [ProxyMode] = []
+        var updatedSubIDs: [String] = []
+        let sub = Subscription(
+            id: "sub-1",
+            name: "Tokyo",
+            url: try #require(URL(string: "https://example.com/sub-1"))
+        )
+        let snapshot = ProxySnapshot(proxies: [
+            "GLOBAL": ProxyNode(
+                name: "GLOBAL", type: "Selector", history: [], now: "Auto", all: ["Auto", "HK-01"], fixed: nil),
+            "Auto": ProxyNode(
+                name: "Auto", type: "URLTest", history: [], now: "HK-01", all: ["HK-01", "JP-01"], fixed: "HK-01"),
+            "HK-01": ProxyNode(name: "HK-01", type: "Shadowsocks", history: [], now: nil, all: nil, fixed: nil),
+            "JP-01": ProxyNode(name: "JP-01", type: "Shadowsocks", history: [], now: nil, all: nil, fixed: nil),
+        ])
+        let client = MockMihomoClient(proxies: snapshot)
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: client, streams: MockMihomoStreams())
+        while session.proxies == nil {
+            await Task.yield()
+        }
+        let info = CoreRunningInfo(
+            profile: .subscription(id: sub.id, name: sub.name),
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: []
+        )
+        let model = MenuBarModel(
+            session: session,
+            coreState: { .running(info) },
+            subscriptions: { [sub] },
+            activeSubscriptionID: { sub.id },
+            onSelectMode: { mode in selectedModes.append(mode) },
+            onUpdateSubscription: { id in updatedSubIDs.append(id) }
+        )
+
+        // M2: ↓ focuses Outbound Mode; → steps forward (.global), ← steps back (.rule).
+        model.panelDidOpen()
+        #expect(model.moveFocusDown())
+        #expect(model.keyboard.focusedRowID == PanelRowID.outboundMode)
+        #expect(model.openFocusedSubmenu())
+        #expect(model.outboundMode == .global)
+        #expect(model.goBackFromKeyboard())
+        #expect(model.outboundMode == .rule)
+        await Task.yield()
+        #expect(selectedModes.contains(.global))
+
+        // M4 (Subscriptions): ↓ to Subscriptions, → opens flyout, Space updates focused subscription.
+        #expect(model.moveFocusDown())
+        #expect(model.keyboard.focusedRowID == PanelRowID.subscriptions)
+        #expect(model.openFocusedSubmenu())
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.subscriptionItem("sub-1"))
+        #expect(model.performSecondaryActionOnFocusedRow())
+        await Task.yield()
+        #expect(updatedSubIDs == ["sub-1"])
+        model.closeFlyout()
+
+        // M3 & M4 (Node list): open Auto group -> Space tests HK-01; ↑ reaches Test All, Sort, Unpin.
+        #expect(model.moveFocusDown())
+        #expect(model.keyboard.focusedRowID == PanelRowID.groups)
+        #expect(model.openFocusedSubmenu())  // .groups
+        #expect(model.openFocusedSubmenu())  // push Auto
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.node("HK-01"))
+        #expect(model.performSecondaryActionOnFocusedRow())
+        while client.delayCalls.isEmpty {
+            await Task.yield()
+        }
+        #expect(client.delayCalls.last?.proxy == "HK-01")
+
+        // ↑ wraps to header buttons: Test All -> Sort -> Unpin.
+        #expect(model.moveFocusUp())
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.nodeHeaderTestAll)
+        #expect(model.moveFocusUp())
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.nodeHeaderSort)
+        let beforeOrder = model.nodeOrder
+        #expect(model.activateFocusedRow())
+        #expect(model.nodeOrder == beforeOrder.next)
+
+        #expect(model.moveFocusUp())
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.nodeHeaderUnpin)
+        #expect(model.activateFocusedRow())
+        while client.unpinCalls.isEmpty {
+            await Task.yield()
+        }
+        #expect(client.unpinCalls == ["Auto"])
     }
 
     @Test func outboundModeTracksCoreStateAndFallsBackWhenStopped() {

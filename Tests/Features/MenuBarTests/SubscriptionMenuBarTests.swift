@@ -156,6 +156,7 @@ struct SubscriptionMenuBarTests {
         model.panelDidOpen()
         #expect(
             model.mainPanelRows.map(\.id) == [
+                PanelRowID.outboundMode,
                 PanelRowID.subscriptions,
                 PanelRowID.groups,
                 PanelRowID.copyProxyCommand,
@@ -164,7 +165,7 @@ struct SubscriptionMenuBarTests {
                 PanelRowID.settings,
                 PanelRowID.quit,
             ])
-        #expect(model.mainPanelRows.first?.opensFlyout == false)
+        #expect(model.mainPanelRows.first(where: { $0.id == PanelRowID.subscriptions })?.opensFlyout == false)
 
         // Activating "No Subscriptions / Add Subscription…" opens Main Window and closes panel.
         #expect(model.moveFocusDown())
@@ -180,6 +181,7 @@ struct SubscriptionMenuBarTests {
         #expect(model.clipboardSubscriptionURL == URL(string: "https://sub.example.com/profile?token=1"))
         #expect(
             model.mainPanelRows.map(\.id) == [
+                PanelRowID.outboundMode,
                 PanelRowID.subscriptions,
                 PanelRowID.subscriptionEmptyImport,
                 PanelRowID.groups,

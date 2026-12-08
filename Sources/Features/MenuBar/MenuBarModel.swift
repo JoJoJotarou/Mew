@@ -48,6 +48,7 @@ public enum Flyout: Equatable, Hashable, Sendable {
 /// Stable identifiers for keyboard-navigable rows in the main panel and flyouts.
 public enum PanelRowID {
     public static let issues = "main.issues"
+    public static let outboundMode = "main.outboundMode"
     public static let subscriptions = "main.subscriptions"
     public static let subscriptionEmptyImport = "main.subscriptions.importClipboard"
     public static let groups = "main.groups"
@@ -65,6 +66,9 @@ public enum PanelRowID {
 
     public static let groupPrefix = "flyout.groups.group."
     public static let nodePrefix = "flyout.groups.node."
+    public static let nodeHeaderUnpin = "flyout.nodes.unpin"
+    public static let nodeHeaderSort = "flyout.nodes.sort"
+    public static let nodeHeaderTestAll = "flyout.nodes.testAll"
     public static let issuePrefix = "flyout.issues.item."
 
     public static func subscriptionItem(_ id: String) -> String {
@@ -1117,6 +1121,14 @@ public final class MenuBarModel {
         }
     }
 
+    /// Whether `groupName` is an automatic group currently pinned to a specific member.
+    func isGroupPinned(_ groupName: String) -> Bool {
+        guard let group = group(named: groupName),
+            let kind = ProxyGroupKind(mihomoType: group.type)
+        else { return false }
+        return kind.canPin && group.fixed != nil
+    }
+
     /// Clears a pinned selection on `groupName` (`DELETE /proxies/{group}`) through `CoreSession`.
     public func unpinGroup(_ groupName: String) {
         guard isCoreRunning,
@@ -1671,6 +1683,9 @@ public final class MenuBarModel {
     @discardableResult
     public func openFocusedSubmenu() -> Bool {
         syncKeyboardRows()
+        if !keyboard.isFlyoutOpen, keyboard.mainFocusedRowID == PanelRowID.outboundMode {
+            return stepOutboundMode(delta: 1)
+        }
         guard case .openFlyout(let rowID) = keyboard.openSubmenu() else { return false }
         return openSubmenu(forRowID: rowID, focusFirst: true)
     }
@@ -1678,6 +1693,9 @@ public final class MenuBarModel {
     @discardableResult
     public func goBackFromKeyboard() -> Bool {
         syncKeyboardRows()
+        if !keyboard.isFlyoutOpen, keyboard.mainFocusedRowID == PanelRowID.outboundMode {
+            return stepOutboundMode(delta: -1)
+        }
         switch keyboard.goBack() {
         case .popFlyoutLevel:
             popGroup()
@@ -1688,6 +1706,46 @@ public final class MenuBarModel {
         default:
             return false
         }
+    }
+
+    /// Triggers a focused flyout row's hover-revealed secondary action from the keyboard (`Space`):
+    /// single-node delay test in `.groups`/`.global`, or single-subscription refresh in `.subscriptions`.
+    @discardableResult
+    public func performSecondaryActionOnFocusedRow() -> Bool {
+        syncKeyboardRows()
+        guard keyboard.isFlyoutOpen, let rowID = keyboard.flyoutFocusedRowID else { return false }
+        if rowID.hasPrefix(PanelRowID.nodePrefix) {
+            let nodeName = String(rowID.dropFirst(PanelRowID.nodePrefix.count))
+            guard isTestableNode(nodeName), !isTesting(nodeName) else { return false }
+            testNode(nodeName)
+            return true
+        }
+        if let id = PanelRowID.subscriptionID(fromItemRowID: rowID),
+            subscriptions.contains(where: { $0.id == id }),
+            !updatingSubscriptionIDs.contains(id)
+        {
+            updateSubscription(id)
+            return true
+        }
+        return false
+    }
+
+    /// Steps the Outbound Mode segmented control forward or backward from the keyboard.
+    @discardableResult
+    public func stepOutboundMode(delta: Int) -> Bool {
+        guard isCoreRunning else { return false }
+        let modes = ProxyMode.allCases
+        guard let currentIndex = modes.firstIndex(of: outboundMode) else { return false }
+        let nextIndex = (currentIndex + delta % modes.count + modes.count) % modes.count
+        selectMode(modes[nextIndex])
+        return true
+    }
+
+    /// Notifies `MenuBarController` to re-measure the issues flyout when the issue count changes.
+    func notifyIssuesFlyoutLayoutChanged() {
+        guard activeFlyout?.kind == .issues else { return }
+        syncKeyboardRows()
+        onFlyoutLayoutChange?()
     }
 
     @discardableResult
@@ -1734,6 +1792,29 @@ public final class MenuBarModel {
             guard let action = active.first?.action else { return false }
             performIssueAction(action)
             return true
+        case PanelRowID.outboundMode:
+            return stepOutboundMode(delta: 1)
+        case PanelRowID.nodeHeaderUnpin:
+            guard case .groups(let groupName?) = activeFlyout, isGroupPinned(groupName) else { return false }
+            unpinGroup(groupName)
+            return true
+        case PanelRowID.nodeHeaderSort:
+            guard activeFlyout?.kind == .groups || activeFlyout?.kind == .global else { return false }
+            cycleNodeOrder()
+            return true
+        case PanelRowID.nodeHeaderTestAll:
+            switch activeFlyout {
+            case .groups(let groupName?):
+                guard !isTestingAll, testableMemberCount(ofGroup: groupName) > 0 else { return false }
+                testAll(inGroup: groupName)
+                return true
+            case .global:
+                guard !isTestingAll, testableMemberCount(ofGroup: Self.globalGroupName) > 0 else { return false }
+                testAll(inGroup: Self.globalGroupName)
+                return true
+            default:
+                return false
+            }
         case PanelRowID.subscriptions:
             if subscriptionsLoadError != nil || subscriptions.isEmpty {
                 requestOpenMainWindow()
@@ -1859,6 +1940,7 @@ public final class MenuBarModel {
                 )
             }
         }
+        rows.append(NavigableRow(id: PanelRowID.outboundMode, isEnabled: isCoreRunning))
         if subscriptionsLoadError != nil {
             rows.append(NavigableRow(id: PanelRowID.subscriptions, opensFlyout: false))
         } else if subscriptions.isEmpty {
@@ -1913,9 +1995,26 @@ public final class MenuBarModel {
         case .groups(selectedGroup: nil):
             return proxyGroups.map { NavigableRow(id: PanelRowID.group($0.name), opensFlyout: true) }
         case .groups(selectedGroup: .some(let groupName)):
-            return listedMembers(ofGroup: groupName).map { NavigableRow(id: PanelRowID.node($0)) }
+            var rows = listedMembers(ofGroup: groupName).map { NavigableRow(id: PanelRowID.node($0)) }
+            rows.append(NavigableRow(id: PanelRowID.nodeHeaderUnpin, isEnabled: isGroupPinned(groupName)))
+            rows.append(NavigableRow(id: PanelRowID.nodeHeaderSort))
+            rows.append(
+                NavigableRow(
+                    id: PanelRowID.nodeHeaderTestAll,
+                    isEnabled: !isTestingAll && testableMemberCount(ofGroup: groupName) > 0
+                )
+            )
+            return rows
         case .global:
-            return listedMembers(ofGroup: Self.globalGroupName).map { NavigableRow(id: PanelRowID.node($0)) }
+            var rows = listedMembers(ofGroup: Self.globalGroupName).map { NavigableRow(id: PanelRowID.node($0)) }
+            rows.append(NavigableRow(id: PanelRowID.nodeHeaderSort))
+            rows.append(
+                NavigableRow(
+                    id: PanelRowID.nodeHeaderTestAll,
+                    isEnabled: !isTestingAll && testableMemberCount(ofGroup: Self.globalGroupName) > 0
+                )
+            )
+            return rows
         case .core:
             var rows: [NavigableRow] = [
                 NavigableRow(

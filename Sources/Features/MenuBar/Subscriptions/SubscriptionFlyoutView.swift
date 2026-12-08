@@ -312,7 +312,7 @@ struct SubscriptionEntry: View {
                 PanelIconButton(
                     systemName: "arrow.clockwise",
                     label: Text("Update", bundle: .module),
-                    tooltip: Text("Update", bundle: .module),
+                    tooltip: Text("Download the latest configuration for this subscription", bundle: .module),
                     action: onUpdate
                 )
                 .padding(.trailing, Metrics.gutter - Self.buttonOutset)

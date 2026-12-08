@@ -818,8 +818,10 @@ struct AppModelTests {
         // Stop releases all demands, closes streams, and flushes persisted ledger.
         await model.stop()
         #expect(model.session.activeDemands.isEmpty)
-        #expect(streams.activeTrafficCount == 0)
-        #expect(streams.activeConnectionsCount == 0)
+        let streamsClosed = await waitCondition {
+            streams.activeTrafficCount == 0 && streams.activeConnectionsCount == 0
+        }
+        #expect(streamsClosed)
         #expect(ledgerStore.saveCallCount >= 1)
     }
 

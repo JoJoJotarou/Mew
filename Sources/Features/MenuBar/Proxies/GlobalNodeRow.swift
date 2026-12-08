@@ -60,11 +60,8 @@ struct GlobalNodeRow: View {
     }
 
     private func accessibilityValue(isOpen: Bool, selection: String?, latency: ProxyLatency?) -> Text {
-        if isOpen {
-            return Text("Expanded", bundle: .module)
-        }
         guard model.isCoreRunning else {
-            return Text(verbatim: "")
+            return Text("Unavailable", bundle: .module)
         }
         var parts: [Text] = []
         if let selection {
@@ -74,6 +71,9 @@ struct GlobalNodeRow: View {
             parts.append(latency.label)
         } else {
             parts.append(Text("Untested", bundle: .module))
+        }
+        if isOpen {
+            parts.append(Text("Expanded", bundle: .module))
         }
         guard let first = parts.first else { return Text(verbatim: "") }
         return parts.dropFirst().reduce(first) { $0 + Text(verbatim: ", ") + $1 }

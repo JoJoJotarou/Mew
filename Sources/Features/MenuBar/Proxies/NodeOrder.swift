@@ -27,13 +27,19 @@ public enum NodeOrder: String, CaseIterable, Sendable, PreferenceValue {
         }
     }
 
-    /// Current sort state label for tooltips and accessibility.
+    /// Current sort state label for accessibility.
     @MainActor public var stateLabel: String {
         switch self {
         case .subscription: String(localized: "Default order", bundle: .module)
         case .latency: String(localized: "Sorted by delay", bundle: .module)
         case .name: String(localized: "Sorted by name", bundle: .module)
         }
+    }
+
+    /// Tooltip explaining that clicking cycles the sort order and showing the current state.
+    @MainActor public var tooltipLabel: String {
+        let current = stateLabel
+        return String(localized: "Cycle sort order (\(current))", bundle: .module)
     }
 
     /// Sorts `names` according to this order, preserving original relative order on ties.

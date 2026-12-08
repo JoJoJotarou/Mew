@@ -30,12 +30,18 @@ struct GlobalNodeListView: View {
                     Spacer(minLength: 0)
                 }
 
-                NodeOrderButton(model: model)
+                let isFlyoutOpen = model.keyboard.isFlyoutOpen
+                let focusedID = model.keyboard.flyoutFocusedRowID
+                NodeOrderButton(
+                    model: model,
+                    isKeyboardFocused: isFlyoutOpen && focusedID == PanelRowID.nodeHeaderSort
+                )
 
                 HeaderIconButton(
                     label: Text("Test All Delays", bundle: .module),
                     tooltip: Text("Test delay for all nodes", bundle: .module),
                     isBusy: model.isTestingAll,
+                    isKeyboardFocused: isFlyoutOpen && focusedID == PanelRowID.nodeHeaderTestAll,
                     action: { model.testAll(inGroup: groupName) }
                 ) {
                     Image(systemName: "bolt")
