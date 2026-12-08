@@ -88,10 +88,8 @@ enum SubscriptionFormatting {
         if subscription.lastFailure != nil { return .failed }
         guard let usage = subscription.usage else { return nil }
         if let expire = usage.expire {
-            let remaining = expire.timeIntervalSince(now)
-            if remaining <= 0 { return .expired }
-            if remaining <= expiryWarningSeconds {
-                let days = max(1, Int(ceil(remaining / 86_400)))
+            if expire.timeIntervalSince(now) <= 0 { return .expired }
+            if let days = usage.daysUntilExpiry(within: expiryWarningSeconds, now: now) {
                 return .expiresSoon(days: days)
             }
         }

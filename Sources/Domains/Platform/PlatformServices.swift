@@ -7,6 +7,7 @@ public struct PlatformServices {
     public let preferences: any PreferencesStore
     public let appearance: any AppearanceService
     public let launchAtLogin: any LaunchAtLoginService
+    public let notifications: any NotificationService
     public let clock: any Clock<Duration>
     public let now: @Sendable () -> Date
 
@@ -15,6 +16,7 @@ public struct PlatformServices {
         preferences: any PreferencesStore,
         appearance: any AppearanceService,
         launchAtLogin: any LaunchAtLoginService,
+        notifications: any NotificationService,
         clock: any Clock<Duration>,
         now: @escaping @Sendable () -> Date
     ) {
@@ -22,6 +24,7 @@ public struct PlatformServices {
         self.preferences = preferences
         self.appearance = appearance
         self.launchAtLogin = launchAtLogin
+        self.notifications = notifications
         self.clock = clock
         self.now = now
     }
@@ -32,6 +35,7 @@ public struct PlatformServices {
             preferences: any PreferencesStore = MockPreferencesStore(),
             appearance: any AppearanceService = MockAppearanceService(),
             launchAtLogin: any LaunchAtLoginService = MockLaunchAtLoginService(),
+            notifications: any NotificationService = MockNotificationService(),
             clock: any Clock<Duration> = MockClock(),
             now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) }
         ) -> Self {
@@ -40,6 +44,7 @@ public struct PlatformServices {
                 preferences: preferences,
                 appearance: appearance,
                 launchAtLogin: launchAtLogin,
+                notifications: notifications,
                 clock: clock,
                 now: now
             )
