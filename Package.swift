@@ -42,6 +42,7 @@ let package = Package(
                 "SettingsFeature", "SubscriptionsFeature", "MenuBarFeature", "DesignSystem", "Platform", "Profiles",
                 "Runtime", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
+            resources: [.process("Resources")],
             swiftSettings: ui
         ),
         .target(
@@ -176,6 +177,7 @@ let package = Package(
             dependencies: [
                 "AppRoot",
                 "Mihomo",
+                "RenderSupport",
                 "Platform",
                 "Profiles",
                 "Runtime",

@@ -1,0 +1,46 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Mew — Active" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mew — 接管中"
+          }
+        }
+      }
+    },
+    "Mew — Error" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mew — 出错"
+          }
+        }
+      }
+    },
+    "Mew — Running" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mew — 运行中"
+          }
+        }
+      }
+    },
+    "Mew — Stopped" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mew — 已停止"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
