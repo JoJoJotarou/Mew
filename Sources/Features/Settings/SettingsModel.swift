@@ -9,6 +9,7 @@ import Runtime
 @Observable
 public final class SettingsModel {
     public let updater: any UpdaterService
+    public let launchAtLogin: LaunchAtLoginModel
     public let languageIdentifier: String
 
     @ObservationIgnored private let preferences: any PreferencesStore
@@ -86,6 +87,7 @@ public final class SettingsModel {
         onOpenLogsFolder: (@MainActor () -> Void)? = nil
     ) {
         updater = platform.updater
+        launchAtLogin = LaunchAtLoginModel(service: platform.launchAtLogin)
         preferences = platform.preferences
         appearanceService = platform.appearance
         self.languageIdentifier = languageIdentifier
