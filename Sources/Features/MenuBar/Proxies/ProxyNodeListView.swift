@@ -46,44 +46,64 @@ struct ProxyNodeListView: View {
 
             Hairline()
 
-            ScrollView {
-                Group {
-                    if members.isEmpty {
-                        Text("No matching nodes", bundle: .module)
-                            .font(Typography.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Metrics.gutter)
-                            .frame(height: Metrics.rowHeight)
-                    } else {
-                        LazyVStack(spacing: 0) {
-                            ForEach(members, id: \.self) { member in
-                                nodeRow(for: member, group: group, kind: kind)
-                                    .equatable()
-                                    .frame(width: Metrics.flyoutWidth, height: Metrics.rowHeight)
-                            }
+            ProxyMemberScrollList(
+                model: model,
+                groupName: groupName,
+                members: members,
+                dividerAt: dividerAt,
+                group: group,
+                isSelectable: kind?.acceptsPick ?? false
+            )
+        }
+    }
+}
+
+/// Shared scrollable node/policy member list used by both group and Global flyouts.
+struct ProxyMemberScrollList: View {
+    let model: MenuBarModel
+    let groupName: String
+    let members: [String]
+    let dividerAt: Int?
+    let group: ProxyNode?
+    let isSelectable: Bool
+
+    var body: some View {
+        ScrollView {
+            Group {
+                if members.isEmpty {
+                    Text("No matching nodes", bundle: .module)
+                        .font(Typography.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Metrics.gutter)
+                        .frame(height: Metrics.rowHeight)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(members, id: \.self) { member in
+                            nodeRow(for: member)
+                                .equatable()
+                                .frame(width: Metrics.flyoutWidth, height: Metrics.rowHeight)
                         }
-                        .background(alignment: .top) {
-                            if let dividerAt {
-                                Hairline()
-                                    .offset(y: CGFloat(dividerAt) * Metrics.rowHeight - 0.5)
-                                    .allowsHitTesting(false)
-                            }
+                    }
+                    .background(alignment: .top) {
+                        if let dividerAt {
+                            Hairline()
+                                .offset(y: CGFloat(dividerAt) * Metrics.rowHeight - 0.5)
+                                .allowsHitTesting(false)
                         }
                     }
                 }
-                .padding(.top, ProxyFlyoutLayout.dividerSpacing)
-                .padding(.bottom, ProxyFlyoutLayout.bottomPadding)
-                .scrollBarWithoutTrack()
             }
+            .padding(.top, ProxyFlyoutLayout.dividerSpacing)
+            .padding(.bottom, ProxyFlyoutLayout.bottomPadding)
+            .scrollBarWithoutTrack()
         }
     }
 
-    private func nodeRow(for member: String, group: ProxyNode?, kind: ProxyGroupKind?) -> ProxyNodeRow {
+    private func nodeRow(for member: String) -> ProxyNodeRow {
         let isBuiltIn = ProxyName.builtInPolicies.contains(member)
         let isSubGroup = model.isGroup(member)
         let canTest = !isBuiltIn && !isSubGroup
-        let isSelectable = kind?.acceptsPick ?? false
         let isSelected = isSelectable && group?.now == member
         let isPinnedSelection = isSelectable && group?.fixed == member
         let isFocused =
@@ -169,18 +189,7 @@ private struct NodeListHeader: View {
                 }
             }
 
-            let order = model.nodeOrder
-            HeaderIconButton(
-                label: Text(verbatim: order.stateLabel),
-                tooltip: Text(verbatim: order.stateLabel),
-                action: { model.cycleNodeOrder() }
-            ) {
-                if let systemImage = order.systemImage {
-                    Image(systemName: systemImage)
-                } else {
-                    AlphabeticalSortGlyph()
-                }
-            }
+            NodeOrderButton(model: model)
 
             HeaderIconButton(
                 label: Text("Test All Delays", bundle: .module),
@@ -205,12 +214,32 @@ private struct NodeListHeader: View {
     }
 }
 
-private enum HeaderButtonMetrics {
+enum HeaderButtonMetrics {
     static let outset: CGFloat = 4
 }
 
+/// Sort-order cycle icon button shared across group and Global node list headers.
+struct NodeOrderButton: View {
+    let model: MenuBarModel
+
+    var body: some View {
+        let order = model.nodeOrder
+        HeaderIconButton(
+            label: Text(verbatim: order.stateLabel),
+            tooltip: Text(verbatim: order.stateLabel),
+            action: model.cycleNodeOrder
+        ) {
+            if let systemImage = order.systemImage {
+                Image(systemName: systemImage)
+            } else {
+                AlphabeticalSortGlyph()
+            }
+        }
+    }
+}
+
 /// 20x20 header/status icon button with `Radius.iconButtonWash` hover background and optional spinner.
-private struct HeaderIconButton<Glyph: View>: View {
+struct HeaderIconButton<Glyph: View>: View {
     let label: Text
     let tooltip: Text
     var isBusy = false
@@ -251,8 +280,8 @@ private struct HeaderIconButton<Glyph: View>: View {
     }
 }
 
-/// 26 pt search field shown in groups at or above `nodeSearchThreshold`.
-private struct MemberSearchField: View {
+/// 26 pt search field shown in groups at or above `nodeSearchThreshold` and in the Global header.
+struct MemberSearchField: View {
     @Binding var query: String
     let memberCount: Int
     var isFocused: FocusState<Bool>.Binding

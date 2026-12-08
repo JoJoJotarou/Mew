@@ -295,6 +295,7 @@ struct MenuBarModelTests {
             await Task.yield()
         }
         #expect(model.outboundMode == .rule)
+        #expect(model.keyboard.mainRows == model.currentMainPanelRows())
 
         // 2. Success keeps outboundMode on .direct once core state updates.
         box.shouldCommit = true
@@ -723,6 +724,338 @@ struct MenuBarModelTests {
         #expect(!model.isTesting("Node-1"))
         #expect(model.latency(of: "Node-1") == .milliseconds(64))
         #expect(model.latency(of: "Node-2") == .milliseconds(50))
+    }
+
+    @Test func modeSwitchingUpdatesRowsAndClosesIncompatibleFlyouts() async {
+        final class Box {
+            var state = CoreState.running(
+                CoreRunningInfo(
+                    profile: .standby,
+                    ports: CorePorts(mixed: 7890, controller: 9090),
+                    mode: .rule,
+                    overrides: []
+                )
+            )
+        }
+        let box = Box()
+        let model = MenuBarModel(
+            coreState: { box.state },
+            onSelectMode: { mode in
+                box.state = .running(
+                    CoreRunningInfo(
+                        profile: .standby,
+                        ports: CorePorts(mixed: 7890, controller: 9090),
+                        mode: mode,
+                        overrides: []
+                    )
+                )
+            }
+        )
+
+        #expect(model.currentMainPanelRows().contains { $0.id == PanelRowID.groups })
+        #expect(!model.currentMainPanelRows().contains { $0.id == PanelRowID.globalNode })
+
+        // Leaving .rule for .global closes .groups and swaps row to .globalNode.
+        model.panelDidOpen()
+        model.openFlyout(.groups(selectedGroup: nil), anchorOffset: 100)
+        #expect(model.activeFlyout == .groups(selectedGroup: nil))
+        model.selectMode(.global)
+        while model.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+        #expect(model.activeFlyout == nil)
+        #expect(model.currentMainPanelRows().contains { $0.id == PanelRowID.globalNode })
+        #expect(!model.currentMainPanelRows().contains { $0.id == PanelRowID.groups })
+
+        // Leaving .global for .rule or .direct closes .global.
+        model.openFlyout(.global, anchorOffset: 100)
+        #expect(model.activeFlyout == .global)
+        model.selectMode(.rule)
+        while model.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+        #expect(model.activeFlyout == nil)
+
+        // Compatible flyouts (.subscriptions, .core) stay open across mode changes.
+        model.openFlyout(.subscriptions, anchorOffset: 80)
+        model.selectMode(.global)
+        while model.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+        #expect(model.activeFlyout == .subscriptions)
+
+        // Leaving .global for .direct closes .global and hides both proxy rows.
+        model.openFlyout(.global, anchorOffset: 100)
+        model.selectMode(.direct)
+        while model.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+        #expect(model.activeFlyout == nil)
+        #expect(!model.currentMainPanelRows().contains { $0.id == PanelRowID.groups })
+        #expect(!model.currentMainPanelRows().contains { $0.id == PanelRowID.globalNode })
+    }
+
+    @Test func globalModeHandlesAbsentEmptyAndNonMeasurableSelections() async {
+        // Absent GLOBAL group: no selection, no latency, search hidden.
+        let emptyClient = MockMihomoClient(proxies: ProxySnapshot(proxies: [:]))
+        let emptySession = CoreSession(clock: MockClock())
+        emptySession.attach(client: emptyClient, streams: MockMihomoStreams())
+        while emptySession.proxies == nil {
+            await Task.yield()
+        }
+        let emptyModel = MenuBarModel(
+            session: emptySession,
+            coreState: {
+                .running(
+                    CoreRunningInfo(
+                        profile: .standby,
+                        ports: CorePorts(mixed: 7890, controller: 9090),
+                        mode: .global,
+                        overrides: []
+                    )
+                )
+            }
+        )
+        emptyModel.panelDidOpen()
+        emptyModel.openFlyout(.global, anchorOffset: 100)
+        #expect(emptyModel.globalSelection == nil)
+        #expect(emptyModel.globalLatency == nil)
+        #expect(!emptyModel.showsActiveNodeSearch)
+
+        // GLOBAL pointing to DIRECT yields selection "DIRECT" and nil latency.
+        let directSnapshot = ProxySnapshot(proxies: [
+            "GLOBAL": makeGroup("GLOBAL", type: "Selector", all: ["DIRECT", "REJECT"], now: "DIRECT"),
+            "DIRECT": makeNode("DIRECT", type: "Direct", delay: nil),
+            "REJECT": makeNode("REJECT", type: "Reject", delay: nil),
+        ])
+        let directClient = MockMihomoClient(proxies: directSnapshot)
+        let directSession = CoreSession(clock: MockClock())
+        directSession.attach(client: directClient, streams: MockMihomoStreams())
+        while directSession.proxies == nil {
+            await Task.yield()
+        }
+        let directModel = MenuBarModel(
+            session: directSession,
+            coreState: {
+                .running(
+                    CoreRunningInfo(
+                        profile: .standby,
+                        ports: CorePorts(mixed: 7890, controller: 9090),
+                        mode: .global,
+                        overrides: []
+                    )
+                )
+            }
+        )
+        #expect(directModel.globalSelection == "DIRECT")
+        #expect(directModel.globalLatency == nil)
+    }
+
+    @Test func globalModeSelectionOrderingAndLatencyResolution() async {
+        let snapshot = ProxySnapshot(proxies: [
+            "GLOBAL": makeGroup(
+                "GLOBAL",
+                type: "Selector",
+                all: [
+                    "Node 10",
+                    "剩余流量：58.14 GB",
+                    "Proxy",
+                    "Node 2",
+                    "DIRECT",
+                    "REJECT",
+                    "PASS",
+                    "COMPATIBLE",
+                    "Untested",
+                ],
+                now: "Proxy"
+            ),
+            "Proxy": makeGroup("Proxy", type: "Selector", all: ["Node 2", "Node 10"], now: "Node 2"),
+            "Node 10": makeNode("Node 10", delay: 220),
+            "Node 2": makeNode("Node 2", delay: 45),
+            "剩余流量：58.14 GB": makeNode("剩余流量：58.14 GB", delay: 0),
+            "Untested": makeNode("Untested", delay: nil),
+            "DIRECT": makeNode("DIRECT", type: "Direct", delay: nil),
+            "REJECT": makeNode("REJECT", type: "Reject", delay: nil),
+            "PASS": makeNode("PASS", type: "Pass", delay: nil),
+            "COMPATIBLE": makeNode("COMPATIBLE", type: "Compatible", delay: nil),
+        ])
+        let client = MockMihomoClient(proxies: snapshot)
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: client, streams: MockMihomoStreams())
+        while session.proxies == nil {
+            await Task.yield()
+        }
+        let info = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .global,
+            overrides: []
+        )
+        let model = MenuBarModel(session: session, coreState: { .running(info) })
+
+        // Global selection resolves through referenced group to its leaf delay.
+        #expect(model.globalSelection == "Proxy")
+        #expect(model.globalLatency == .milliseconds(45))
+
+        // Subscription order: groups & built-ins above hairline in original order, nodes verbatim below.
+        let subscriptionOrder = model.listedMembers(ofGroup: MenuBarModel.globalGroupName)
+        #expect(
+            subscriptionOrder == [
+                "Proxy", "DIRECT", "REJECT", "PASS", "COMPATIBLE",
+                "Node 10", "剩余流量：58.14 GB", "Node 2", "Untested",
+            ]
+        )
+        #expect(model.policyDividerIndex(in: subscriptionOrder) == 5)
+
+        // Latency sort applies below hairline only.
+        model.cycleNodeOrder()
+        #expect(
+            model.listedMembers(ofGroup: MenuBarModel.globalGroupName) == [
+                "Proxy", "DIRECT", "REJECT", "PASS", "COMPATIBLE",
+                "Node 2", "Node 10", "剩余流量：58.14 GB", "Untested",
+            ]
+        )
+
+        // Name sort puts "Node 2" before "Node 10" while keeping policies first.
+        model.cycleNodeOrder()
+        let byName = model.listedMembers(ofGroup: MenuBarModel.globalGroupName)
+        #expect(Array(byName.prefix(5)) == ["Proxy", "DIRECT", "REJECT", "PASS", "COMPATIBLE"])
+        let node2Index = byName.firstIndex(of: "Node 2") ?? Int.max
+        let node10Index = byName.firstIndex(of: "Node 10") ?? -1
+        #expect(node2Index < node10Index)
+
+        // Selecting a node in Global mode calls session.select(member, in: "GLOBAL").
+        model.panelDidOpen()
+        model.openFlyout(.global, anchorOffset: 100)
+        #expect(model.activateRow(rowID: PanelRowID.node("Node 2")))
+        while client.selectCalls.isEmpty {
+            await Task.yield()
+        }
+        #expect(client.selectCalls == [MockMihomoClient.SelectCall(proxy: "Node 2", group: "GLOBAL")])
+    }
+
+    @Test func globalModeSearchFocusEscapeAndBoundedTestAll() async {
+        let nodeNames = (1...6).map { "Global-\($0)" }
+        var proxies: [String: ProxyNode] = [
+            "GLOBAL": makeGroup(
+                "GLOBAL",
+                type: "Selector",
+                all: ["Proxy", "DIRECT"] + nodeNames,
+                now: "Global-1"
+            ),
+            "Proxy": makeGroup("Proxy", type: "Selector", all: nodeNames, now: "Global-1"),
+            "DIRECT": makeNode("DIRECT", type: "Direct", delay: nil),
+        ]
+        for name in nodeNames {
+            proxies[name] = makeNode(name, delay: nil)
+        }
+
+        let tracker = OSAllocatedUnfairLock(initialState: (active: 0, maxSeen: 0))
+        let gates = OSAllocatedUnfairLock<[String: CheckedContinuation<Result<ProxyDelay, MihomoError>, Never>]>(
+            initialState: [:])
+        let (enteredStream, enteredContinuation) = AsyncStream.makeStream(of: String.self)
+
+        let client = MockMihomoClient(
+            proxies: ProxySnapshot(proxies: proxies),
+            delayHandler: { proxy, _, _ in
+                tracker.withLock { state in
+                    state.active += 1
+                    state.maxSeen = max(state.maxSeen, state.active)
+                }
+                return await withCheckedContinuation { continuation in
+                    gates.withLock { $0[proxy] = continuation }
+                    enteredContinuation.yield(proxy)
+                }
+            }
+        )
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: client, streams: MockMihomoStreams())
+        while session.proxies == nil {
+            await Task.yield()
+        }
+        let info = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .global,
+            overrides: []
+        )
+        let model = MenuBarModel(
+            session: session,
+            coreState: { .running(info) },
+            maxDelayTestConcurrency: 3
+        )
+        model.panelDidOpen()
+
+        // Opening .global exposes search even below nodeSearchThreshold.
+        model.openFlyout(.global, anchorOffset: 100)
+        #expect(model.showsActiveNodeSearch)
+        #expect(model.requestSearchFocus())
+        #expect(model.searchFocusRequestID == 1)
+
+        // Filtering narrows listedMembers and Esc clears query first before closing flyout.
+        model.memberQuery = "Global-6"
+        #expect(model.listedMembers(ofGroup: MenuBarModel.globalGroupName) == ["Global-6"])
+        #expect(model.escape())
+        #expect(model.memberQuery.isEmpty)
+        #expect(model.activeFlyout == .global)
+
+        // Bounded-concurrency Test All skips Proxy and DIRECT, tests only nodes, and cancels on close.
+        model.testAll(inGroup: MenuBarModel.globalGroupName)
+        #expect(model.isTestingAll)
+        #expect(model.testingNodes == Set(nodeNames))
+
+        var enteredIter = enteredStream.makeAsyncIterator()
+        var startedBatch: [String] = []
+        for _ in 0..<3 {
+            if let name = await enteredIter.next() {
+                startedBatch.append(name)
+            }
+        }
+        #expect(startedBatch.count == 3)
+        #expect(tracker.withLock { $0.maxSeen } == 3)
+
+        let first = startedBatch[0]
+        tracker.withLock { $0.active -= 1 }
+        gates.withLock { $0.removeValue(forKey: first) }?.resume(returning: .success(ProxyDelay(delay: 55)))
+        while model.latency(of: first) == nil {
+            await Task.yield()
+        }
+        #expect(model.latency(of: first) == .milliseconds(55))
+        #expect(!model.isTesting(first))
+
+        // Closing the .global flyout cancels remaining delay tests cleanly.
+        #expect(model.escape())
+        #expect(model.activeFlyout == nil)
+        #expect(!model.isTestingAll)
+        #expect(model.testingNodes.isEmpty)
+
+        let remaining = gates.withLock { dict -> [CheckedContinuation<Result<ProxyDelay, MihomoError>, Never>] in
+            let values = Array(dict.values)
+            dict.removeAll()
+            return values
+        }
+        for continuation in remaining {
+            continuation.resume(returning: .failure(.cancelled))
+        }
+        #expect(client.delayCalls.allSatisfy { nodeNames.contains($0.proxy) })
+    }
+
+    @Test func proxyFlyoutLayoutCalculatesGlobalNodesHeightAndCapsToWholeRows() {
+        let small = ProxyFlyoutLayout.globalNodes(count: 4)
+        let expectedHead: CGFloat = 8 + 28 + 4 + 1
+        #expect(small.head == expectedHead)
+        #expect(small.contentTop == 4)
+        #expect(small.height(cappedAt: 600) == expectedHead + 4 + 4 * 28 + 8)
+
+        // Capping trims to whole rows within maxHeight.
+        let large = ProxyFlyoutLayout.globalNodes(count: 30)
+        let maxHeight: CGFloat = 200
+        let capped = large.height(cappedAt: maxHeight)
+        #expect(capped <= maxHeight)
+        let rowsShown = (capped - expectedHead - 4 - 8) / 28
+        #expect(rowsShown == rowsShown.rounded(.down))
+        #expect(rowsShown >= 1)
+        #expect(capped + 28 > maxHeight)
     }
 
     private func makeRunningMenuBarModel(
