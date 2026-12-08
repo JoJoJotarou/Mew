@@ -24,11 +24,12 @@ let package = Package(
         .library(
             name: "AppModules",
             targets: [
-                "AppRoot", "Mihomo", "MihomoLive", "Platform", "PlatformLive", "Profiles", "ProfilesLive", "Runtime",
-                "RuntimeLive",
+                "AppRoot", "Helper", "Mihomo", "MihomoLive", "Platform", "PlatformLive", "Profiles", "ProfilesLive",
+                "Runtime", "RuntimeLive",
             ]),
         // A domain on its own, for an extension or widget that must not link the app.
         .library(name: "PlatformDomain", targets: ["Platform", "PlatformLive"]),
+        .library(name: "HelperDomain", targets: ["Helper"]),
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
@@ -106,8 +107,14 @@ let package = Package(
             swiftSettings: common
         ),
         .target(
+            name: "Helper",
+            path: "Sources/Domains/Helper",
+            swiftSettings: common,
+            linkerSettings: [.linkedLibrary("bsm")]
+        ),
+        .target(
             name: "RuntimeLive",
-            dependencies: ["Runtime", "Mihomo"],
+            dependencies: ["Runtime", "Mihomo", "Helper"],
             path: "Sources/Domains/RuntimeLive",
             swiftSettings: common
         ),
@@ -117,6 +124,14 @@ let package = Package(
         .executableTarget(
             name: "CoreSupervisor",
             path: "Sources/CoreSupervisor",
+            swiftSettings: common
+        ),
+        // Root LaunchDaemon helper; the app bundles it as Contents/Helpers/network-helper,
+        // built by the network-helper target of App/App.xcodeproj from these sources.
+        .executableTarget(
+            name: "NetworkHelper",
+            dependencies: ["Helper"],
+            path: "Sources/NetworkHelper",
             swiftSettings: common
         ),
         // The test targets' view renderer; nothing in the app depends on it.
@@ -150,6 +165,12 @@ let package = Package(
             name: "ProfilesTests",
             dependencies: ["Profiles", "ProfilesLive", .product(name: "Yams", package: "Yams")],
             path: "Tests/Domains/ProfilesTests",
+            swiftSettings: common
+        ),
+        .testTarget(
+            name: "HelperTests",
+            dependencies: ["Helper"],
+            path: "Tests/Domains/HelperTests",
             swiftSettings: common
         ),
         // Runs the supervisor (built beside the tests) with stand-in cores under `make test`;

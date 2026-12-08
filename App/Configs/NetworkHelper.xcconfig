@@ -1,0 +1,25 @@
+// network-helper target: the root LaunchDaemon command-line tool built from the same
+// sources as the NetworkHelper executable in Package.swift. The App target's Embed Helpers
+// phase copies it into Contents/Helpers/, and its LaunchDaemon plist is copied into
+// Contents/Library/LaunchDaemons/.
+
+PRODUCT_NAME = network-helper
+PRODUCT_BUNDLE_IDENTIFIER = $(BUNDLE_ID).network-helper
+// Codesign takes the identifier from an embedded Info.plist; without one it uses the
+// file name.
+GENERATE_INFOPLIST_FILE = YES
+CREATE_INFOPLIST_SECTION_IN_BINARY = YES
+// Built only into the app: an archive must hold the app alone.
+SKIP_INSTALL = YES
+
+// Signed like the bundled core and core-supervisor: the app's identity, hardened,
+// with Mihomo.entitlements and without injected base entitlements.
+ENABLE_HARDENED_RUNTIME = YES
+OTHER_CODE_SIGN_FLAGS = --options runtime
+CODE_SIGN_ENTITLEMENTS = Configs/Mihomo.entitlements
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
+
+// As Package.swift's common settings, not the project's MainActor default for app code.
+SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated
+SWIFT_UPCOMING_FEATURE_NONISOLATED_NONSENDING_BY_DEFAULT = YES
+SWIFT_UPCOMING_FEATURE_INFER_ISOLATED_CONFORMANCES = YES
