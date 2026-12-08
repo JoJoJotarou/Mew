@@ -106,10 +106,9 @@ public final class SubscriptionsModel {
         }
 
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedName = trimmedName.isEmpty ? (url.host() ?? url.absoluteString) : trimmedName
-        let candidate = Subscription(name: resolvedName, url: url)
+        let candidate = Subscription(name: trimmedName, url: url)
 
-        let updated: Subscription
+        var updated: Subscription
         do {
             updated = try await updater.update(candidate)
         } catch {
@@ -126,6 +125,23 @@ public final class SubscriptionsModel {
         if let failure = updated.lastFailure {
             cleanupSubscriptionData(id: updated.id)
             return SubscriptionsText.reason(failure.reason)
+        }
+
+        if updated.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let fragmentName = url.fragment(percentEncoded: false)
+                .map { raw in
+                    let cleaned = String(
+                        raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+                    ).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return cleaned.count > 128
+                        ? String(cleaned.prefix(128)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        : cleaned
+                }
+            if let fragmentName, !fragmentName.isEmpty {
+                updated.name = fragmentName
+            } else {
+                updated.name = url.host() ?? url.absoluteString
+            }
         }
 
         if case .idle = state {

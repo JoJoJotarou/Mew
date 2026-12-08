@@ -43,6 +43,11 @@ public struct SubscriptionUpdater: SubscriptionUpdating, Sendable {
         }
         if Task.isCancelled { return subscription }
         try store.saveSubscriptionText(download.text, id: subscription.id)
+        if updated.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            let serverName = download.headers.serverName
+        {
+            updated.name = serverName
+        }
         updated.lastUpdated = now()
         updated.usage = download.headers.usage
         updated.serverUpdateInterval = download.headers.updateInterval

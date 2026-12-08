@@ -4,23 +4,27 @@ import Runtime
 
 /// Formats core lifecycle states, failures, and port validation errors for Settings.
 enum CoreStatusText {
-    /// Human-readable status text for the current `CoreState`.
+    /// Concise single-line status label for the current `CoreState`.
     static func status(_ state: CoreState) -> String {
         switch state {
         case .stopped:
-            return String(localized: "Stopped", bundle: .module)
+            String(localized: "Stopped", bundle: .module)
         case .starting:
-            return String(localized: "Starting…", bundle: .module)
-        case .running(let info):
-            let portText = String(info.ports.mixed)
-            switch info.profile {
-            case .standby:
-                return String(localized: "Running (Port \(portText)) · Standby", bundle: .module)
-            case .subscription(_, let name):
-                return String(localized: "Running (Port \(portText)) · \(name)", bundle: .module)
-            }
-        case .failed(let failure):
-            return self.failure(failure)
+            String(localized: "Starting…", bundle: .module)
+        case .running:
+            String(localized: "Running", bundle: .module)
+        case .failed:
+            String(localized: "Error", bundle: .module)
+        }
+    }
+
+    /// Display name for the active or starting core profile.
+    static func profile(_ profile: CoreProfileSummary) -> String {
+        switch profile {
+        case .standby:
+            String(localized: "Standby", bundle: .module)
+        case .subscription(_, let name):
+            name
         }
     }
 

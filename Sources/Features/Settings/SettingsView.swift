@@ -22,6 +22,15 @@ public struct SettingsView: View {
                         Image(systemName: "gearshape")
                     }
                 }
+
+            CoreSettingsView(model: model)
+                .tabItem {
+                    Label {
+                        Text("Core", bundle: .module)
+                    } icon: {
+                        Image(systemName: "cpu")
+                    }
+                }
         }
     }
 }
