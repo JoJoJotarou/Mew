@@ -14,6 +14,8 @@ Thin Xcode shell that builds, signs and packages the app; code lives in `Sources
 | `Configs/Runtime.xcconfig` | pinned runtime the app bundles: mihomo version and per-arch SHA256, meta-rules-dat commit, publish time and GEO SHA256s |
 | `Configs/EmbedRuntime-*.xcfilelist`, `Mihomo.entitlements` | inputs and outputs of the App target's Embed Runtime phase (`scripts/dev/embed-runtime.sh`), and the (empty) entitlements of the core and its supervisor |
 | `Configs/CoreSupervisor.xcconfig` | the `core-supervisor` tool target: compiles `Sources/CoreSupervisor/`, signed like the core; the App target's Embed Helpers phase copies it to `Contents/Helpers/` |
+| `Configs/NetworkHelper.xcconfig` | the `network-helper` root LaunchDaemon tool target: compiles `Sources/NetworkHelper/`, links `HelperDomain` alone; Embed Helpers copies it to `Contents/Helpers/` |
+| `LaunchDaemons/` | `SMAppService` LaunchDaemon plist (`io.github.jojojotarou.mew.network-helper.plist`, `ProcessType = Interactive`), copied to `Contents/Library/LaunchDaemons/` by Embed LaunchDaemons |
 | `Package.swift` | empty sentinel keeping `App/` out of the root Swift package in Xcode |
 
 ## Rules
@@ -24,5 +26,5 @@ Thin Xcode shell that builds, signs and packages the app; code lives in `Sources
 - Edit `AppIcon.icon` only in Icon Composer (Xcode 26) and verify with `make lint-assets`.
 - Never pick a Team in Xcode's Signing panel (writes into `project.pbxproj`); set `TEAM_ID` in `Identity.xcconfig`. Never add the root package via "Add Local…" (injects `-suppress-warnings`).
 - The Embed Runtime phase runs under user script sandboxing: it reads and writes only what its `.xcfilelist`s declare (plus `TEMP_DIR`), so a new file it touches goes into a list. It never downloads; builds outside the scripts need `scripts/dev/fetch-runtime.sh <arch>` first. One build bundles one arch's core.
-- A helper executable from `Sources/` gets its own command-line tool target here: a synchronized group on its source folder, settings in its own `Configs/<Name>.xcconfig` (with `SKIP_INSTALL = YES`, so an archive holds only the app), and an entry in the App target's Embed Helpers phase and dependencies. A run-script phase cannot build it: user script sandboxing rules out `swift build`.
+- A helper executable from `Sources/` gets its own command-line tool target here: a synchronized group on its source folder, settings in its own `Configs/<Name>.xcconfig` (with `SKIP_INSTALL = YES`, so an archive holds only the app), and an entry in the App target's Embed Helpers phase and dependencies (plus `Embed LaunchDaemons` for `SMAppService` daemons). A run-script phase cannot build it: user script sandboxing rules out `swift build`. For ad-hoc builds (`TEAM_ID` empty), the root helper's trust boundary is the app bundle itself (installed in `/Applications/Mew.app`); once `TEAM_ID` is set, XPC caller verification tightens to `anchor apple generic` + team ID.
 - To bump the runtime, change `Runtime.xcconfig` only; take digests from the GitHub release API (mihomo) or the commit's `.sha256sum` files (meta-rules-dat).
