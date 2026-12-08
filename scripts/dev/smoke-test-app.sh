@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke-tests a built .app (default: the debug build): signature, Info.plist,
-# package resource bundles, compiled assets, the bundled mihomo core and its supervisor, then launches it
+# package resource bundles, compiled assets, the bundled mihomo core, its supervisor,
+# and the privileged network helper and LaunchDaemon plist, then launches the app
 # and checks it stays alive through startup.
 # A missing resource bundle crashes the first render through Bundle.module.
 
@@ -41,6 +42,16 @@ codesign --verify --strict "$supervisor"
 supervisor_status=0
 "$supervisor" 2>/dev/null || supervisor_status=$?
 [[ $supervisor_status -eq 64 ]] || die "$supervisor without arguments exits $supervisor_status, not 64 (usage)"
+
+# The privileged network helper and its SMAppService LaunchDaemon plist: static checks only
+# (never register or launch the daemon in smoke tests).
+network_helper="$app/Contents/Helpers/network-helper"
+[[ -x $network_helper ]] || die "$app has no Contents/Helpers/network-helper; see the network-helper target and the Embed Helpers phase in the build output"
+codesign --verify --strict "$network_helper"
+
+launch_daemon_plist="$app/Contents/Library/LaunchDaemons/$BUNDLE_ID.network-helper.plist"
+[[ -f $launch_daemon_plist ]] || die "$app has no Contents/Library/LaunchDaemons/$BUNDLE_ID.network-helper.plist; see the Embed LaunchDaemons phase in the build output"
+plutil -lint -s "$launch_daemon_plist"
 
 output=$(mktemp)
 # Debug smoke tests run under UI_TESTING=1 so they use mocks and never touch user data
