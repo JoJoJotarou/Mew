@@ -1,4 +1,5 @@
 import Foundation
+import Runtime
 
 /// Typed errors thrown when resolving a `RuntimeBundle` from an app bundle.
 public enum RuntimeBundleError: Error, Equatable, Sendable {
@@ -54,6 +55,24 @@ public struct RuntimeBundle: Equatable, Sendable {
             geoData: geoData,
             version: version,
             home: home,
+            readyTimeout: readyTimeout,
+            makeClient: makeClient
+        )
+    }
+
+    /// Creates a `HelperCoreProcess` that prefers the privileged helper when enabled and
+    /// falls back to `LiveCoreProcess` otherwise.
+    public func makeHybridProcess(
+        helperClient: any HelperClient,
+        readyTimeout: Duration = .seconds(10),
+        makeClient: @escaping LiveCoreProcess.MakeClient
+    ) -> HelperCoreProcess {
+        let fallback = makeProcess(readyTimeout: readyTimeout, makeClient: makeClient)
+        return HelperCoreProcess(
+            helperClient: helperClient,
+            fallback: fallback,
+            coreBinaryURL: core,
+            expectedVersion: version,
             readyTimeout: readyTimeout,
             makeClient: makeClient
         )

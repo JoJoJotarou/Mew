@@ -132,6 +132,7 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     let hostAppBundlePath: String?
     let resolveBinarySymlinks: Bool
     let onConnectionInvalidated: (@Sendable () -> Void)?
+    private let activeConnections = OSAllocatedUnfairLock(initialState: 0)
 
     init(
         authorizer: any ConnectionAuthorizing,
@@ -153,6 +154,7 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     ) -> Bool {
         switch authorizer.authorize(newConnection) {
         case .success:
+            activeConnections.withLock { $0 += 1 }
             newConnection.exportedInterface = HelperXPCInterface.make()
             newConnection.exportedObject = ExportedHandler(
                 handler: handler,
@@ -160,12 +162,26 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
                 resolveBinarySymlinks: resolveBinarySymlinks
             )
             let onInvalidated = onConnectionInvalidated
+            let counter = activeConnections
+            let invalidatedOnce = OSAllocatedUnfairLock(initialState: false)
             newConnection.interruptionHandler = {
                 Log.helper.notice("XPC connection interrupted")
             }
             newConnection.invalidationHandler = {
-                Log.helper.notice("XPC connection invalidated")
-                onInvalidated?()
+                let shouldProcess = invalidatedOnce.withLock { already -> Bool in
+                    guard !already else { return false }
+                    already = true
+                    return true
+                }
+                guard shouldProcess else { return }
+                let remaining = counter.withLock { count -> Int in
+                    count = max(0, count - 1)
+                    return count
+                }
+                Log.helper.notice("XPC connection invalidated (remaining active: \(remaining, privacy: .public))")
+                if remaining == 0 {
+                    onInvalidated?()
+                }
             }
             newConnection.resume()
             return true

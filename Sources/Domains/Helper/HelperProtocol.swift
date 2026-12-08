@@ -131,10 +131,12 @@ public struct StartCoreRequest: Codable, Sendable, Equatable {
 public struct StartCoreReply: Codable, Sendable, Equatable {
     public let pid: Int32
     public let controllerPort: Int
+    public let forwardingMarkerPath: String?
 
-    public init(pid: Int32, controllerPort: Int) {
+    public init(pid: Int32, controllerPort: Int, forwardingMarkerPath: String? = nil) {
         self.pid = pid
         self.controllerPort = controllerPort
+        self.forwardingMarkerPath = forwardingMarkerPath
     }
 }
 
