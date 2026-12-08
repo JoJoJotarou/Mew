@@ -29,6 +29,24 @@ struct StatusIconTests {
                 coreState: .failed(.samePort(7890))
             ) == .error
         )
+        #expect(
+            StatusIconState.resolve(
+                coreState: .running(Self.sampleInfo),
+                hasBlockingIssue: true
+            ) == .error
+        )
+        #expect(
+            StatusIconState.resolve(
+                coreState: .starting(profile: Self.sampleProfile, ports: Self.samplePorts),
+                hasBlockingIssue: true
+            ) == .error
+        )
+        #expect(
+            StatusIconState.resolve(
+                coreState: .stopped,
+                hasBlockingIssue: true
+            ) == .stopped
+        )
     }
 
     @Test func presentationProducesTemplateImagesDistinctStatesAndLabels() throws {

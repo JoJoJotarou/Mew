@@ -236,8 +236,9 @@ Use the terms mihomo and its established clients use.
 
 | Component | Rule |
 | --- | --- |
-| Hero | Full-bleed. Status line: the running (good) or stopped (critical) dot, then the main-window button at the trailing corner. Title is the exit place; speeds below it. The chart fills the plot band and fades to about 30% under the text rows, so secondary text keeps its contrast |
+| Hero | Full-bleed. Status line: the running (good) or stopped (critical) dot, or a non-color severity glyph with the top abnormal issue (inline action for a single actionable issue; a `+N more` pill opening the Issues flyout when more than one issue is active; panel height stays fixed), then the main-window button at the trailing corner. Title is the exit place; speeds below it. The chart fills the plot band and fades to about 30% under the text rows, so secondary text keeps its contrast |
 | Hero, stopped or port in use | The alert title, one 12 pt line saying what to do (it may wrap to two lines), and one filled critical button such as "Open Settings" that never truncates |
+| Issues flyout | Opened from the Hero status line pill (mouse or keyboard). Lists active blocking and warning issues ordered by severity, each with a non-color severity glyph, title, detail line, and optional right-aligned remediation action |
 | Traffic chart | Five styles: dot matrix, curve, 90° steps, mirrored pulse, flight arc. In the four plotted styles upload grows up and download grows down; the flight arc draws routes on a map. With no data, draw the zero line where the live chart puts it |
 | Control rows | System Proxy (switch), TUN Mode (switch), then Outbound Mode (segmented control Rule / Global / Direct, exposed to VoiceOver as one picker); icon, label, control; they never highlight on hover, because they are settings, not actions. Turning TUN on without the helper approved opens System Settings and the switch stays off |
 | Subscription row | Icon, fixed label "Subscription", then the current subscription's name · usage and ›. Opens a flyout; status shows as a badge |

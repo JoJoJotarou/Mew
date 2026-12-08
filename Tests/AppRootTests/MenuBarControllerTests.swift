@@ -328,7 +328,10 @@ struct MenuBarControllerTests {
 
     @Test func statusIconStateTracksCoreTransitionsAndStopsAfterDeinit() async {
         let inputs = ObservableStatusInputs()
-        let model = MenuBarModel(coreState: { inputs.coreState })
+        let model = MenuBarModel(
+            coreState: { inputs.coreState },
+            subscriptionsLoadError: { inputs.subscriptionsLoadError }
+        )
         var controller: MenuBarController? = MenuBarController(
             model: model,
             workspaceNotificationCenter: NotificationCenter(),
@@ -351,6 +354,18 @@ struct MenuBarControllerTests {
             inputs.coreState = .running(runningInfo)
         }
         #expect(afterRunning == .running)
+
+        // Blocking subscription store load error while running flips status icon to .error,
+        // clearing it restores .running.
+        let afterBlocking = await observeNextIconState(of: controller) {
+            inputs.subscriptionsLoadError = "Could not read subscriptions.json"
+        }
+        #expect(afterBlocking == .error)
+
+        let afterCleared = await observeNextIconState(of: controller) {
+            inputs.subscriptionsLoadError = nil
+        }
+        #expect(afterCleared == .running)
 
         // Core failure -> .error
         let afterFailed = await observeNextIconState(of: controller) {
@@ -563,6 +578,59 @@ struct MenuBarControllerTests {
         #expect(expandedHeight == initialHeight + 2 * Metrics.rowHeight)
     }
 
+    @Test func keyboardOnlyOpensNavigatesAndDismissesIssuesFlyoutFromMainPanel() async throws {
+        var openedSettings = 0
+        var retriedIDs: [String] = []
+        var failedSub = Subscription(
+            id: "sub-1",
+            name: "Tokyo",
+            url: try #require(URL(string: "https://example.com/sub-1"))
+        )
+        failedSub.lastFailure = SubscriptionFailure(
+            date: Date(timeIntervalSince1970: 1_799_999_900),
+            reason: .timedOut
+        )
+        let model = MenuBarModel(
+            coreState: { .failed(.process(.portInUse(port: 7890, use: .mixed))) },
+            subscriptions: { [failedSub] },
+            activeSubscriptionID: { failedSub.id },
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            onUpdateSubscription: { id in retriedIDs.append(id) },
+            onOpenSettings: { openedSettings += 1 }
+        )
+        let (controller, _) = openController(model)
+
+        // ↓ focuses Hero issues row at top of main panel; → opens Flyout.issues.
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: controller.window))  // ↓
+        #expect(model.keyboard.focusedRowID == PanelRowID.issues)
+        #expect(controller.handleKey(try keyDown(keyCode: 124), in: controller.window))  // →
+        let flyout = try #require(controller.flyoutWindow)
+        #expect(model.activeFlyout == .issues)
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.issue("core.portInUse.7890"))
+
+        // ↓ moves to second issue, Return retries and closes flyout.
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: flyout))  // ↓
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.issue("subscription.updateFailed.sub-1"))
+        #expect(controller.handleKey(try keyDown(keyCode: 36), in: flyout))  // Return
+        await Task.yield()
+        #expect(retriedIDs == ["sub-1"])
+        #expect(model.activeFlyout == nil)
+        #expect(controller.isPanelOpen)
+
+        // → reopens, ← returns focus to main panel issues row, Return opens flyout, Return activates first issue.
+        #expect(controller.handleKey(try keyDown(keyCode: 124), in: controller.window))  // →
+        let flyout2 = try #require(controller.flyoutWindow)
+        #expect(controller.handleKey(try keyDown(keyCode: 123), in: flyout2))  // ←
+        #expect(model.activeFlyout == nil)
+        #expect(model.keyboard.focusedRowID == PanelRowID.issues)
+
+        #expect(controller.handleKey(try keyDown(keyCode: 36), in: controller.window))  // Return opens flyout
+        let flyout3 = try #require(controller.flyoutWindow)
+        #expect(controller.handleKey(try keyDown(keyCode: 36), in: flyout3))  // Return opens Settings
+        #expect(openedSettings == 1)
+        #expect(!controller.isPanelOpen)
+    }
+
     private func keyDown(
         characters: String = "",
         modifiers: NSEvent.ModifierFlags = [],
@@ -589,4 +657,5 @@ struct MenuBarControllerTests {
 @Observable
 private final class ObservableStatusInputs {
     var coreState: CoreState = .stopped
+    var subscriptionsLoadError: String?
 }

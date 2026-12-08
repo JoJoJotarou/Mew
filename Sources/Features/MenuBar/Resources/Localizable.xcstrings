@@ -1,6 +1,46 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ has expired." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已过期。"
+          }
+        }
+      }
+    },
+    "%@ has no traffic left." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 剩余流量已耗尽。"
+          }
+        }
+      }
+    },
+    "%@ is expiring soon." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 即将到期。"
+          }
+        }
+      }
+    },
+    "%@ is running low on traffic." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 剩余流量较低。"
+          }
+        }
+      }
+    },
     "%@ left" : {
       "localizations" : {
         "zh-Hans" : {
@@ -59,6 +99,16 @@
         }
       }
     },
+    "%lld issues" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个异常"
+          }
+        }
+      }
+    },
     "%lld min ago" : {
       "localizations" : {
         "zh-Hans" : {
@@ -79,6 +129,16 @@
         }
       }
     },
+    "+%lld more" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还有 %lld 个"
+          }
+        }
+      }
+    },
     "1 group" : {
       "localizations" : {
         "zh-Hans" : {
@@ -89,12 +149,32 @@
         }
       }
     },
+    "1 issue" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 个异常"
+          }
+        }
+      }
+    },
     "Add Subscription…" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加订阅…"
+          }
+        }
+      }
+    },
+    "All nodes timed out" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "节点全部超时"
           }
         }
       }
@@ -125,6 +205,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查更新…"
+          }
+        }
+      }
+    },
+    "Check or re-import the active subscription." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查或重新导入当前订阅。"
+          }
+        }
+      }
+    },
+    "Check or update the active subscription." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查或更新当前订阅。"
           }
         }
       }
@@ -467,6 +567,16 @@
         }
       }
     },
+    "Failed to update %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能更新 %@。"
+          }
+        }
+      }
+    },
     "Fallback" : {
       "localizations" : {
         "zh-Hans" : {
@@ -597,6 +707,16 @@
         }
       }
     },
+    "Manage" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理"
+          }
+        }
+      }
+    },
     "Manage Subscriptions…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -633,6 +753,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无匹配节点"
+          }
+        }
+      }
+    },
+    "No node in %@ responded." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 中所有节点均无响应。"
           }
         }
       }
@@ -713,6 +843,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开订阅页面以添加订阅地址"
+          }
+        }
+      }
+    },
+    "Open Subscriptions to inspect the error." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开订阅管理查看详情。"
           }
         }
       }
@@ -807,6 +947,16 @@
         }
       }
     },
+    "Profile configuration invalid" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅配置无效"
+          }
+        }
+      }
+    },
     "Profile failed to load" : {
       "localizations" : {
         "zh-Hans" : {
@@ -897,6 +1047,16 @@
         }
       }
     },
+    "Restart" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启"
+          }
+        }
+      }
+    },
     "Restart Core" : {
       "localizations" : {
         "zh-Hans" : {
@@ -913,6 +1073,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢复自动"
+          }
+        }
+      }
+    },
+    "Retry" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试"
           }
         }
       }
@@ -947,12 +1117,32 @@
         }
       }
     },
+    "Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置"
+          }
+        }
+      }
+    },
     "Settings…" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置…"
+          }
+        }
+      }
+    },
+    "Show all issues" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看全部异常"
           }
         }
       }
@@ -1027,12 +1217,72 @@
         }
       }
     },
+    "Subscription expired" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅已过期"
+          }
+        }
+      }
+    },
+    "Subscription expiring soon" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅即将到期"
+          }
+        }
+      }
+    },
+    "Subscription quota exhausted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅流量已用尽"
+          }
+        }
+      }
+    },
+    "Subscription traffic low" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅流量不足"
+          }
+        }
+      }
+    },
+    "Subscription update failed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅更新失败"
+          }
+        }
+      }
+    },
     "Subscriptions" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "订阅"
+          }
+        }
+      }
+    },
+    "Subscriptions failed to load" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅加载失败"
           }
         }
       }
@@ -1383,6 +1633,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上传 %1$@，下载 %2$@，今日 %3$@"
+          }
+        }
+      }
+    },
+    "Warning" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "警告"
           }
         }
       }

@@ -211,9 +211,9 @@ struct SubscriptionMenuBarTests {
         #expect(!model.mainPanelRows.contains { $0.id == PanelRowID.subscriptionEmptyImport })
 
         // Arrow navigation uses the cached clipboard URL instead of polling pasteboard per keystroke.
-        #expect(model.moveFocusDown())
-        #expect(model.moveFocusDown())
-        #expect(model.moveFocusUp())
+        #expect(model.moveFocusDown())  // Hero issues row (blocking store load error)
+        #expect(model.keyboard.focusedRowID == PanelRowID.issues)
+        #expect(model.moveFocusDown())  // Subscription row
         #expect(clipboardReads == readsAfterInit + 1)
 
         // Activating the failed Subscription row opens the Main Window instead of a flyout.

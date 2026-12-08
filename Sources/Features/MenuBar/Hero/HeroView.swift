@@ -27,13 +27,14 @@ public struct HeroView: View {
 
     public var body: some View {
         let headline = HeroHeadline.resolve(for: model)
+        let issues = model.issues
         let routes: [HeroMapRoute] =
             if case .running(let running) = headline {
                 running.mapRoutes
             } else {
                 []
             }
-        let legibility = HeroLegibility(textRects: currentTextRects(for: headline))
+        let legibility = HeroLegibility(textRects: currentTextRects(for: headline, issues: issues))
         let isStarting = isCoreStarting
         let isStopped = !model.isCoreRunning && !isStarting
 
@@ -51,7 +52,7 @@ public struct HeroView: View {
             )
 
             VStack(alignment: .leading, spacing: 0) {
-                statusLine
+                statusLine(headline: headline, issues: issues)
                     .padding(.horizontal, Metrics.gutter)
                     .padding(.top, Self.statusTop)
                 headlineRow(headline)
@@ -69,28 +70,103 @@ public struct HeroView: View {
         return false
     }
 
+    private var isCoreStopped: Bool {
+        if case .stopped = model.coreState { return true }
+        return false
+    }
+
+    private var isCoreFailed: Bool {
+        if case .failed = model.coreState { return true }
+        return false
+    }
+
     private var statusDotColor: Color {
         switch model.coreState {
-        case .running: Color(nsColor: Palette.good)
-        case .starting: Color(nsColor: Palette.fair)
-        case .stopped, .failed: Color(nsColor: Palette.critical)
+        case .running: return Color(nsColor: Palette.good)
+        case .starting: return Color(nsColor: Palette.fair)
+        case .stopped, .failed: return Color(nsColor: Palette.critical)
         }
     }
 
-    private var statusLine: some View {
-        HStack(spacing: 6) {
+    private var issuesAnchorOffset: CGFloat {
+        max(model.rowAnchor(for: PanelRowID.issues), Self.statusTop)
+    }
+
+    private func statusLine(headline: HeroHeadline, issues: [CoreIssue]) -> some View {
+        let isIssuesFocused =
+            !model.keyboard.isFlyoutOpen && model.keyboard.mainFocusedRowID == PanelRowID.issues
+
+        return HStack(spacing: 6) {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: Metrics.statusDot, height: Metrics.statusDot)
-                    .accessibilityHidden(true)
-                statusLabel
-                    .font(Typography.heroStatus)
-                    .foregroundStyle(
-                        (model.isCoreRunning || isCoreStarting)
-                            ? Color(nsColor: Palette.heroSecondary)
-                            : Color(nsColor: Palette.critical)
+                if isCoreStopped {
+                    Circle()
+                        .fill(Color(nsColor: Palette.critical))
+                        .frame(width: Metrics.statusDot, height: Metrics.statusDot)
+                        .accessibilityHidden(true)
+
+                    statusLabel
+                        .font(Typography.heroStatus)
+                        .foregroundStyle(Color(nsColor: Palette.critical))
+                        .lineLimit(1)
+
+                    if let primary = issues.first {
+                        MoreIssuesPillButton(
+                            label: stoppedIssuesPillLabel(count: issues.count),
+                            severity: primary.severity,
+                            isOpen: model.activeFlyout?.kind == .issues,
+                            isKeyboardFocused: isIssuesFocused,
+                            action: { model.toggleFlyout(.issues, anchorOffset: issuesAnchorOffset) }
+                        )
+                        .layoutPriority(1)
+                    }
+                } else if isCoreFailed {
+                    let severity = issues.first?.severity ?? .blocking
+                    Image(systemName: severity.symbolName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(severity.color)
+                        .accessibilityHidden(true)
+
+                    statusLabel
+                        .font(Typography.heroStatus)
+                        .foregroundStyle(severity.color)
+                        .lineLimit(1)
+
+                    if issues.count > 1 {
+                        MoreIssuesPillButton(
+                            label: moreIssuesPillLabel(extraCount: issues.count - 1),
+                            severity: severity,
+                            isOpen: model.activeFlyout?.kind == .issues,
+                            isKeyboardFocused: isIssuesFocused,
+                            action: { model.toggleFlyout(.issues, anchorOffset: issuesAnchorOffset) }
+                        )
+                        .layoutPriority(1)
+                    }
+                } else if let primary = issues.first {
+                    Image(systemName: primary.severity.symbolName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(primary.severity.color)
+                        .accessibilityHidden(true)
+
+                    issueStatusContent(
+                        primary: primary,
+                        totalCount: issues.count,
+                        isKeyboardFocused: isIssuesFocused
                     )
+                } else {
+                    Circle()
+                        .fill(statusDotColor)
+                        .frame(width: Metrics.statusDot, height: Metrics.statusDot)
+                        .accessibilityHidden(true)
+
+                    statusLabel
+                        .font(Typography.heroStatus)
+                        .foregroundStyle(
+                            (model.isCoreRunning || isCoreStarting)
+                                ? Color(nsColor: Palette.heroSecondary)
+                                : Color(nsColor: Palette.critical)
+                        )
+                        .lineLimit(1)
+                }
             }
             .trackObstacle(.statusLeading, in: $measuredRects)
 
@@ -102,8 +178,88 @@ public struct HeroView: View {
                 tooltip: Text("Open Main Window", bundle: .module),
                 action: { model.requestOpenMainWindow() }
             )
+            .layoutPriority(2)
             .trackObstacle(.statusTrailing, in: $measuredRects)
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .named(PanelSurface.coordinateSpace)).minY
+        } action: { minY in
+            model.setRowAnchor(PanelRowID.issues, topOffset: minY)
+        }
+    }
+
+    @ViewBuilder
+    private func issueStatusContent(
+        primary: CoreIssue,
+        totalCount: Int,
+        isKeyboardFocused: Bool
+    ) -> some View {
+        let title = primary.localizedTitle
+        let detail = primary.localizedDetail
+        let accessibilityTitle = "\(primary.severity.localizedLabel): \(title)"
+
+        if totalCount > 1 {
+            Button {
+                model.toggleFlyout(.issues, anchorOffset: issuesAnchorOffset)
+            } label: {
+                Text(verbatim: title)
+                    .font(Typography.heroStatus)
+                    .foregroundStyle(primary.severity.color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .layoutPriority(0)
+            .accessibilityLabel(Text(verbatim: accessibilityTitle))
+            .help(Text(verbatim: detail))
+
+            MoreIssuesPillButton(
+                label: moreIssuesPillLabel(extraCount: totalCount - 1),
+                severity: primary.severity,
+                isOpen: model.activeFlyout?.kind == .issues,
+                isKeyboardFocused: isKeyboardFocused,
+                action: { model.toggleFlyout(.issues, anchorOffset: issuesAnchorOffset) }
+            )
+            .layoutPriority(1)
+        } else if let action = primary.action {
+            Text(verbatim: title)
+                .font(Typography.heroStatus)
+                .foregroundStyle(primary.severity.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(0)
+                .accessibilityLabel(Text(verbatim: accessibilityTitle))
+                .help(Text(verbatim: detail))
+
+            InlineIssueActionButton(
+                label: action.inlineLabel,
+                tooltip: detail,
+                isKeyboardFocused: isKeyboardFocused,
+                action: { model.performIssueAction(action) }
+            )
+            .layoutPriority(1)
+        } else {
+            Text(verbatim: title)
+                .font(Typography.heroStatus)
+                .foregroundStyle(primary.severity.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(0)
+                .accessibilityLabel(Text(verbatim: accessibilityTitle))
+                .help(Text(verbatim: detail))
+        }
+    }
+
+    private func moreIssuesPillLabel(extraCount: Int) -> String {
+        String(localized: "+\(extraCount) more", bundle: .module)
+    }
+
+    private func stoppedIssuesPillLabel(count: Int) -> String {
+        if count == 1 {
+            return String(localized: "1 issue", bundle: .module)
+        }
+        return String(localized: "\(count) issues", bundle: .module)
     }
 
     @ViewBuilder
@@ -143,12 +299,17 @@ public struct HeroView: View {
 
                 Spacer(minLength: 0)
 
+                let alertAction = alertPrimaryAction
+                let isAlertButtonFocused =
+                    !model.keyboard.isFlyoutOpen
+                    && model.keyboard.mainFocusedRowID == PanelRowID.issues
+                    && !model.opensIssuesFlyout
                 Button {
-                    model.requestOpenSettings()
+                    model.performIssueAction(alertAction)
                 } label: {
-                    Text("Open Settings", bundle: .module)
+                    Text(verbatim: alertAction.flyoutButtonLabel)
                 }
-                .buttonStyle(CriticalInlineButtonStyle())
+                .buttonStyle(CriticalInlineButtonStyle(isKeyboardFocused: isAlertButtonFocused))
                 .padding(.top, 8)
                 .trackObstacle(.trailing, in: $measuredRects)
 
@@ -356,11 +517,15 @@ public struct HeroView: View {
     private static let arrowSpacing: CGFloat = 4
     private static let unitSpacing: CGFloat = 3
     private static let statusTop: CGFloat = 9
+    private var alertPrimaryAction: CoreIssue.Action {
+        CoreIssue.from(coreState: model.coreState).first?.action ?? .openSettings
+    }
+
     private static let headlineSpacing: CGFloat = 4
     private static let widestSpeedNumber = "000"
 
-    private func currentTextRects(for headline: HeroHeadline) -> [CGRect] {
-        let estimated = Self.estimatedRects(for: headline, model: model)
+    private func currentTextRects(for headline: HeroHeadline, issues: [CoreIssue]) -> [CGRect] {
+        let estimated = Self.estimatedRects(for: headline, model: model, issues: issues)
         var slots: [ObstacleSlot] = [.statusLeading, .statusTrailing, .trailing, .title]
         if headline.hasSubtitle { slots.append(.subtitle) }
         return slots.compactMap { slot in
@@ -369,7 +534,11 @@ public struct HeroView: View {
         }
     }
 
-    private static func estimatedRects(for headline: HeroHeadline, model: MenuBarModel) -> [ObstacleSlot: CGRect] {
+    private static func estimatedRects(
+        for headline: HeroHeadline,
+        model: MenuBarModel,
+        issues: [CoreIssue]
+    ) -> [ObstacleSlot: CGRect] {
         let width = Metrics.panelWidth
         let gutter = Metrics.gutter
         let buttonSize = Metrics.iconButton
@@ -377,13 +546,52 @@ public struct HeroView: View {
         var rects: [ObstacleSlot: CGRect] = [:]
 
         let statusText: String
+        let extraStatusWidth: CGFloat
         switch model.coreState {
-        case .running: statusText = String(localized: "Running", bundle: .module)
-        case .starting: statusText = String(localized: "Starting…", bundle: .module)
-        case .stopped: statusText = String(localized: "Stopped", bundle: .module)
-        case .failed: statusText = String(localized: "Error", bundle: .module)
+        case .stopped:
+            statusText = String(localized: "Stopped", bundle: .module)
+            if !issues.isEmpty {
+                let pill =
+                    issues.count == 1
+                    ? String(localized: "1 issue", bundle: .module)
+                    : String(localized: "\(issues.count) issues", bundle: .module)
+                extraStatusWidth = 6 + textWidth(pill, size: 10, weight: .semibold) + 14
+            } else {
+                extraStatusWidth = 0
+            }
+        case .failed:
+            statusText = String(localized: "Error", bundle: .module)
+            if issues.count > 1 {
+                let pill = String(localized: "+\(issues.count - 1) more", bundle: .module)
+                extraStatusWidth = 6 + textWidth(pill, size: 10, weight: .semibold) + 14
+            } else {
+                extraStatusWidth = 0
+            }
+        case .running, .starting:
+            if let primary = issues.first {
+                statusText = primary.localizedTitle
+                if issues.count > 1 {
+                    let pill = String(localized: "+\(issues.count - 1) more", bundle: .module)
+                    extraStatusWidth = 6 + textWidth(pill, size: 10, weight: .semibold) + 14
+                } else if let action = primary.action {
+                    extraStatusWidth = 6 + textWidth(action.inlineLabel, size: 12, weight: .medium) + 20
+                } else {
+                    extraStatusWidth = 0
+                }
+            } else {
+                extraStatusWidth = 0
+                statusText =
+                    switch model.coreState {
+                    case .running: String(localized: "Running", bundle: .module)
+                    case .starting: String(localized: "Starting…", bundle: .module)
+                    case .stopped: String(localized: "Stopped", bundle: .module)
+                    case .failed: String(localized: "Error", bundle: .module)
+                    }
+            }
         }
-        let statusLeftW = 13 + textWidth(statusText, size: 12, weight: .medium)
+        let maxStatusLeadingW = max(width - 2 * gutter - buttonSize - Metrics.columnSpacing, 40)
+        let statusLeftW = min(
+            18 + textWidth(statusText, size: 12, weight: .medium) + extraStatusWidth, maxStatusLeadingW)
         let statusTextHeight: CGFloat = 15
         rects[.statusLeading] = CGRect(
             x: gutter,
@@ -400,7 +608,8 @@ public struct HeroView: View {
 
         let trailingRect: CGRect
         if headline.isAlert {
-            let btnText = String(localized: "Open Settings", bundle: .module)
+            let alertAction = CoreIssue.from(coreState: model.coreState).first?.action ?? .openSettings
+            let btnText = alertAction.flyoutButtonLabel
             let btnW = textWidth(btnText, size: 12, weight: .medium) + 20
             trailingRect = CGRect(x: width - gutter - btnW, y: headlineTop + 8, width: btnW, height: 24)
         } else {
@@ -520,6 +729,7 @@ private struct HeroTitle: View {
 }
 
 private struct CriticalInlineButtonStyle: ButtonStyle {
+    var isKeyboardFocused: Bool = false
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -534,9 +744,96 @@ private struct CriticalInlineButtonStyle: ButtonStyle {
                     .fill(
                         Color(nsColor: Palette.critical).opacity(configuration.isPressed ? 0.8 : (isHovered ? 0.9 : 1)))
             }
+            .overlay {
+                if isKeyboardFocused {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .onHover { isHovered = $0 }
             .focusable(false)
+    }
+}
+
+private struct MoreIssuesPillButton: View {
+    let label: String
+    let severity: CoreIssue.Severity
+    let isOpen: Bool
+    let isKeyboardFocused: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: label)
+                .font(Typography.badge)
+                .foregroundStyle(severity.onColor)
+                .lineLimit(1)
+                .padding(.horizontal, 7)
+                .frame(height: 18)
+                .background(
+                    severity.color.opacity(isOpen ? 0.82 : (isHovered ? 0.9 : 1)),
+                    in: .capsule
+                )
+                .overlay {
+                    if isKeyboardFocused {
+                        Capsule()
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                    }
+                }
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+        .accessibilityValue(isOpen ? Text("Expanded", bundle: .module) : Text(verbatim: ""))
+        .accessibilityHint(Text("Show all issues", bundle: .module))
+        .help(Text("Show all issues", bundle: .module))
+    }
+}
+
+private struct InlineIssueActionButton: View {
+    let label: String
+    let tooltip: String
+    let isKeyboardFocused: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 2) {
+                Text(verbatim: label)
+                Image(systemName: "chevron.right")
+                    .font(Typography.smallMark)
+            }
+            .font(Typography.inlineButton)
+            .foregroundStyle(Color.accentColor)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 5)
+            .frame(height: 18)
+            .background {
+                if isHovered || isKeyboardFocused {
+                    RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
+                        .fill(
+                            Color(nsColor: isKeyboardFocused ? .selectedContentBackgroundColor : .tertiarySystemFill)
+                                .opacity(isKeyboardFocused ? 0.22 : 1))
+                }
+            }
+            .overlay {
+                if isKeyboardFocused {
+                    RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { isHovered = $0 }
+        .help(Text(verbatim: tooltip))
     }
 }
 

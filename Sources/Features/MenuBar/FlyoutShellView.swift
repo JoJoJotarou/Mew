@@ -109,12 +109,14 @@ public struct FlyoutShellView: View {
                     ProxyNodeListView(model: model, groupName: groupName)
                         .id(flyout)
                         .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                case .global, .subscriptions, .core:
+                case .global, .subscriptions, .core, .issues:
                     EmptyView()
                 }
             }
         case .global:
             GlobalNodeListView(model: model)
+        case .issues:
+            IssuesFlyoutView(model: model)
         case .subscriptions, .core:
             let layout = FlyoutShellLayout(
                 flyout: flyout,
@@ -145,7 +147,7 @@ public struct FlyoutShellView: View {
     @ViewBuilder
     private func rows(for flyout: Flyout) -> some View {
         switch flyout {
-        case .subscriptions, .groups, .global:
+        case .subscriptions, .groups, .global, .issues:
             EmptyView()
         case .core:
             CoreFlyoutView(model: model)

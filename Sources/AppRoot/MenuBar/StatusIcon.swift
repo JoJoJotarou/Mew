@@ -17,15 +17,20 @@ enum StatusIconState: Equatable, Hashable, CaseIterable {
     /// Core failed or has a blocking configuration/runtime issue.
     case error
 
-    /// Pure mapping from live `CoreState` to the menu bar icon state.
-    static func resolve(coreState: CoreState) -> StatusIconState {
+    /// Pure mapping from live `CoreState` and blocking issue status to the menu bar icon state.
+    ///
+    /// Intentional `.stopped` always resolves to `.stopped` so a stopped core is never
+    /// misreported as an error.
+    static func resolve(coreState: CoreState, hasBlockingIssue: Bool = false) -> StatusIconState {
         switch coreState {
+        case .stopped:
+            return .stopped
         case .failed:
             return .error
         case .running:
-            return .running
-        case .stopped, .starting:
-            return .stopped
+            return hasBlockingIssue ? .error : .running
+        case .starting:
+            return hasBlockingIssue ? .error : .stopped
         }
     }
 

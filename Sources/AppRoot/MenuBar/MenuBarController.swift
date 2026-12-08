@@ -639,7 +639,10 @@ public final class MenuBarController: NSObject {
     }
 
     private func updateIcon() {
-        let state = StatusIconState.resolve(coreState: model.coreState)
+        let state = StatusIconState.resolve(
+            coreState: model.coreState,
+            hasBlockingIssue: model.hasBlockingIssue
+        )
         currentStatusIconState = state
         onStatusIconStateUpdated?(state)
 
