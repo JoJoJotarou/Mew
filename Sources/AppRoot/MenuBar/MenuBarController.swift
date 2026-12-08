@@ -17,6 +17,8 @@ public final class MenuBarController: NSObject {
     private let defaultNotificationCenter: NotificationCenter
     private let currentApplication: NSRunningApplication
     private var statusItem: NSStatusItem?
+    private var lastRenderedState: StatusIconState?
+    private var isObservingStatus = false
     private let panel = MenuBarPanel()
     private lazy var hostingView: PanelHostingView<MenuBarView> = {
         let view = PanelHostingView(rootView: makeRootView(maxPanelHeight: 0))
@@ -107,6 +109,7 @@ public final class MenuBarController: NSObject {
         }
         model.onFlyoutChange = { [weak self] in self?.flyoutChanged() }
         model.onDismissRequested = { [weak self] in self?.closePanel() }
+        startObservingStatus()
     }
 
     deinit {
@@ -116,6 +119,9 @@ public final class MenuBarController: NSObject {
         defaultNotificationCenter.removeObserver(self)
     }
 
+    private(set) var currentStatusIconState: StatusIconState = .stopped
+    /// Test hook fired whenever `updateIcon()` recomputes `currentStatusIconState`.
+    var onStatusIconStateUpdated: ((StatusIconState) -> Void)?
     var isPanelOpen: Bool { isOpen }
     var window: NSWindow { panel }
     var flyoutWindow: NSWindow? { flyout?.window }
@@ -135,7 +141,9 @@ public final class MenuBarController: NSObject {
         button.sendAction(on: [.leftMouseDown, .rightMouseDown])
         button.setAccessibilityIdentifier("MewStatusItem")
         statusItem = item
-        observeStatus()
+        lastRenderedState = nil
+        updateIcon()
+        startObservingStatus()
         installShortcutListener()
         Log.app.notice("status item installed")
     }
@@ -541,6 +549,12 @@ public final class MenuBarController: NSObject {
 
     // MARK: Status icon
 
+    private func startObservingStatus() {
+        guard !isObservingStatus else { return }
+        isObservingStatus = true
+        observeStatus()
+    }
+
     private func observeStatus() {
         withObservationTracking {
             updateIcon()
@@ -550,13 +564,24 @@ public final class MenuBarController: NSObject {
     }
 
     private func updateIcon() {
+        let state = StatusIconState.resolve(coreState: model.coreState)
+        currentStatusIconState = state
+        onStatusIconStateUpdated?(state)
+
         guard let button = statusItem?.button else { return }
-        guard let image = StatusIcon.image() else {
+        if lastRenderedState == state, button.image != nil {
+            return
+        }
+
+        guard let presentation = StatusIcon.presentation(for: state) else {
             Log.app.fault("the app's asset catalog has no \(StatusIcon.assetName, privacy: .public)")
             button.title = "Mew"
             return
         }
-        button.image = image
-        button.appearsDisabled = !model.isCoreRunning
+        button.title = ""
+        button.image = presentation.image
+        button.appearsDisabled = presentation.appearsDisabled
+        button.setAccessibilityLabel(presentation.accessibilityDescription)
+        lastRenderedState = state
     }
 }

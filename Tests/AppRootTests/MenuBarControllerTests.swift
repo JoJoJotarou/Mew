@@ -2,6 +2,8 @@ import AppKit
 import DesignSystem
 import KeyboardShortcuts
 import MenuBarFeature
+import Observation
+import Profiles
 import Runtime
 import SettingsFeature
 import SwiftUI
@@ -313,6 +315,66 @@ struct MenuBarControllerTests {
         #expect(controller.isPanelOpen)
     }
 
+    @Test func statusIconStateTracksCoreTransitionsAndStopsAfterDeinit() async {
+        let inputs = ObservableStatusInputs()
+        let model = MenuBarModel(coreState: { inputs.coreState })
+        var controller: MenuBarController? = MenuBarController(
+            model: model,
+            workspaceNotificationCenter: NotificationCenter(),
+            defaultNotificationCenter: NotificationCenter()
+        )
+        controller?.showsWindows = false
+        #expect(controller?.currentStatusIconState == .stopped)
+
+        let ports = CorePorts(mixed: 7890, controller: 9090)
+        let runningInfo = CoreRunningInfo(profile: .standby, ports: ports, mode: .rule, overrides: [])
+
+        // .stopped -> .starting stays .stopped
+        let afterStarting = await observeNextIconState(of: controller) {
+            inputs.coreState = .starting(profile: .standby, ports: ports)
+        }
+        #expect(afterStarting == .stopped)
+
+        // .starting -> .running -> .running
+        let afterRunning = await observeNextIconState(of: controller) {
+            inputs.coreState = .running(runningInfo)
+        }
+        #expect(afterRunning == .running)
+
+        // Core failure -> .error
+        let afterFailed = await observeNextIconState(of: controller) {
+            inputs.coreState = .failed(.samePort(7890))
+        }
+        #expect(afterFailed == .error)
+
+        // Recovery back to .stopped
+        let afterStopped = await observeNextIconState(of: controller) {
+            inputs.coreState = .stopped
+        }
+        #expect(afterStopped == .stopped)
+
+        // Deallocating controller stops observation cleanly when inputs mutate afterward.
+        weak let weakController = controller
+        controller = nil
+        #expect(weakController == nil)
+        inputs.coreState = .running(runningInfo)
+        await Task.yield()
+    }
+
+    private func observeNextIconState(
+        of controller: MenuBarController?,
+        during mutation: () -> Void
+    ) async -> StatusIconState? {
+        guard let controller else { return nil }
+        return await withCheckedContinuation { continuation in
+            controller.onStatusIconStateUpdated = { state in
+                controller.onStatusIconStateUpdated = nil
+                continuation.resume(returning: state)
+            }
+            mutation()
+        }
+    }
+
     private func keyDown(
         characters: String = "",
         modifiers: NSEvent.ModifierFlags = [],
@@ -333,4 +395,10 @@ struct MenuBarControllerTests {
             )
         )
     }
+}
+
+@MainActor
+@Observable
+private final class ObservableStatusInputs {
+    var coreState: CoreState = .stopped
 }
