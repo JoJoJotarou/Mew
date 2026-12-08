@@ -44,6 +44,10 @@ test: ## Unit and render tests, in seconds; FILTER=<regex>
 	$(if $(FILTER),,rm -rf .build/renders)
 	swift test --explicit-target-dependency-import-check error $(if $(FILTER),--filter '$(FILTER)')
 
+.PHONY: bench
+bench: ## Run CoreSession and logic benchmarks
+	MEW_BENCH=1 swift test --explicit-target-dependency-import-check error --filter 'CoreSessionBenchmarks'
+
 # The controller API has no version, so contract tests start the pinned core as this user,
 # with every proxy server and test URL on 127.0.0.1, and compare its responses with
 # Tests/Domains/MihomoTests/Fixtures/; RECORD=1 (only 1) rewrites them. The app's client, and
