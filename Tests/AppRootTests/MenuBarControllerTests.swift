@@ -1,0 +1,265 @@
+import AppKit
+import DesignSystem
+import MenuBarFeature
+import Runtime
+import SwiftUI
+import Testing
+
+@testable import AppRoot
+
+@MainActor
+struct MenuBarControllerTests {
+    private let insets = PanelMetrics.shadowInsets
+    private static let thirteenInch = NSRect(x: 0, y: 0, width: 1470, height: 830)
+
+    private func makePlacement(on visible: NSRect = thirteenInch, statusItemX: CGFloat = 600) -> PanelPlacement {
+        PanelPlacement(
+            statusItemFrame: NSRect(x: statusItemX, y: visible.maxY, width: 24, height: 24),
+            visibleFrame: visible,
+            panelWidth: Metrics.panelWidth,
+            shadowInsets: insets
+        )
+    }
+
+    private func settle(_ windows: NSWindow?...) {
+        _ = CFRunLoopRunInMode(.defaultMode, 0, true)
+        for window in windows.compactMap({ $0 }) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.updateConstraintsIfNeeded()
+            window.layoutIfNeeded()
+        }
+    }
+
+    private func openController(
+        _ model: MenuBarModel,
+        visibleFrame: NSRect = thirteenInch,
+        statusItemX: CGFloat = 600,
+        workspaceCenter: NotificationCenter = NotificationCenter(),
+        defaultCenter: NotificationCenter = NotificationCenter()
+    ) -> (MenuBarController, PanelPlacement) {
+        let controller = MenuBarController(
+            model: model,
+            workspaceNotificationCenter: workspaceCenter,
+            defaultNotificationCenter: defaultCenter
+        )
+        controller.showsWindows = false
+        controller.flyoutAnimator = { change, settled in
+            change()
+            settled()
+        }
+        let placement = makePlacement(on: visibleFrame, statusItemX: statusItemX)
+        controller.open(at: placement)
+        settle(controller.window)
+        return (controller, placement)
+    }
+
+    @Test func openAndCloseKeepsWindowSizeFixed() {
+        let model = MenuBarModel()
+        let (controller, placement) = openController(model)
+
+        #expect(controller.isPanelOpen)
+        #expect(model.isPanelOpen)
+        #expect(controller.window.frame.width == Metrics.panelWidth + insets.left + insets.right)
+        #expect(controller.window.frame.height == placement.maxPanelHeight + insets.top + insets.bottom)
+        #expect(controller.window.frame.maxY == placement.windowTopLeft.y)
+        #expect(controller.panelFrameInWindow.height > 100)
+        #expect(controller.panelFrameInWindow.maxY == controller.window.frame.height - insets.top)
+
+        controller.closePanel()
+        #expect(!controller.isPanelOpen)
+        #expect(!model.isPanelOpen)
+    }
+
+    @Test func flyoutOpensSwapsAndPushesSameWindowForGroups() throws {
+        let model = MenuBarModel()
+        let (controller, _) = openController(model)
+
+        model.toggleFlyout(.subscriptions, anchorOffset: 100)
+        let subWindow = try #require(controller.flyoutWindow)
+        settle(controller.window, subWindow)
+        #expect(subWindow.contentView != nil)
+        #expect(controller.flyoutPlacement?.side == .right)
+
+        // Swapping to `.groups` tears down the old flyout window and opens a new one.
+        model.panelClickBegan()
+        model.toggleFlyout(.groups(selectedGroup: nil), anchorOffset: 128)
+        let groupsWindow = try #require(controller.flyoutWindow)
+        settle(controller.window, groupsWindow)
+        #expect(groupsWindow !== subWindow)
+        #expect(subWindow.contentView == nil)
+        #expect(groupsWindow.contentView != nil)
+
+        // Pushing into a group keeps the exact same `.groups` window.
+        model.pushGroup(PanelRowID.groupDefault)
+        settle(controller.window, groupsWindow)
+        #expect(controller.flyoutWindow === groupsWindow)
+        #expect(model.activeFlyout == .groups(selectedGroup: PanelRowID.groupDefault))
+
+        // Esc steps back inside the same window, then closes the flyout, then closes the panel.
+        controller.escape()
+        #expect(model.activeFlyout == .groups(selectedGroup: nil))
+        #expect(controller.flyoutWindow === groupsWindow)
+
+        controller.escape()
+        #expect(model.activeFlyout == nil)
+        #expect(controller.flyoutWindow == nil)
+        #expect(groupsWindow.contentView == nil)
+        #expect(controller.isPanelOpen)
+
+        controller.escape()
+        #expect(!controller.isPanelOpen)
+    }
+
+    @Test func clicksInTransparentRoomClosePanel() throws {
+        let model = MenuBarModel()
+        let (controller, _) = openController(model)
+
+        model.toggleFlyout(.groups(selectedGroup: nil), anchorOffset: 120)
+        let flyoutWindow = try #require(controller.flyoutWindow)
+        settle(controller.window, flyoutWindow)
+        let flyoutRect = try #require(controller.flyoutFrameInWindow)
+
+        // Click inside flyout content acts without closing.
+        #expect(!controller.handleClick(in: flyoutWindow, at: NSPoint(x: flyoutRect.midX, y: flyoutRect.midY)))
+        #expect(controller.isPanelOpen)
+        #expect(controller.flyoutWindow === flyoutWindow)
+
+        // Click inside main panel closes flyout first but keeps panel open.
+        let panelRect = controller.panelFrameInWindow
+        #expect(!controller.handleClick(in: controller.window, at: NSPoint(x: panelRect.midX, y: panelRect.maxY - 20)))
+        #expect(controller.isPanelOpen)
+        #expect(controller.flyoutWindow == nil)
+
+        // Click in main panel transparent room closes panel and consumes event.
+        #expect(controller.handleClick(in: controller.window, at: NSPoint(x: panelRect.midX, y: 2)))
+        #expect(!controller.isPanelOpen)
+
+        // Reopen with flyout and click in flyout transparent room -> closes both and consumes event.
+        controller.open(at: makePlacement())
+        settle(controller.window)
+        model.toggleFlyout(.subscriptions, anchorOffset: 100)
+        let reopenedFlyout = try #require(controller.flyoutWindow)
+        settle(controller.window, reopenedFlyout)
+        #expect(controller.handleClick(in: reopenedFlyout, at: NSPoint(x: flyoutRect.midX, y: 2)))
+        #expect(!controller.isPanelOpen)
+        #expect(controller.flyoutWindow == nil)
+    }
+
+    @Test func workspaceActiveAppSpaceAndScreenNotificationsClosePanel() {
+        let workspaceCenter = NotificationCenter()
+        let defaultCenter = NotificationCenter()
+        let model = MenuBarModel()
+
+        // 1. Another app becoming active closes the panel (whereas current app does not).
+        let (controller1, placement) = openController(
+            model,
+            workspaceCenter: workspaceCenter,
+            defaultCenter: defaultCenter
+        )
+        workspaceCenter.post(
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current]
+        )
+        #expect(controller1.isPanelOpen)
+
+        if let samePIDApp = NSRunningApplication(processIdentifier: NSRunningApplication.current.processIdentifier) {
+            workspaceCenter.post(
+                name: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                userInfo: [NSWorkspace.applicationUserInfoKey: samePIDApp]
+            )
+            #expect(controller1.isPanelOpen)
+        }
+
+        let otherApp = NSWorkspace.shared.runningApplications.first {
+            $0.processIdentifier != NSRunningApplication.current.processIdentifier
+        }
+        workspaceCenter.post(
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            userInfo: otherApp.map { [NSWorkspace.applicationUserInfoKey: $0] }
+        )
+        #expect(!controller1.isPanelOpen)
+
+        // 2. Space change closes the panel.
+        controller1.open(at: placement)
+        #expect(controller1.isPanelOpen)
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        #expect(!controller1.isPanelOpen)
+
+        // 3. Display / screen parameter change closes the panel.
+        controller1.open(at: placement)
+        #expect(controller1.isPanelOpen)
+        defaultCenter.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        #expect(!controller1.isPanelOpen)
+    }
+
+    @Test func keyboardRoutingRespectsTextViewFirstResponderExceptEscapeAndShortcuts() throws {
+        var openedSettings = 0
+        var quits = 0
+        let model = MenuBarModel(onOpenSettings: { openedSettings += 1 })
+        let (controller, _) = openController(model)
+        controller.quit = { quits += 1 }
+
+        // Normal navigation keys work when panel is key without NSTextView.
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: controller.window))  // ↓
+        #expect(model.keyboard.focusedRowID == PanelRowID.subscriptions)
+        #expect(controller.handleKey(try keyDown(keyCode: 124), in: controller.window))  // →
+        let flyout = try #require(controller.flyoutWindow)
+        #expect(model.activeFlyout == .subscriptions)
+
+        // Put an NSTextView as first responder in the flyout window.
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        flyout.contentView?.addSubview(textView)
+        flyout.makeFirstResponder(textView)
+        try #require(flyout.firstResponder is NSTextView)
+
+        // Typing and arrow/return keys are NOT swallowed when editing text.
+        #expect(!controller.handleKey(try keyDown(characters: "a", keyCode: 0), in: flyout))
+        #expect(!controller.handleKey(try keyDown(keyCode: 125), in: flyout))  // ↓
+        #expect(!controller.handleKey(try keyDown(keyCode: 123), in: flyout))  // ←
+        #expect(!controller.handleKey(try keyDown(keyCode: 36), in: flyout))  // Return
+
+        // ⌘, and ⌘Q and Esc STILL work even with NSTextView as first responder.
+        #expect(controller.handleKey(try keyDown(characters: ",", modifiers: .command, keyCode: 43), in: flyout))
+        #expect(openedSettings == 1)
+
+        controller.open(at: makePlacement())
+        settle(controller.window)
+        #expect(
+            controller.handleKey(try keyDown(characters: "q", modifiers: .command, keyCode: 12), in: controller.window))
+        #expect(quits == 1)
+
+        controller.open(at: makePlacement())
+        model.toggleFlyout(.core, anchorOffset: 150)
+        let coreFlyout = try #require(controller.flyoutWindow)
+        let coreTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        coreFlyout.contentView?.addSubview(coreTextView)
+        coreFlyout.makeFirstResponder(coreTextView)
+        #expect(controller.handleKey(try keyDown(keyCode: 53), in: coreFlyout))  // Esc
+        #expect(model.activeFlyout == nil)
+        #expect(controller.isPanelOpen)
+    }
+
+    private func keyDown(
+        characters: String = "",
+        modifiers: NSEvent.ModifierFlags = [],
+        keyCode: UInt16
+    ) throws -> NSEvent {
+        try #require(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                characters: characters,
+                charactersIgnoringModifiers: characters,
+                isARepeat: false,
+                keyCode: keyCode
+            )
+        )
+    }
+}

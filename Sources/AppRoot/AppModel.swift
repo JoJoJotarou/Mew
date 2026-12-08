@@ -1,3 +1,4 @@
+import MenuBarFeature
 import OSLog
 import Observation
 import Platform
@@ -13,6 +14,8 @@ public final class AppModel {
     public let core: CoreController
     public let settings: SettingsModel
     public let subscriptions: SubscriptionsModel
+    public let menuBar: MenuBarModel
+    public let windows = WindowCoordinator()
     public var updater: any UpdaterService { services.platform.updater }
 
     @ObservationIgnored private let services: AppServices
@@ -39,9 +42,21 @@ public final class AppModel {
             preferences: services.platform.preferences,
             onActiveSubscriptionDidChange: { callbacks.reload?() }
         )
+        self.menuBar = MenuBarModel(
+            coreState: { [weak core] in core?.state ?? .stopped }
+        )
         callbacks.reload = { [weak self] in
             self?.scheduleCoreReload()
         }
+    }
+
+    /// Registers window-opening actions from the SwiftUI `App` scene before any window or panel appears.
+    public func registerWindowActions(
+        openMainWindow: @escaping @MainActor () -> Void,
+        openSettings: @escaping @MainActor () -> Void
+    ) {
+        menuBar.onOpenMainWindow = openMainWindow
+        menuBar.onOpenSettings = openSettings
     }
 
     /// Runs post-launch side effects once (called from `AppDelegate.applicationDidFinishLaunching`).

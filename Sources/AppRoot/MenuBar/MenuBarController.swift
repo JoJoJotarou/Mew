@@ -1,0 +1,505 @@
+import AppKit
+import DesignSystem
+import MenuBarFeature
+import OSLog
+import Observation
+import SwiftUI
+import os
+
+/// Owns the `NSStatusItem`, the fixed-height `MenuBarPanel` window, and one `MenuBarPanel`
+/// window per `FlyoutKind`, enforcing all five menu dismissal rules and keyboard routing.
+@MainActor
+public final class MenuBarController: NSObject {
+    private let model: MenuBarModel
+    private let workspaceNotificationCenter: NotificationCenter
+    private let defaultNotificationCenter: NotificationCenter
+    private let currentApplication: NSRunningApplication
+    private var statusItem: NSStatusItem?
+    private let panel = MenuBarPanel()
+    private lazy var hostingView: PanelHostingView<MenuBarView> = {
+        let view = PanelHostingView(rootView: makeRootView(maxPanelHeight: 0))
+        view.sizingOptions = []
+        return view
+    }()
+    private let eventMonitors = OSAllocatedUnfairLock(uncheckedState: [Any]())
+    private var isObservingNotifications = false
+    /// The panel's laid-out height excluding shadow insets.
+    private var panelHeight: CGFloat = 0
+    private var placement: PanelPlacement?
+    private var isOpen = false
+    private var flyout: FlyoutWindow?
+    private var leavingFlyouts: [FlyoutWindow] = []
+
+    /// Off in deterministic headless tests: windows are placed and sized without ordering on screen.
+    var showsWindows = true
+    /// `⌘Q` handler; tests replace it.
+    var quit: () -> Void = { NSApp.terminate(nil) }
+    /// Runs a closed flyout's exit fade; headless tests settle immediately.
+    var flyoutAnimator: FlyoutPresentation.Animator = FlyoutPresentation.panelMotion
+
+    private final class FlyoutWindow {
+        let initialFlyout: Flyout
+        let window = MenuBarPanel()
+        let presentation: FlyoutPresentation
+        let placement: FlyoutPlacement
+        var height: CGFloat
+
+        init(
+            flyout: Flyout,
+            placement: FlyoutPlacement,
+            isInitiallyShown: Bool,
+            animator: @escaping FlyoutPresentation.Animator
+        ) {
+            self.initialFlyout = flyout
+            self.placement = placement
+            self.presentation = FlyoutPresentation(isShown: isInitiallyShown, animator: animator)
+            self.height = placement.openingFrame.height
+        }
+
+        func tearDown() {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        var frameInWindow: NSRect {
+            let insets = placement.windowInsets
+            return NSRect(
+                x: insets.leading,
+                y: placement.windowFrame.height - insets.top - height,
+                width: placement.panelFrame.width,
+                height: height
+            )
+        }
+    }
+
+    public convenience init(model: AppModel) {
+        self.init(model: model.menuBar)
+    }
+
+    public convenience init(model: MenuBarModel) {
+        self.init(
+            model: model,
+            workspaceNotificationCenter: NSWorkspace.shared.notificationCenter,
+            defaultNotificationCenter: .default,
+            currentApplication: .current
+        )
+    }
+
+    init(
+        model: MenuBarModel,
+        workspaceNotificationCenter: NotificationCenter,
+        defaultNotificationCenter: NotificationCenter,
+        currentApplication: NSRunningApplication = .current
+    ) {
+        self.model = model
+        self.workspaceNotificationCenter = workspaceNotificationCenter
+        self.defaultNotificationCenter = defaultNotificationCenter
+        self.currentApplication = currentApplication
+        super.init()
+        panel.contentView = hostingView
+        if model.onQuit == nil {
+            model.onQuit = { [weak self] in self?.quit() }
+        }
+        model.onFlyoutChange = { [weak self] in self?.flyoutChanged() }
+        model.onDismissRequested = { [weak self] in self?.closePanel() }
+    }
+
+    deinit {
+        removeEventMonitors()
+        workspaceNotificationCenter.removeObserver(self)
+        defaultNotificationCenter.removeObserver(self)
+    }
+
+    var isPanelOpen: Bool { isOpen }
+    var window: NSWindow { panel }
+    var flyoutWindow: NSWindow? { flyout?.window }
+    var flyoutPlacement: FlyoutPlacement? { flyout?.placement }
+    var flyoutFrameInWindow: NSRect? { flyout?.frameInWindow }
+
+    /// Installs the `NSStatusItem` in the system menu bar (call after launch finishes).
+    public func install() {
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        guard let button = item.button else {
+            Log.app.fault("status item has no button")
+            return
+        }
+        button.target = self
+        button.action = #selector(statusItemClicked(_:))
+        button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        button.setAccessibilityIdentifier("MewStatusItem")
+        statusItem = item
+        observeStatus()
+        Log.app.notice("status item installed")
+    }
+
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        if isOpen {
+            closePanel()
+        } else {
+            openPanel()
+        }
+    }
+
+    // MARK: Open & close
+
+    func openPanel() {
+        guard let button = statusItem?.button, let buttonWindow = button.window else {
+            Log.app.error("cannot open the panel: the status item has no window")
+            return
+        }
+        guard let screen = buttonWindow.screen ?? NSScreen.main else {
+            Log.app.error("cannot open the panel: no screen")
+            return
+        }
+        let placement = PanelPlacement(
+            statusItemFrame: buttonWindow.convertToScreen(button.convert(button.bounds, to: nil)),
+            visibleFrame: screen.visibleFrame,
+            panelWidth: Metrics.panelWidth,
+            shadowInsets: PanelMetrics.shadowInsets
+        )
+        open(at: placement)
+        installEventMonitors()
+        button.highlight(true)
+    }
+
+    func open(at placement: PanelPlacement) {
+        layOut(at: placement)
+        isOpen = true
+        installNotificationObservers()
+        model.panelDidOpen()
+        if showsWindows {
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func layOut(at placement: PanelPlacement) {
+        let insets = PanelMetrics.shadowInsets
+        self.placement = placement
+        panel.pinnedTopLeft = placement.windowTopLeft
+        hostingView.rootView = makeRootView(maxPanelHeight: placement.maxPanelHeight)
+        panel.setFrame(
+            NSRect(
+                x: 0,
+                y: 0,
+                width: Metrics.panelWidth + insets.left + insets.right,
+                height: placement.maxPanelHeight + insets.top + insets.bottom
+            ),
+            display: true
+        )
+    }
+
+    public func closePanel() {
+        guard isOpen else { return }
+        isOpen = false
+        closeFlyout(animated: false)
+        panel.orderOut(nil)
+        removeEventMonitors()
+        removeNotificationObservers()
+        model.panelDidClose()
+        statusItem?.button?.highlight(false)
+    }
+
+    var panelFrameInWindow: NSRect {
+        let insets = PanelMetrics.shadowInsets
+        return NSRect(
+            x: insets.left,
+            y: panel.frame.height - insets.top - panelHeight,
+            width: Metrics.panelWidth,
+            height: panelHeight
+        )
+    }
+
+    var panelFrameOnScreen: NSRect {
+        panelFrameInWindow.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY)
+    }
+
+    private func makeRootView(maxPanelHeight: CGFloat) -> MenuBarView {
+        MenuBarView(
+            model: model,
+            maxHeight: maxPanelHeight,
+            panelHeightChanged: { [weak self] height in
+                self?.panelHeight = height
+            }
+        )
+    }
+
+    // MARK: Flyout windows
+
+    private func flyoutChanged() {
+        let wanted = isOpen ? model.activeFlyout : nil
+        // Pushing a group's nodes stays inside the existing `.groups` flyout window.
+        guard wanted?.kind != flyout?.initialFlyout.kind else { return }
+
+        closeFlyout(animated: showsWindows)
+        if let wanted {
+            showFlyout(wanted)
+        } else if isOpen, showsWindows {
+            panel.makeKey()
+        }
+    }
+
+    private func showFlyout(_ wanted: Flyout) {
+        guard let placement else {
+            Log.app.error("cannot show a flyout: the panel was never laid out")
+            return
+        }
+        let main = panelFrameOnScreen
+        let contentHeight = model.flyoutContentHeight(for: wanted, cappedAt: placement.maxPanelHeight)
+        let roomHeight = model.flyoutRoomHeight(for: wanted, cappedAt: placement.maxPanelHeight)
+        let flyoutPlacement = FlyoutPlacement(
+            mainPanelFrame: main,
+            rowTop: main.maxY - model.flyoutAnchorOffset,
+            contentHeight: contentHeight,
+            roomHeight: roomHeight,
+            maxHeight: placement.maxPanelHeight,
+            visibleFrame: placement.visibleFrame
+        )
+        let window = FlyoutWindow(
+            flyout: wanted,
+            placement: flyoutPlacement,
+            isInitiallyShown: !showsWindows,
+            animator: flyoutAnimator
+        )
+        let hosting = PanelHostingView(
+            rootView: FlyoutShellView(
+                model: model,
+                flyout: wanted,
+                placement: flyoutPlacement,
+                presentation: window.presentation,
+                heightChanged: { [weak window] height in
+                    window?.height = height
+                }
+            )
+        )
+        hosting.sizingOptions = []
+        window.window.contentView = hosting
+        window.window.setFrame(flyoutPlacement.windowFrame, display: false)
+        self.flyout = window
+        if showsWindows {
+            window.window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func closeFlyout(animated: Bool) {
+        guard animated else {
+            for leaving in leavingFlyouts {
+                leaving.tearDown()
+            }
+            leavingFlyouts.removeAll()
+            flyout?.tearDown()
+            flyout = nil
+            return
+        }
+        guard let closing = flyout else { return }
+        flyout = nil
+        leavingFlyouts.append(closing)
+        closing.window.ignoresMouseEvents = true
+        closing.presentation.dismiss { [weak self] in
+            closing.tearDown()
+            self?.leavingFlyouts.removeAll { $0 === closing }
+        }
+    }
+
+    // MARK: Dismissal monitors & observers (all 5 DESIGN.md rules)
+
+    private func installEventMonitors() {
+        removeEventMonitors()
+        var monitors: [Any] = []
+        if let global = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown],
+            handler: { [weak self] _ in
+                MainActor.assumeIsolated { self?.closePanel() }
+            }
+        ) {
+            monitors.append(global)
+        }
+        if let localMouse = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown],
+            handler: { [weak self] event in
+                let consumed = MainActor.assumeIsolated {
+                    self?.handleClick(in: event.window, at: event.locationInWindow) ?? false
+                }
+                return consumed ? nil : event
+            }
+        ) {
+            monitors.append(localMouse)
+        }
+        if let localKey = NSEvent.addLocalMonitorForEvents(
+            matching: .keyDown,
+            handler: { [weak self] event in
+                let handled = MainActor.assumeIsolated {
+                    self?.handleKey(event, in: event.window) ?? false
+                }
+                return handled ? nil : event
+            }
+        ) {
+            monitors.append(localKey)
+        }
+        eventMonitors.withLockUnchecked { $0 = monitors }
+    }
+
+    private nonisolated func removeEventMonitors() {
+        let monitors = eventMonitors.withLockUnchecked { monitors in
+            let current = monitors
+            monitors.removeAll()
+            return current
+        }
+        monitors.forEach(NSEvent.removeMonitor)
+    }
+
+    private func installNotificationObservers() {
+        guard !isObservingNotifications else { return }
+        isObservingNotifications = true
+        workspaceNotificationCenter.addObserver(
+            self,
+            selector: #selector(handleWorkspaceDidActivate(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+        workspaceNotificationCenter.addObserver(
+            self,
+            selector: #selector(handleSpaceDidChange(_:)),
+            name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil
+        )
+        defaultNotificationCenter.addObserver(
+            self,
+            selector: #selector(handleScreenParametersDidChange(_:)),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+    }
+
+    private func removeNotificationObservers() {
+        guard isObservingNotifications else { return }
+        isObservingNotifications = false
+        workspaceNotificationCenter.removeObserver(
+            self,
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+        workspaceNotificationCenter.removeObserver(
+            self,
+            name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil
+        )
+        defaultNotificationCenter.removeObserver(
+            self,
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleWorkspaceDidActivate(_ notification: Notification) {
+        let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if activated?.processIdentifier != currentApplication.processIdentifier {
+            closePanel()
+        }
+    }
+
+    @objc private func handleSpaceDidChange(_ notification: Notification) {
+        closePanel()
+    }
+
+    @objc private func handleScreenParametersDidChange(_ notification: Notification) {
+        closePanel()
+    }
+
+    /// Handles a mouse-down anywhere in the app while the panel is open.
+    /// Returns `true` when the click landed in a panel window's transparent room and should
+    /// be consumed after closing the panel.
+    func handleClick(in window: NSWindow?, at point: NSPoint) -> Bool {
+        if let flyout, window === flyout.window {
+            guard !flyout.frameInWindow.contains(point) else { return false }
+            closePanel()
+            return true
+        }
+        if window === panel {
+            guard panelFrameInWindow.contains(point) else {
+                closePanel()
+                return true
+            }
+            model.panelClickBegan()
+            return false
+        }
+        if window !== statusItem?.button?.window {
+            closePanel()
+        }
+        return false
+    }
+
+    /// Routes keyboard events (`Esc`, `⌘,`, `⌘Q`, `↑`, `↓`, `Return`, `→`, `←`) while leaving
+    /// text input intact when an `NSTextView` is first responder (except `Esc` and `⌘,`/`⌘Q`).
+    func handleKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard window === panel || (flyout != nil && window === flyout?.window) else {
+            return false
+        }
+
+        if event.keyCode == 53 {  // Escape
+            escape()
+            return true
+        }
+
+        if let shortcut = PanelShortcut(
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            modifierFlags: event.modifierFlags
+        ) {
+            switch shortcut {
+            case .settings:
+                model.requestOpenSettings()
+            case .quit:
+                model.requestQuit()
+            }
+            return true
+        }
+
+        if window?.firstResponder is NSTextView {
+            return false
+        }
+
+        let relevantModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard relevantModifiers.isEmpty else { return false }
+
+        switch event.keyCode {
+        case 126:  // Up arrow
+            return model.moveFocusUp()
+        case 125:  // Down arrow
+            return model.moveFocusDown()
+        case 124:  // Right arrow
+            return model.openFocusedSubmenu()
+        case 123:  // Left arrow
+            return model.goBackFromKeyboard()
+        case 36, 76:  // Return, Keypad Enter
+            return model.activateFocusedRow()
+        default:
+            return false
+        }
+    }
+
+    /// Handles `Esc`: pops pushed flyout level -> closes flyout -> closes panel.
+    func escape() {
+        _ = model.escape()
+    }
+
+    // MARK: Status icon
+
+    private func observeStatus() {
+        withObservationTracking {
+            updateIcon()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeStatus() }
+        }
+    }
+
+    private func updateIcon() {
+        guard let button = statusItem?.button else { return }
+        guard let image = StatusIcon.image() else {
+            Log.app.fault("the app's asset catalog has no \(StatusIcon.assetName, privacy: .public)")
+            button.title = "Mew"
+            return
+        }
+        button.image = image
+        button.appearsDisabled = !model.isCoreRunning
+    }
+}

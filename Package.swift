@@ -37,7 +37,10 @@ let package = Package(
     targets: [
         .target(
             name: "AppRoot",
-            dependencies: ["SettingsFeature", "SubscriptionsFeature", "Platform", "Profiles", "Runtime"],
+            dependencies: [
+                "SettingsFeature", "SubscriptionsFeature", "MenuBarFeature", "DesignSystem", "Platform", "Profiles",
+                "Runtime",
+            ],
             swiftSettings: ui
         ),
         .target(
@@ -51,6 +54,11 @@ let package = Package(
         .target(
             name: "DesignSystem",
             swiftSettings: common
+        ),
+        .target(
+            name: "AppKitBridge",
+            path: "Sources/Kits/AppKitBridge",
+            swiftSettings: ui
         ),
         .target(
             name: "Platform",
@@ -168,6 +176,8 @@ let package = Package(
                 "Runtime",
                 "SettingsFeature",
                 "SubscriptionsFeature",
+                "MenuBarFeature",
+                "DesignSystem",
             ],
             path: "Tests/AppRootTests",
             swiftSettings: ui
@@ -188,6 +198,30 @@ let package = Package(
                 "Platform",
             ],
             path: "Tests/Features/SubscriptionsTests",
+            swiftSettings: ui
+        ),
+        .target(
+            name: "MenuBarFeature",
+            dependencies: [
+                "Runtime",
+                "DesignSystem",
+                "AppKitBridge",
+            ],
+            path: "Sources/Features/MenuBar",
+            resources: [.process("Resources")],
+            swiftSettings: ui
+        ),
+        .testTarget(
+            name: "MenuBarFeatureTests",
+            dependencies: [
+                "MenuBarFeature",
+                "RenderSupport",
+                "Profiles",
+                "Runtime",
+                "DesignSystem",
+                "AppKitBridge",
+            ],
+            path: "Tests/Features/MenuBarTests",
             swiftSettings: ui
         ),
         .testTarget(
