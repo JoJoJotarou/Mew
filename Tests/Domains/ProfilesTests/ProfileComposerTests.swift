@@ -484,7 +484,422 @@ struct ProfileComposerTests {
             try compose("d: &d {enhanced-mode: fake-ip}\ndns: {<<: *d, enable: true}").usesFakeIP
         )
     }
+
+    @Test(arguments: tunComposeCases)
+    func composesTUNKeys(_ testCase: TUNComposeCase) throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: testCase.tun
+        )
+        let config = try ProfileComposer.compose(
+            subscription: Data(testCase.yaml.utf8),
+            profileID: "sub1",
+            settings: tunSettings
+        )
+        let output = value(at: testCase.keyPath, in: try document(config))
+        let expected = try testCase.expected.map { try #require(try Yams.compose(yaml: $0)) }
+        #expect(output == expected)
+        #expect(config.overrides.filter { $0.keyPath == testCase.keyPath } == testCase.override.map { [$0] } ?? [])
+    }
+
+    @Test func tunDisabledExplicitlyMatchesNilTUNBehavior() throws {
+        let disabledSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(enabled: false, routeExcludeAddresses: ["10.0.0.0/8"])
+        )
+        let yaml = "interface-name: eth0\nrules: []"
+        let nilConfig = try compose(yaml)
+        let disabledConfig = try ProfileComposer.compose(
+            subscription: Data(yaml.utf8),
+            profileID: "sub1",
+            settings: disabledSettings
+        )
+        #expect(disabledConfig == nilConfig)
+        let root = try document(disabledConfig)
+        #expect(root["interface-name"]?.string == "eth0")
+        #expect(root["dns"] == nil)
+        #expect(root["tun"]?["enable"]?.bool == false)
+        #expect(root["tun"]?["route-exclude-address"] == nil)
+        #expect(!disabledConfig.usesFakeIP)
+    }
+
+    @Test func tunMinimalSubscriptionFillsAllDefaultsAndSetsUsesFakeIP() throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(enabled: true)
+        )
+        let config = try ProfileComposer.compose(
+            subscription: Data("rules: []".utf8),
+            profileID: "sub1",
+            settings: tunSettings
+        )
+        let root = try document(config)
+        #expect(root["tun"]?["enable"]?.bool == true)
+        #expect(root["tun"]?["auto-route"]?.bool == true)
+        #expect(root["tun"]?["auto-detect-interface"]?.bool == true)
+        #expect(root["tun"]?["stack"]?.string == "gvisor")
+        #expect(root["tun"]?["dns-hijack"]?.sequence?.compactMap(\.string) == ["any:53", "tcp://any:53"])
+        #expect(root["tun"]?["route-exclude-address"] == nil)
+        #expect(root["interface-name"] == nil)
+        #expect(root["dns"]?["enable"]?.bool == true)
+        #expect(root["dns"]?["listen"]?.string == "127.0.0.1:0")
+        #expect(root["dns"]?["enhanced-mode"]?.string == "fake-ip")
+        #expect(root["dns"]?["fake-ip-range"]?.string == "198.18.0.1/16")
+        #expect(root["dns"]?["nameserver"]?.sequence?.compactMap(\.string) == ["223.5.5.5", "119.29.29.29"])
+        #expect(config.usesFakeIP)
+
+        let overriddenPaths = Set(config.overrides.map(\.keyPath))
+        for requiredPath in [
+            ["tun", "enable"],
+            ["tun", "auto-route"],
+            ["tun", "auto-detect-interface"],
+            ["tun", "stack"],
+            ["tun", "dns-hijack"],
+            ["dns", "enable"],
+            ["dns", "listen"],
+            ["dns", "enhanced-mode"],
+            ["dns", "fake-ip-range"],
+            ["dns", "nameserver"],
+        ] {
+            #expect(overriddenPaths.contains(requiredPath), "missing override for \(requiredPath)")
+        }
+    }
+
+    @Test func tunRespectsRedirHostWithoutInjectingFakeIPRange() throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(enabled: true)
+        )
+        let config = try ProfileComposer.compose(
+            subscription: Data("dns: {enhanced-mode: redir-host}".utf8),
+            profileID: "sub1",
+            settings: tunSettings
+        )
+        let root = try document(config)
+        #expect(root["dns"]?["enable"]?.bool == true)
+        #expect(root["dns"]?["enhanced-mode"]?.string == "redir-host")
+        #expect(root["dns"]?["fake-ip-range"] == nil)
+        #expect(!config.usesFakeIP)
+        #expect(!config.overrides.contains { $0.keyPath == ["dns", "enhanced-mode"] })
+        #expect(!config.overrides.contains { $0.keyPath == ["dns", "fake-ip-range"] })
+    }
+
+    @Test func tunMergesRouteExcludeAddressesDeterministicallyWithoutDuplicates() throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(
+                enabled: true,
+                routeExcludeAddresses: ["192.168.0.0/16", "10.0.0.0/8", "FD00::/8", "10.0.0.0/8", "172.16.0.0/12"]
+            )
+        )
+        let yaml = """
+            tun:
+              enable: true
+              stack: system
+              route-exclude-address: [192.168.0.0/16, fd00::/8]
+            """
+        let config = try ProfileComposer.compose(
+            subscription: Data(yaml.utf8),
+            profileID: "sub1",
+            settings: tunSettings
+        )
+        let root = try document(config)
+        #expect(
+            root["tun"]?["route-exclude-address"]?.sequence?.compactMap(\.string) == [
+                "192.168.0.0/16", "fd00::/8", "10.0.0.0/8", "172.16.0.0/12",
+            ]
+        )
+        #expect(
+            config.overrides.contains {
+                $0.keyPath == ["tun", "route-exclude-address"] && $0.reason == .tunBypassRoutes
+            }
+        )
+    }
+
+    @Test func tunStandbyComposesDefaultsAndSetsUsesFakeIP() throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(enabled: true, routeExcludeAddresses: ["10.0.0.0/8"])
+        )
+        let config = try ProfileComposer.standby(settings: tunSettings)
+        let root = try document(config)
+        #expect(root["tun"]?["enable"]?.bool == true)
+        #expect(root["tun"]?["route-exclude-address"]?.sequence?.compactMap(\.string) == ["10.0.0.0/8"])
+        #expect(root["dns"]?["enable"]?.bool == true)
+        #expect(config.usesFakeIP)
+    }
+
+    @Test func tunRespectsMergedStackWithoutOverwriting() throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(enabled: true)
+        )
+        let config = try ProfileComposer.compose(
+            subscription: Data("t: &t {stack: mixed}\ntun: {<<: *t, enable: false}".utf8),
+            profileID: "sub1",
+            settings: tunSettings
+        )
+        let root = try document(config)
+        #expect(root["tun"]?["enable"]?.bool == true)
+        #expect(root["tun"]?["stack"] == nil)
+        #expect(root["tun"]?["<<"]?["stack"]?.string == "mixed")
+        #expect(!config.overrides.contains { $0.keyPath == ["tun", "stack"] })
+    }
+
+    @Test func tunNormalizesCaseVariantKeysWithoutDuplicateBlocksOrOpenDNS() throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(enabled: true)
+        )
+        let yaml = """
+            Interface-Name: eth0
+            DNS:
+              Enable: false
+              Listen: 0.0.0.0:53
+              Enhanced-Mode: fake-ip
+            TUN:
+              Enable: false
+              Stack: system
+            """
+        let config = try ProfileComposer.compose(
+            subscription: Data(yaml.utf8),
+            profileID: "sub1",
+            settings: tunSettings
+        )
+        let root = try document(config)
+        let rootKeys = root.mapping?.keys.compactMap(\.string) ?? []
+        #expect(rootKeys.filter { $0.lowercased() == "dns" } == ["dns"])
+        #expect(rootKeys.filter { $0.lowercased() == "tun" } == ["tun"])
+        #expect(rootKeys.filter { $0.lowercased() == "interface-name" } == ["interface-name"])
+
+        let dnsKeys = root["dns"]?.mapping?.keys.compactMap(\.string) ?? []
+        #expect(dnsKeys.filter { $0.lowercased() == "enable" } == ["enable"])
+        #expect(dnsKeys.filter { $0.lowercased() == "listen" } == ["listen"])
+        #expect(root["dns"]?["enable"]?.bool == true)
+        #expect(root["dns"]?["listen"]?.string == "127.0.0.1:0")
+        #expect(root["tun"]?["enable"]?.bool == true)
+        #expect(root["interface-name"]?.string == "")
+        #expect(config.usesFakeIP)
+
+        #expect(config.overrides.contains(changed(["dns", "listen"], "0.0.0.0:53", "127.0.0.1:0", .noDNSServer)))
+        #expect(config.overrides.contains(changed(["dns", "enable"], "false", "true", .tunDefaults)))
+        #expect(config.overrides.contains(changed(["tun", "enable"], "false", "true", .tunOn)))
+        #expect(config.overrides.contains(changed(["interface-name"], "eth0", "", .tunOn)))
+    }
+
+    @Test func tunOffAlsoHardensCaseVariantDNSListenAndTUNEnable() throws {
+        let yaml = """
+            DNS:
+              Enable: true
+              Listen: 0.0.0.0:53
+              Enhanced-Mode: FAKE-IP
+            TUN:
+              Enable: true
+            """
+        let config = try compose(yaml)
+        let root = try document(config)
+        let rootKeys = root.mapping?.keys.compactMap(\.string) ?? []
+        #expect(rootKeys.filter { $0.lowercased() == "dns" } == ["dns"])
+        #expect(rootKeys.filter { $0.lowercased() == "tun" } == ["tun"])
+        #expect(root["dns"]?["listen"]?.string == "127.0.0.1:0")
+        #expect(root["tun"]?["enable"]?.bool == false)
+        #expect(config.usesFakeIP)
+        #expect(config.overrides.contains(changed(["dns", "listen"], "0.0.0.0:53", "127.0.0.1:0", .noDNSServer)))
+        #expect(config.overrides.contains(changed(["tun", "enable"], "true", "false", .tunOff)))
+    }
+
+    @Test func tunRecordsOverrideWhenReplacingNonMappingDNSAndTUN() throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(enabled: true)
+        )
+        let config = try ProfileComposer.compose(
+            subscription: Data("dns: null\ntun: false\n".utf8),
+            profileID: "sub1",
+            settings: tunSettings
+        )
+        let root = try document(config)
+        #expect(root["dns"]?["enable"]?.bool == true)
+        #expect(root["tun"]?["enable"]?.bool == true)
+        #expect(config.overrides.contains(changed(["dns"], "null", "{}", .tunDefaults)))
+        #expect(config.overrides.contains(changed(["tun"], "false", "{}", .tunOn)))
+    }
+
+    @Test func tunFillsEmptyDNSHijackAndEmptyFakeIPRangeAndPreservesScalarRouteExclude() throws {
+        let tunSettings = ComposerSettings(
+            mixedPort: 7899,
+            controllerPort: 9091,
+            mode: .rule,
+            tun: TUNSettings(enabled: true, routeExcludeAddresses: ["192.168.0.0/16"])
+        )
+        let yaml = """
+            dns:
+              enhanced-mode: fake-ip
+              fake-ip-range: []
+            tun:
+              dns-hijack: []
+              route-exclude-address: 10.0.0.0/8
+            """
+        let config = try ProfileComposer.compose(
+            subscription: Data(yaml.utf8),
+            profileID: "sub1",
+            settings: tunSettings
+        )
+        let root = try document(config)
+        #expect(root["dns"]?["fake-ip-range"]?.string == "198.18.0.1/16")
+        #expect(root["tun"]?["dns-hijack"]?.sequence?.compactMap(\.string) == ["any:53", "tcp://any:53"])
+        #expect(
+            root["tun"]?["route-exclude-address"]?.sequence?.compactMap(\.string)
+                == ["10.0.0.0/8", "192.168.0.0/16"]
+        )
+        #expect(config.overrides.contains(changed(["dns", "fake-ip-range"], "[]", "198.18.0.1/16", .tunDefaults)))
+        #expect(
+            config.overrides.contains(
+                changed(["tun", "dns-hijack"], "[]", "['any:53', 'tcp://any:53']", .tunDefaults)
+            )
+        )
+    }
 }
+
+struct TUNComposeCase: CustomTestStringConvertible, Sendable {
+    let name: String
+    let yaml: String
+    let tun: TUNSettings
+    let keyPath: [String]
+    let expected: String?
+    let override: Override?
+
+    var testDescription: String { name }
+
+    init(
+        _ name: String,
+        _ yaml: String,
+        tun: TUNSettings = TUNSettings(enabled: true),
+        _ keyPath: [String],
+        _ expected: String?,
+        _ override: Override?
+    ) {
+        self.name = name
+        self.yaml = yaml
+        self.tun = tun
+        self.keyPath = keyPath
+        self.expected = expected
+        self.override = override
+    }
+}
+
+private let tunComposeCases: [TUNComposeCase] = [
+    TUNComposeCase(
+        "tun.enable turns on when absent", "rules: []", ["tun", "enable"], "true",
+        changed(["tun", "enable"], nil, "true", .tunOn)),
+    TUNComposeCase(
+        "tun.enable turns on when false", "tun: {enable: false}", ["tun", "enable"], "true",
+        changed(["tun", "enable"], "false", "true", .tunOn)),
+    TUNComposeCase(
+        "tun.enable already true is no override", "tun: {enable: true}", ["tun", "enable"], "true", nil),
+    TUNComposeCase(
+        "tun.auto-route turns on", "tun: {auto-route: false}", ["tun", "auto-route"], "true",
+        changed(["tun", "auto-route"], "false", "true", .tunOn)),
+    TUNComposeCase(
+        "tun.auto-detect-interface turns on", "tun: {auto-detect-interface: false}",
+        ["tun", "auto-detect-interface"], "true",
+        changed(["tun", "auto-detect-interface"], "false", "true", .tunOn)),
+    TUNComposeCase(
+        "tun.stack defaults to gvisor when absent", "rules: []", ["tun", "stack"], "gvisor",
+        changed(["tun", "stack"], nil, "gvisor", .tunDefaults)),
+    TUNComposeCase(
+        "tun.stack respects subscription value", "tun: {stack: system}", ["tun", "stack"], "system", nil),
+    TUNComposeCase(
+        "tun.dns-hijack fills defaults when absent", "rules: []", ["tun", "dns-hijack"],
+        "['any:53', 'tcp://any:53']",
+        changed(["tun", "dns-hijack"], nil, "['any:53', 'tcp://any:53']", .tunDefaults)),
+    TUNComposeCase(
+        "tun.dns-hijack respects subscription value",
+        "tun: {dns-hijack: ['8.8.8.8:53']}", ["tun", "dns-hijack"], "['8.8.8.8:53']", nil),
+    TUNComposeCase(
+        "foreign interface-name is cleared when TUN is on",
+        "interface-name: eth0", ["interface-name"], "''",
+        changed(["interface-name"], "eth0", "", .tunOn)),
+    TUNComposeCase(
+        "empty interface-name is no override when TUN is on",
+        "interface-name: ''", ["interface-name"], "''", nil),
+    TUNComposeCase(
+        "absent interface-name stays absent when TUN is on",
+        "rules: []", ["interface-name"], nil, nil),
+    TUNComposeCase(
+        "dns.enable turns on when false", "dns: {enable: false}", ["dns", "enable"], "true",
+        changed(["dns", "enable"], "false", "true", .tunDefaults)),
+    TUNComposeCase(
+        "dns.enable already true is no override", "dns: {enable: true}", ["dns", "enable"], "true", nil),
+    TUNComposeCase(
+        "dns.listen stays disabled for host port 53", "dns: {enable: true, listen: 0.0.0.0:53}",
+        ["dns", "listen"], "127.0.0.1:0",
+        changed(["dns", "listen"], "0.0.0.0:53", "127.0.0.1:0", .noDNSServer)),
+    TUNComposeCase(
+        "dns.enhanced-mode defaults to fake-ip when absent", "rules: []",
+        ["dns", "enhanced-mode"], "fake-ip",
+        changed(["dns", "enhanced-mode"], nil, "fake-ip", .tunDefaults)),
+    TUNComposeCase(
+        "dns.enhanced-mode respects redir-host", "dns: {enhanced-mode: redir-host}",
+        ["dns", "enhanced-mode"], "redir-host", nil),
+    TUNComposeCase(
+        "dns.fake-ip-range defaults when fake-ip is active", "dns: {enhanced-mode: fake-ip}",
+        ["dns", "fake-ip-range"], "198.18.0.1/16",
+        changed(["dns", "fake-ip-range"], nil, "198.18.0.1/16", .tunDefaults)),
+    TUNComposeCase(
+        "dns.fake-ip-range respects custom subscription range",
+        "dns: {enhanced-mode: fake-ip, fake-ip-range: 198.19.0.1/16}",
+        ["dns", "fake-ip-range"], "198.19.0.1/16", nil),
+    TUNComposeCase(
+        "dns.fake-ip-range is not added under redir-host",
+        "dns: {enhanced-mode: redir-host}",
+        ["dns", "fake-ip-range"], nil, nil),
+    TUNComposeCase(
+        "dns.nameserver fills defaults when absent", "rules: []",
+        ["dns", "nameserver"], "[223.5.5.5, 119.29.29.29]",
+        changed(["dns", "nameserver"], nil, "[223.5.5.5, 119.29.29.29]", .tunDefaults)),
+    TUNComposeCase(
+        "dns.nameserver fills defaults when empty", "dns: {nameserver: []}",
+        ["dns", "nameserver"], "[223.5.5.5, 119.29.29.29]",
+        changed(["dns", "nameserver"], "[]", "[223.5.5.5, 119.29.29.29]", .tunDefaults)),
+    TUNComposeCase(
+        "dns.nameserver respects subscription resolvers",
+        "dns: {nameserver: [https://doh.pub/dns-query]}",
+        ["dns", "nameserver"], "[https://doh.pub/dns-query]", nil),
+    TUNComposeCase(
+        "empty routeExcludeAddresses leaves existing bypass routes untouched",
+        "tun: {route-exclude-address: [10.0.0.0/8]}",
+        tun: TUNSettings(enabled: true, routeExcludeAddresses: []),
+        ["tun", "route-exclude-address"], "[10.0.0.0/8]", nil),
+    TUNComposeCase(
+        "already-present routeExcludeAddresses causes no override",
+        "tun: {route-exclude-address: [10.0.0.0/8, fd00::/8]}",
+        tun: TUNSettings(enabled: true, routeExcludeAddresses: ["10.0.0.0/8", "FD00::/8"]),
+        ["tun", "route-exclude-address"], "[10.0.0.0/8, fd00::/8]", nil),
+    TUNComposeCase(
+        "non-mapping tun is replaced with a mapping",
+        "tun: null",
+        ["tun", "enable"], "true",
+        changed(["tun", "enable"], nil, "true", .tunOn)),
+]
 
 /// A made-up subscription in the shape airports publish: no real servers or credentials.
 let realisticSubscription = """

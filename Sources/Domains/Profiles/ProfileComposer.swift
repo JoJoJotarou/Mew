@@ -74,14 +74,86 @@ private struct Composition {
             try write("geo-auto-update", "true", .defaultGeoUpdate)
             if root["geo-update-interval"] == nil { try write("geo-update-interval", 168, .defaultGeoUpdate) }
         }
-        if root["dns"]?.mapping != nil {
-            try write("listen", in: "dns", "127.0.0.1:0", .noDNSServer)
-        }
-        // The rest of the subscription's TUN keys, such as route-exclude-address, pass through.
-        if root["tun"]?.mapping != nil {
-            try write("enable", in: "tun", "false", .tunOff)
+        if let tunSettings = settings.tun, tunSettings.enabled {
+            try applyTUN(tunSettings)
         } else {
-            try write("tun", .flow(["enable": "false"]), .tunOff)
+            if let existingDNS = Self.mergedCaseInsensitive("dns", in: root), existingDNS.mapping != nil {
+                try ensureMapping("dns", reason: .noDNSServer)
+                try writeCaseInsensitive("listen", in: "dns", "127.0.0.1:0", .noDNSServer)
+            }
+            // The rest of the subscription's TUN keys, such as route-exclude-address, pass through.
+            if let existingTUN = Self.mergedCaseInsensitive("tun", in: root), existingTUN.mapping != nil {
+                try ensureMapping("tun", reason: .tunOff)
+                try writeCaseInsensitive("enable", in: "tun", "false", .tunOff)
+            } else {
+                try writeCaseInsensitive("tun", .flow(["enable": "false"]), .tunOff)
+            }
+        }
+    }
+
+    private mutating func applyTUN(_ tunSettings: TUNSettings) throws(ProfileComposerError) {
+        if let interfaceName = Self.mergedCaseInsensitive("interface-name", in: root),
+            !Self.isNullScalar(interfaceName),
+            !(interfaceName.string?.isEmpty ?? false)
+        {
+            try writeCaseInsensitive("interface-name", .empty, .tunOn)
+        }
+
+        // DNS defaults required for TUN: respect subscription choices, fill only what is missing.
+        try ensureMapping("dns", reason: .tunDefaults)
+        if let dns = root["dns"], Self.boolValue(Self.mergedCaseInsensitive("enable", in: dns)) != true {
+            try writeCaseInsensitive("enable", in: "dns", "true", .tunDefaults)
+        }
+        try writeCaseInsensitive("listen", in: "dns", "127.0.0.1:0", .noDNSServer)
+        if let dns = root["dns"], Self.isUnsetStringScalar(Self.mergedCaseInsensitive("enhanced-mode", in: dns)) {
+            try writeCaseInsensitive("enhanced-mode", in: "dns", "fake-ip", .tunDefaults)
+        }
+        if let dns = root["dns"] {
+            let effectiveMode = Self.mergedCaseInsensitive("enhanced-mode", in: dns)?.string?.lowercased()
+            if effectiveMode == "fake-ip",
+                Self.isUnsetStringScalar(Self.mergedCaseInsensitive("fake-ip-range", in: dns))
+            {
+                try writeCaseInsensitive("fake-ip-range", in: "dns", "198.18.0.1/16", .tunDefaults)
+            }
+            if Self.isEmptyStringSequence(Self.mergedCaseInsensitive("nameserver", in: dns)) {
+                try writeCaseInsensitive(
+                    "nameserver", in: "dns", .flowSequence(["223.5.5.5", "119.29.29.29"]), .tunDefaults
+                )
+            }
+        }
+
+        // Kernel-managed TUN keys: mihomo owns utun creation and routing; Mew never builds route tables.
+        try ensureMapping("tun", reason: .tunOn)
+        try writeCaseInsensitive("enable", in: "tun", "true", .tunOn)
+        if let tun = root["tun"], Self.isUnsetStringScalar(Self.mergedCaseInsensitive("stack", in: tun)) {
+            try writeCaseInsensitive("stack", in: "tun", "gvisor", .tunDefaults)
+        }
+        try writeCaseInsensitive("auto-route", in: "tun", "true", .tunOn)
+        try writeCaseInsensitive("auto-detect-interface", in: "tun", "true", .tunOn)
+        if let tun = root["tun"], Self.isEmptyStringSequence(Self.mergedCaseInsensitive("dns-hijack", in: tun)) {
+            try writeCaseInsensitive(
+                "dns-hijack", in: "tun", .flowSequence(["any:53", "tcp://any:53"]), .tunDefaults
+            )
+        }
+        if !tunSettings.routeExcludeAddresses.isEmpty, let tun = root["tun"] {
+            let existingNode = Self.mergedCaseInsensitive("route-exclude-address", in: tun)
+            let existingEntries = Self.extractStringList(existingNode)
+            var seen = Set(existingEntries.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+            var mergedEntries = existingEntries
+            var appendedAny = false
+            for candidate in tunSettings.routeExcludeAddresses {
+                let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                if seen.insert(trimmed.lowercased()).inserted {
+                    mergedEntries.append(trimmed)
+                    appendedAny = true
+                }
+            }
+            if appendedAny {
+                try writeCaseInsensitive(
+                    "route-exclude-address", in: "tun", .flowSequence(mergedEntries), .tunBypassRoutes
+                )
+            }
         }
     }
 
@@ -141,6 +213,71 @@ private struct Composition {
         mapping[key] = value
         root[parent] = mapping
         try record([parent, key], original, value, reason)
+    }
+
+    /// Ensures `canonicalKey` exists in `root` as a mapping. Any case-variant mapping (e.g. `DNS:`)
+    /// is canonicalized in place so lowercase writes never leave a conflicting twin key behind.
+    /// Non-mapping values (e.g. `tun: false` or `dns: null`) are replaced and recorded as an override.
+    private mutating func ensureMapping(
+        _ canonicalKey: String, reason: OverrideReason
+    ) throws(ProfileComposerError) {
+        if let existing = Self.mergedCaseInsensitive(canonicalKey, in: root) {
+            if existing.mapping != nil {
+                Self.setCaseInsensitiveKey(canonicalKey, to: existing, in: &root)
+            } else {
+                let emptyMapping = Node([(Node, Node)]())
+                Self.setCaseInsensitiveKey(canonicalKey, to: emptyMapping, in: &root)
+                try record([canonicalKey], existing, emptyMapping, reason)
+            }
+        } else {
+            root[canonicalKey] = Node([(Node, Node)]())
+        }
+    }
+
+    private mutating func writeCaseInsensitive(
+        _ canonicalKey: String, _ value: Node, _ reason: OverrideReason
+    ) throws(ProfileComposerError) {
+        let original = Self.mergedCaseInsensitive(canonicalKey, in: root)
+        Self.setCaseInsensitiveKey(canonicalKey, to: value, in: &root)
+        try record([canonicalKey], original, value, reason)
+    }
+
+    private mutating func writeCaseInsensitive(
+        _ canonicalKey: String, in parent: String, _ value: Node, _ reason: OverrideReason
+    ) throws(ProfileComposerError) {
+        guard var mapping = root[parent] else { return }
+        let original = Self.mergedCaseInsensitive(canonicalKey, in: mapping)
+        Self.setCaseInsensitiveKey(canonicalKey, to: value, in: &mapping)
+        root[parent] = mapping
+        try record([parent, canonicalKey], original, value, reason)
+    }
+
+    /// Replaces any direct key matching `canonicalKey` case-insensitively in place (collapsing
+    /// any case-variant duplicates), or appends `(canonicalKey, value)` if absent.
+    private static func setCaseInsensitiveKey(
+        _ canonicalKey: String, to value: Node, in mappingNode: inout Node
+    ) {
+        guard let mapping = mappingNode.mapping else { return }
+        let target = canonicalKey.lowercased()
+        var updated: [(Node, Node)] = []
+        var replaced = false
+        for pair in mapping {
+            if !SubscriptionDocument.isMergeKey(pair.key),
+                let name = pair.key.string,
+                name.lowercased() == target
+            {
+                if !replaced {
+                    updated.append((Node(canonicalKey), value))
+                    replaced = true
+                }
+            } else {
+                updated.append(pair)
+            }
+        }
+        if !replaced {
+            updated.append((Node(canonicalKey), value))
+        }
+        mappingNode = Node(updated, mapping.tag, mapping.style)
     }
 
     private mutating func record(
@@ -219,6 +356,45 @@ private struct Composition {
         }
     }
 
+    private static func isUnsetStringScalar(_ node: Node?) -> Bool {
+        guard let node else { return true }
+        if isNullScalar(node) { return true }
+        guard let string = node.string else { return true }
+        return string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static func isEmptyStringSequence(_ node: Node?) -> Bool {
+        guard let node, !isNullScalar(node) else { return true }
+        guard let sequence = node.sequence else { return true }
+        return !sequence.contains { item in
+            guard let text = item.string else { return false }
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    private static func extractStringList(_ node: Node?) -> [String] {
+        guard let node, !isNullScalar(node) else { return [] }
+        if let sequence = node.sequence {
+            return sequence.compactMap { item -> String? in
+                guard let text = item.string else { return nil }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            }
+        }
+        if let scalar = node.string {
+            let trimmed = scalar.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? [] : [trimmed]
+        }
+        return []
+    }
+
+    private static func isNullScalar(_ node: Node?) -> Bool {
+        guard let node else { return false }
+        if Tag.Name(rawValue: node.tag.rawValue) == .null { return true }
+        guard case .scalar(let scalar) = node, scalar.style == .plain || scalar.style == .any else { return false }
+        return scalar.string.isEmpty || scalar.string == "~" || scalar.string.lowercased() == "null"
+    }
+
     private static func digest(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
@@ -231,5 +407,10 @@ extension Node {
     /// A mapping Mew writes, on one line so it reads the same in the YAML and in an override.
     fileprivate static func flow(_ pairs: KeyValuePairs<String, Node>) -> Node {
         Node(pairs.map { (Node($0.key), $0.value) }, .implicit, .flow)
+    }
+
+    /// A sequence Mew writes, on one line so it reads the same in the YAML and in an override.
+    fileprivate static func flowSequence(_ values: [String]) -> Node {
+        Node(values.map { Node($0) }, .implicit, .flow)
     }
 }
