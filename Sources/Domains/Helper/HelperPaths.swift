@@ -27,6 +27,31 @@ public enum HelperPaths {
         isDirectory: false
     )
 
+    /// Parameterized filesystem layout for the network helper so tests can isolate all writes
+    /// inside a temporary directory and never touch `/Library/Application Support/`.
+    public struct Layout: Sendable, Equatable {
+        public let rootDirectory: URL
+        public let runtimeDirectory: URL
+        public let stateDirectory: URL
+        public let logsDirectory: URL
+        public let corePIDFileURL: URL
+        public let forwardingMarkerURL: URL
+        public let systemProxyJournalURL: URL
+
+        public init(baseDirectory: URL = HelperPaths.rootDirectory) {
+            self.rootDirectory = baseDirectory
+            self.runtimeDirectory = baseDirectory.appendingPathComponent("runtime", isDirectory: true)
+            self.stateDirectory = baseDirectory.appendingPathComponent("state", isDirectory: true)
+            self.logsDirectory = baseDirectory.appendingPathComponent("logs", isDirectory: true)
+            self.corePIDFileURL = self.runtimeDirectory.appendingPathComponent("core.pid", isDirectory: false)
+            self.forwardingMarkerURL = self.stateDirectory.appendingPathComponent("core.forwarding", isDirectory: false)
+            self.systemProxyJournalURL = self.stateDirectory.appendingPathComponent(
+                "system-proxy-journal.json",
+                isDirectory: false
+            )
+        }
+    }
+
     /// Validates that `candidatePath` is an absolute path contained within `rootPath`,
     /// rejecting empty paths, NUL bytes, `..` traversal components, prefix confusion, and symlink escapes.
     ///
