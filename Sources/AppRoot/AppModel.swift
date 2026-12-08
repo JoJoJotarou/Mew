@@ -1,3 +1,4 @@
+import AppKit
 import MenuBarFeature
 import Mihomo
 import OSLog
@@ -27,7 +28,10 @@ public final class AppModel {
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
     @ObservationIgnored private weak var attachedClientObject: AnyObject?
 
-    public init(services: AppServices) {
+    public init(
+        services: AppServices,
+        clipboardText: @escaping @MainActor () -> String? = { NSPasteboard.general.string(forType: .string) }
+    ) {
         let core = CoreController(process: services.coreProcess)
         let session = CoreSession(clock: services.platform.clock)
         let callbacks = CallbackBox()
@@ -41,12 +45,13 @@ public final class AppModel {
             onRestartCore: { callbacks.reload?() },
             onOpenLogsFolder: services.openLogsFolder
         )
-        self.subscriptions = SubscriptionsModel(
+        let subscriptionsModel = SubscriptionsModel(
             store: services.subscriptionStore,
             updater: services.subscriptionUpdater,
             preferences: services.platform.preferences,
             onActiveSubscriptionDidChange: { callbacks.reload?() }
         )
+        self.subscriptions = subscriptionsModel
         let preferences = services.platform.preferences
         core.onRunningModeChanged = { mode in
             preferences[.outboundMode] = mode.rawValue
@@ -58,8 +63,47 @@ public final class AppModel {
             outboundMode: {
                 Self.savedOutboundMode(from: preferences)
             },
+            subscriptions: { [weak subscriptionsModel] in
+                guard let subscriptionsModel else { return [] }
+                if case .loaded(let list) = subscriptionsModel.state { return list }
+                return []
+            },
+            subscriptionsLoadError: { [weak subscriptionsModel] in
+                subscriptionsModel?.loadErrorMessage
+            },
+            activeSubscriptionID: { [weak subscriptionsModel] in
+                guard let subscriptionsModel else { return nil }
+                let id = subscriptionsModel.activeSubscriptionID
+                return id.isEmpty ? nil : id
+            },
+            updatingSubscriptionIDs: { [weak subscriptionsModel] in
+                subscriptionsModel?.updatingIDs ?? []
+            },
+            isUpdatingAllSubscriptions: { [weak subscriptionsModel] in
+                subscriptionsModel?.isUpdatingAll ?? false
+            },
+            now: services.platform.now,
+            clipboardText: clipboardText,
             onSelectMode: { mode in
                 await callbacks.selectMode?(mode)
+            },
+            onSelectSubscription: { [weak subscriptionsModel] id in
+                subscriptionsModel?.selectActive(id: id)
+            },
+            onUpdateSubscription: { [weak subscriptionsModel] id in
+                await subscriptionsModel?.update(id: id)
+            },
+            onUpdateAllSubscriptions: { [weak subscriptionsModel] in
+                await subscriptionsModel?.updateAll()
+            },
+            onImportSubscriptionFromClipboard: { [weak subscriptionsModel] rawText in
+                guard let subscriptionsModel else { return nil }
+                switch subscriptionsModel.importFromClipboard(rawText) {
+                case .valid(let url):
+                    return await subscriptionsModel.add(urlString: url.absoluteString, name: "")
+                case .invalid(let message):
+                    return message
+                }
             }
         )
         callbacks.reload = { [weak self] in
@@ -86,6 +130,7 @@ public final class AppModel {
         hasStarted = true
         services.platform.appearance.apply(services.platform.preferences[.appearance])
         services.platform.updater.start()
+        subscriptions.load()
         scheduleCoreReload()
     }
 

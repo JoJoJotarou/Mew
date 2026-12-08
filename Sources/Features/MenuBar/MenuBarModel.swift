@@ -42,16 +42,28 @@ public enum Flyout: Equatable, Hashable, Sendable {
 /// Stable identifiers for keyboard-navigable rows in the main panel and flyouts.
 public enum PanelRowID {
     public static let subscriptions = "main.subscriptions"
+    public static let subscriptionEmptyImport = "main.subscriptions.importClipboard"
     public static let groups = "main.groups"
     public static let core = "main.core"
     public static let settings = "main.settings"
     public static let quit = "main.quit"
 
-    public static let subscriptionActive = "flyout.subscriptions.active"
+    private static let subscriptionItemPrefix = "flyout.subscriptions.item."
+    public static let subscriptionUpdateAll = "flyout.subscriptions.updateAll"
+    public static let subscriptionImportClipboard = "flyout.subscriptions.importClipboard"
     public static let subscriptionManage = "flyout.subscriptions.manage"
 
     public static let groupPrefix = "flyout.groups.group."
     public static let nodePrefix = "flyout.groups.node."
+
+    public static func subscriptionItem(_ id: String) -> String {
+        "\(subscriptionItemPrefix)\(id)"
+    }
+
+    public static func subscriptionID(fromItemRowID rowID: String) -> String? {
+        guard rowID.hasPrefix(subscriptionItemPrefix) else { return nil }
+        return String(rowID.dropFirst(subscriptionItemPrefix.count))
+    }
 
     public static let coreCloseConnections = "flyout.core.closeConnections"
     public static let coreRestart = "flyout.core.restart"
@@ -62,7 +74,8 @@ public enum PanelRowID {
 }
 
 /// Coordinates the menu bar panel's open state, active flyout, keyboard navigation,
-/// proxy group/node interaction via `CoreSession`, and action callbacks backed by `CoreState`.
+/// proxy group/node interaction via `CoreSession`, and subscription actions backed by
+/// real `CoreState` and `Profiles.Subscription` state.
 @Observable
 public final class MenuBarModel {
     private struct RecordedLatency: Equatable {
@@ -81,6 +94,9 @@ public final class MenuBarModel {
                 if !staysOnSameGroup {
                     cancelRunningDelayTests()
                 }
+            }
+            if activeFlyout?.kind != .subscriptions {
+                clipboardImportError = nil
             }
             syncKeyboardFlyoutState(focusFirst: pendingKeyboardFocusFirst)
             pendingKeyboardFocusFirst = false
@@ -125,6 +141,24 @@ public final class MenuBarModel {
     /// Whether a Test All run is currently executing.
     public private(set) var isTestingAll = false
 
+    /// Subscription IDs with an update triggered from the menu bar currently in flight.
+    public private(set) var pendingUpdatingSubscriptionIDs: Set<String> = []
+
+    /// Whether an Update All triggered from the menu bar is currently in flight.
+    public private(set) var isPendingUpdateAllSubscriptions = false
+
+    /// Whether an Import from Clipboard triggered from the menu bar is currently in flight.
+    public private(set) var isImportingFromClipboard = false
+
+    /// Brief inline error shown when clipboard validation or import fails.
+    public private(set) var clipboardImportError: String?
+
+    /// Cached valid HTTPS URL read from clipboard when the panel opens (avoids polling
+    /// `NSPasteboard` on every arrow keystroke).
+    private var cachedClipboardSubscriptionURL: URL?
+
+    private var clockTick: UInt64 = 0
+
     @ObservationIgnored private let session: CoreSession?
     @ObservationIgnored private let preferences: (any PreferencesStore)?
     @ObservationIgnored private let coreStateProvider: @MainActor () -> CoreState
@@ -132,7 +166,18 @@ public final class MenuBarModel {
     @ObservationIgnored private let delayTestURL: String
     @ObservationIgnored private let delayTestTimeout: Duration
     @ObservationIgnored private let maxDelayTestConcurrency: Int
+    @ObservationIgnored private let subscriptionsProvider: @MainActor () -> [Subscription]
+    @ObservationIgnored private let subscriptionsLoadErrorProvider: @MainActor () -> String?
+    @ObservationIgnored private let activeSubscriptionIDProvider: @MainActor () -> String?
+    @ObservationIgnored private let updatingSubscriptionIDsProvider: @MainActor () -> Set<String>
+    @ObservationIgnored private let isUpdatingAllSubscriptionsProvider: @MainActor () -> Bool
+    @ObservationIgnored private let nowProvider: @MainActor () -> Date
+    @ObservationIgnored private let clipboardTextProvider: @MainActor () -> String?
     @ObservationIgnored public var onSelectMode: (@MainActor (ProxyMode) async -> Void)?
+    @ObservationIgnored public var onSelectSubscription: (@MainActor (String) -> Void)?
+    @ObservationIgnored public var onUpdateSubscription: (@MainActor (String) async -> Void)?
+    @ObservationIgnored public var onUpdateAllSubscriptions: (@MainActor () async -> Void)?
+    @ObservationIgnored public var onImportSubscriptionFromClipboard: (@MainActor (String?) async -> String?)?
     @ObservationIgnored public var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored public var onOpenSettings: (@MainActor () -> Void)?
     @ObservationIgnored public var onQuit: (@MainActor () -> Void)?
@@ -185,7 +230,18 @@ public final class MenuBarModel {
         delayTestURL: String = MenuBarModel.defaultDelayTestURL,
         delayTestTimeout: Duration = MenuBarModel.defaultDelayTestTimeout,
         maxDelayTestConcurrency: Int = MenuBarModel.defaultMaxDelayTestConcurrency,
+        subscriptions: @escaping @MainActor () -> [Subscription] = { [] },
+        subscriptionsLoadError: @escaping @MainActor () -> String? = { nil },
+        activeSubscriptionID: @escaping @MainActor () -> String? = { nil },
+        updatingSubscriptionIDs: @escaping @MainActor () -> Set<String> = { [] },
+        isUpdatingAllSubscriptions: @escaping @MainActor () -> Bool = { false },
+        now: @escaping @MainActor () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
+        clipboardText: @escaping @MainActor () -> String? = { nil },
         onSelectMode: (@MainActor (ProxyMode) async -> Void)? = nil,
+        onSelectSubscription: (@MainActor (String) -> Void)? = nil,
+        onUpdateSubscription: (@MainActor (String) async -> Void)? = nil,
+        onUpdateAllSubscriptions: (@MainActor () async -> Void)? = nil,
+        onImportSubscriptionFromClipboard: (@MainActor (String?) async -> String?)? = nil,
         onOpenMainWindow: (@MainActor () -> Void)? = nil,
         onOpenSettings: (@MainActor () -> Void)? = nil,
         onQuit: (@MainActor () -> Void)? = nil,
@@ -198,11 +254,23 @@ public final class MenuBarModel {
         self.delayTestURL = delayTestURL
         self.delayTestTimeout = delayTestTimeout
         self.maxDelayTestConcurrency = max(1, maxDelayTestConcurrency)
+        self.subscriptionsProvider = subscriptions
+        self.subscriptionsLoadErrorProvider = subscriptionsLoadError
+        self.activeSubscriptionIDProvider = activeSubscriptionID
+        self.updatingSubscriptionIDsProvider = updatingSubscriptionIDs
+        self.isUpdatingAllSubscriptionsProvider = isUpdatingAllSubscriptions
+        self.nowProvider = now
+        self.clipboardTextProvider = clipboardText
         self.onSelectMode = onSelectMode
+        self.onSelectSubscription = onSelectSubscription
+        self.onUpdateSubscription = onUpdateSubscription
+        self.onUpdateAllSubscriptions = onUpdateAllSubscriptions
+        self.onImportSubscriptionFromClipboard = onImportSubscriptionFromClipboard
         self.onOpenMainWindow = onOpenMainWindow
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
         self.onPanelOpenChange = onPanelOpenChange
+        self.cachedClipboardSubscriptionURL = SubscriptionFormatting.validateHTTPSURL(clipboardText())
         keyboard.setMainRows(currentMainPanelRows())
         if session != nil {
             observeSessionState()
@@ -229,6 +297,49 @@ public final class MenuBarModel {
         return preferredModeProvider()
     }
 
+    /// Current subscriptions list from the shared store.
+    public var subscriptions: [Subscription] {
+        subscriptionsProvider()
+    }
+
+    /// Store read error message when subscriptions could not be loaded (never collapsed to empty).
+    public var subscriptionsLoadError: String? {
+        subscriptionsLoadErrorProvider()
+    }
+
+    /// Currently active subscription ID, or nil when none is active.
+    public var activeSubscriptionID: String? {
+        guard let id = activeSubscriptionIDProvider(), !id.isEmpty else { return nil }
+        return id
+    }
+
+    /// Currently active subscription matching `activeSubscriptionID`, if present.
+    public var activeSubscription: Subscription? {
+        guard let activeID = activeSubscriptionID else { return nil }
+        return subscriptions.first { $0.id == activeID }
+    }
+
+    /// IDs of subscriptions currently updating (either from the shared model or triggered here).
+    public var updatingSubscriptionIDs: Set<String> {
+        updatingSubscriptionIDsProvider().union(pendingUpdatingSubscriptionIDs)
+    }
+
+    /// Whether an update-all operation is currently running.
+    public var isUpdatingAllSubscriptions: Bool {
+        isUpdatingAllSubscriptionsProvider() || isPendingUpdateAllSubscriptions
+    }
+
+    /// Current wall-clock time from the injected clock/provider.
+    public var now: Date {
+        _ = clockTick
+        return nowProvider()
+    }
+
+    /// Valid HTTPS URL cached from the clipboard when the panel opened, if any.
+    public var clipboardSubscriptionURL: URL? {
+        cachedClipboardSubscriptionURL
+    }
+
     /// Optimistically selects `mode` and forwards the request to `onSelectMode`, snapping
     /// back to the live core mode if the request fails or leaves the core unchanged.
     public func selectMode(_ mode: ProxyMode) {
@@ -248,6 +359,60 @@ public final class MenuBarModel {
                 }
             }
             await self?.onSelectMode?(mode)
+        }
+    }
+
+    /// Switches the active subscription immediately while keeping the flyout open.
+    public func selectSubscription(_ id: String) {
+        guard subscriptions.contains(where: { $0.id == id }) else { return }
+        onSelectSubscription?(id)
+    }
+
+    /// Triggers updating a single subscription while keeping the flyout open.
+    public func updateSubscription(_ id: String) {
+        guard !updatingSubscriptionIDs.contains(id) else { return }
+        pendingUpdatingSubscriptionIDs.insert(id)
+        Task { @MainActor [weak self] in
+            defer { self?.pendingUpdatingSubscriptionIDs.remove(id) }
+            await self?.onUpdateSubscription?(id)
+        }
+    }
+
+    /// Triggers updating all subscriptions while keeping the flyout open so spinners show progress.
+    public func updateAllSubscriptions() {
+        guard !isUpdatingAllSubscriptions, !subscriptions.isEmpty else { return }
+        isPendingUpdateAllSubscriptions = true
+        Task { @MainActor [weak self] in
+            await self?.onUpdateAllSubscriptions?()
+            guard let self else { return }
+            self.isPendingUpdateAllSubscriptions = false
+            self.syncKeyboardRowsIfOpen()
+        }
+    }
+
+    /// Reads the clipboard text via the injected closure and triggers immediate import.
+    public func importSubscriptionFromClipboard() {
+        guard !isImportingFromClipboard else { return }
+        clipboardImportError = nil
+        let rawText = clipboardTextProvider()
+        cachedClipboardSubscriptionURL = SubscriptionFormatting.validateHTTPSURL(rawText)
+        if let handler = onImportSubscriptionFromClipboard {
+            isImportingFromClipboard = true
+            Task { @MainActor [weak self] in
+                let error = await handler(rawText)
+                guard let self else { return }
+                self.isImportingFromClipboard = false
+                if let error {
+                    self.clipboardImportError = error
+                } else {
+                    self.syncKeyboardRowsIfOpen()
+                }
+            }
+        } else if cachedClipboardSubscriptionURL == nil {
+            clipboardImportError = String(
+                localized: "The clipboard does not contain a valid HTTPS URL.",
+                bundle: .module
+            )
         }
     }
 
@@ -614,7 +779,10 @@ public final class MenuBarModel {
 
     /// Called when the panel opens.
     public func panelDidOpen() {
+        clockTick &+= 1
         flyoutClosedByClick = nil
+        clipboardImportError = nil
+        cachedClipboardSubscriptionURL = SubscriptionFormatting.validateHTTPSURL(clipboardTextProvider())
         keyboard.setMainRows(currentMainPanelRows())
         if !isPanelOpen {
             isPanelOpen = true
@@ -627,6 +795,7 @@ public final class MenuBarModel {
     public func panelDidClose() {
         flyoutClosedByClick = nil
         cancelRunningDelayTests()
+        clipboardImportError = nil
         if activeFlyout != nil {
             activeFlyout = nil
         }
@@ -661,6 +830,7 @@ public final class MenuBarModel {
         defer { flyoutClosedByClick = nil }
         guard isPanelOpen else { return }
         guard flyoutClosedByClick?.kind != flyout.kind else { return }
+        clockTick &+= 1
         flyoutAnchorOffset = anchorOffset
         activeFlyout = activeFlyout?.kind == flyout.kind ? nil : flyout
     }
@@ -669,6 +839,7 @@ public final class MenuBarModel {
     public func openFlyout(_ flyout: Flyout, anchorOffset: CGFloat, focusFirst: Bool = false) {
         guard isPanelOpen else { return }
         defer { pendingKeyboardFocusFirst = false }
+        clockTick &+= 1
         flyoutClosedByClick = nil
         flyoutAnchorOffset = anchorOffset
         pendingKeyboardFocusFirst = focusFirst
@@ -762,6 +933,8 @@ public final class MenuBarModel {
     /// Computes the natural height of `flyout` capped to whole rows within `maxHeight`.
     public func flyoutContentHeight(for flyout: Flyout, cappedAt maxHeight: CGFloat) -> CGFloat {
         switch flyout {
+        case .subscriptions:
+            return SubscriptionsFlyoutLayout(subscriptionCount: subscriptions.count).height(cappedAt: maxHeight)
         case .groups(selectedGroup: nil):
             return ProxyFlyoutLayout.groups(count: proxyGroups.count).height(cappedAt: maxHeight)
         case .groups(selectedGroup: .some(let groupName)):
@@ -769,7 +942,7 @@ public final class MenuBarModel {
                 count: listedMembers(ofGroup: groupName).count,
                 showsSearch: showsSearch(inGroup: groupName)
             ).height(cappedAt: maxHeight)
-        case .subscriptions, .core:
+        case .core:
             return FlyoutShellLayout(rows: flyoutRows(for: flyout).count).height(cappedAt: maxHeight)
         }
     }
@@ -851,11 +1024,17 @@ public final class MenuBarModel {
 
         switch rowID {
         case PanelRowID.subscriptions:
-            if viaKeyboard {
+            if subscriptionsLoadError != nil || subscriptions.isEmpty {
+                requestOpenMainWindow()
+            } else if viaKeyboard {
                 openFlyout(.subscriptions, anchorOffset: rowAnchor(for: rowID), focusFirst: true)
             } else {
                 toggleFlyout(.subscriptions, anchorOffset: rowAnchor(for: rowID))
             }
+            return true
+        case PanelRowID.subscriptionEmptyImport:
+            guard !isImportingFromClipboard else { return false }
+            importSubscriptionFromClipboard()
             return true
         case PanelRowID.groups:
             guard isCoreRunning, outboundMode != .direct else { return false }
@@ -878,6 +1057,14 @@ public final class MenuBarModel {
         case PanelRowID.quit:
             requestQuit()
             return true
+        case PanelRowID.subscriptionUpdateAll:
+            guard !isUpdatingAllSubscriptions, !subscriptions.isEmpty else { return false }
+            updateAllSubscriptions()
+            return true
+        case PanelRowID.subscriptionImportClipboard:
+            guard !isImportingFromClipboard else { return false }
+            importSubscriptionFromClipboard()
+            return true
         case PanelRowID.subscriptionManage:
             requestOpenMainWindow()
             return true
@@ -892,24 +1079,39 @@ public final class MenuBarModel {
             requestOpenSettings()
             return true
         default:
+            if let id = PanelRowID.subscriptionID(fromItemRowID: rowID),
+                subscriptions.contains(where: { $0.id == id })
+            {
+                selectSubscription(id)
+                return true
+            }
             return false
         }
     }
 
     // MARK: Row definitions & keyboard sync
 
-    static let mainPanelRows: [NavigableRow] = [
-        NavigableRow(id: PanelRowID.subscriptions, opensFlyout: true),
-        NavigableRow(id: PanelRowID.groups, opensFlyout: true),
-        NavigableRow(id: PanelRowID.core, opensFlyout: true),
-        NavigableRow(id: PanelRowID.settings),
-        NavigableRow(id: PanelRowID.quit),
-    ]
+    var mainPanelRows: [NavigableRow] {
+        currentMainPanelRows()
+    }
 
     func currentMainPanelRows() -> [NavigableRow] {
-        var rows: [NavigableRow] = [
-            NavigableRow(id: PanelRowID.subscriptions, opensFlyout: true)
-        ]
+        var rows: [NavigableRow] = []
+        if subscriptionsLoadError != nil {
+            rows.append(NavigableRow(id: PanelRowID.subscriptions, opensFlyout: false))
+        } else if subscriptions.isEmpty {
+            rows.append(NavigableRow(id: PanelRowID.subscriptions, opensFlyout: false))
+            if clipboardSubscriptionURL != nil {
+                rows.append(
+                    NavigableRow(
+                        id: PanelRowID.subscriptionEmptyImport,
+                        isEnabled: !isImportingFromClipboard
+                    )
+                )
+            }
+        } else {
+            rows.append(NavigableRow(id: PanelRowID.subscriptions, opensFlyout: true))
+        }
         if outboundMode != .direct {
             rows.append(NavigableRow(id: PanelRowID.groups, isEnabled: isCoreRunning, opensFlyout: true))
         }
@@ -924,16 +1126,27 @@ public final class MenuBarModel {
     func flyoutRows(for flyout: Flyout) -> [NavigableRow] {
         switch flyout {
         case .subscriptions:
-            [
-                NavigableRow(id: PanelRowID.subscriptionActive, isEnabled: false),
+            let itemRows = subscriptions.map {
+                NavigableRow(id: PanelRowID.subscriptionItem($0.id))
+            }
+            let actionRows = [
+                NavigableRow(
+                    id: PanelRowID.subscriptionUpdateAll,
+                    isEnabled: !isUpdatingAllSubscriptions && !subscriptions.isEmpty
+                ),
+                NavigableRow(
+                    id: PanelRowID.subscriptionImportClipboard,
+                    isEnabled: !isImportingFromClipboard
+                ),
                 NavigableRow(id: PanelRowID.subscriptionManage),
             ]
+            return itemRows + actionRows
         case .groups(selectedGroup: nil):
-            proxyGroups.map { NavigableRow(id: PanelRowID.group($0.name), opensFlyout: true) }
+            return proxyGroups.map { NavigableRow(id: PanelRowID.group($0.name), opensFlyout: true) }
         case .groups(selectedGroup: .some(let groupName)):
-            listedMembers(ofGroup: groupName).map { NavigableRow(id: PanelRowID.node($0)) }
+            return listedMembers(ofGroup: groupName).map { NavigableRow(id: PanelRowID.node($0)) }
         case .core:
-            [
+            return [
                 NavigableRow(id: PanelRowID.coreCloseConnections, isEnabled: isCoreRunning),
                 NavigableRow(id: PanelRowID.coreRestart),
                 NavigableRow(id: PanelRowID.coreSettings),
@@ -949,6 +1162,7 @@ public final class MenuBarModel {
         }
         switch rowID {
         case PanelRowID.subscriptions:
+            guard subscriptionsLoadError == nil, !subscriptions.isEmpty else { return false }
             openFlyout(.subscriptions, anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
             return true
         case PanelRowID.groups:
@@ -961,6 +1175,11 @@ public final class MenuBarModel {
         default:
             return false
         }
+    }
+
+    private func syncKeyboardRowsIfOpen() {
+        guard isPanelOpen else { return }
+        syncKeyboardRows()
     }
 
     private func syncKeyboardRows() {

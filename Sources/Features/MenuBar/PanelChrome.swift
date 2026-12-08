@@ -98,12 +98,16 @@ struct Hairline: View {
 struct PanelRowButtonStyle: ButtonStyle {
     var isOpen = false
     var isFocused = false
+    var isHovered: Bool? = nil
+    var rowHeight: CGFloat = Metrics.rowHeight
 
     func makeBody(configuration: Configuration) -> some View {
         RowHighlight(
             isPressed: configuration.isPressed,
             isOpen: isOpen,
-            isFocused: isFocused
+            isFocused: isFocused,
+            externalHover: isHovered,
+            rowHeight: rowHeight
         ) {
             configuration.label
         }
@@ -114,20 +118,24 @@ private struct RowHighlight<Content: View>: View {
     let isPressed: Bool
     let isOpen: Bool
     let isFocused: Bool
+    let externalHover: Bool?
+    let rowHeight: CGFloat
     @ViewBuilder let content: Content
     @State private var isHovered = false
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let showHighlight = isEnabled && (isHovered || isPressed || isOpen || isFocused)
+        let hovered = externalHover ?? isHovered
+        let showHighlight = isEnabled && (hovered || isPressed || isOpen || isFocused)
         let fillColor: Color =
             (isPressed || isOpen)
             ? Color(nsColor: .secondarySystemFill)
             : Color(nsColor: .tertiarySystemFill)
 
-        content
+        let row =
+            content
             .padding(.horizontal, Metrics.gutter)
-            .frame(height: Metrics.rowHeight)
+            .frame(height: rowHeight)
             .contentShape(.rect)
             .background {
                 if showHighlight {
@@ -137,8 +145,13 @@ private struct RowHighlight<Content: View>: View {
                 }
             }
             .opacity(isEnabled ? 1 : 0.5)
-            .onHover { isHovered = $0 }
             .focusable(false)
+
+        if externalHover == nil {
+            row.onHover { isHovered = $0 }
+        } else {
+            row
+        }
     }
 }
 
@@ -146,12 +159,13 @@ private struct RowHighlight<Content: View>: View {
 struct RowIcon: View {
     let systemName: String
     var color: Color = .secondary
+    var columnWidth: CGFloat = Metrics.iconColumn
 
     var body: some View {
         Image(systemName: systemName)
             .font(Typography.row)
             .foregroundStyle(color)
-            .frame(width: Metrics.iconColumn, alignment: .center)
+            .frame(width: columnWidth, alignment: .center)
     }
 }
 

@@ -622,6 +622,118 @@ struct AppModelTests {
         #expect(model.menuBar.proxyGroups.isEmpty)
     }
 
+    @Test func startLoadsSubscriptionsIntoMenuBarWithoutOpeningMainWindow() async throws {
+        let sub = Subscription(id: "sub-a", name: "Tokyo", url: try #require(URL(string: "https://example.com/a")))
+        let yaml = Data("rules:\n  - MATCH,DIRECT\n".utf8)
+        let store = MockSubscriptionStore(subscriptions: [sub], texts: ["sub-a": yaml])
+        let preferences = MockPreferencesStore(values: ["activeSubscriptionID": "sub-a"])
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                subscriptionStore: store
+            )
+        )
+
+        #expect(model.menuBar.subscriptions.isEmpty)
+        model.start()
+
+        #expect(model.menuBar.subscriptions == [sub])
+        #expect(model.menuBar.activeSubscriptionID == "sub-a")
+
+        await waitUntil(model.core) { state in
+            if case .running = state { return true }
+            return false
+        }
+    }
+
+    @Test func menuBarSubscriptionActionsDriveSubscriptionsModelAndReloadCore() async throws {
+        let subA = Subscription(id: "sub-a", name: "Tokyo", url: try #require(URL(string: "https://example.com/a")))
+        let subB = Subscription(id: "sub-b", name: "Singapore", url: try #require(URL(string: "https://example.com/b")))
+        let yamlA = Data("proxies:\n  - name: TokyoNode\n    type: direct\nrules:\n  - MATCH,DIRECT\n".utf8)
+        let yamlB = Data("proxies:\n  - name: SingaporeNode\n    type: direct\nrules:\n  - MATCH,DIRECT\n".utf8)
+        let store = MockSubscriptionStore(subscriptions: [subA, subB], texts: ["sub-a": yamlA, "sub-b": yamlB])
+        let preferences = MockPreferencesStore(values: ["activeSubscriptionID": "sub-a"])
+        let process = MockCoreProcess()
+        let updatedDate = Date(timeIntervalSince1970: 1_850_000_000)
+        let updater = MockSubscriptionUpdater { sub in
+            var next = sub
+            next.lastUpdated = updatedDate
+            next.lastFailure = nil
+            next.consecutiveFailures = 0
+            return .success(next)
+        }
+        final class ClipboardBox {
+            var text: String? = "https://imported.example.com/sub"
+        }
+        let clipboard = ClipboardBox()
+
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                subscriptionStore: store,
+                subscriptionUpdater: updater,
+                coreProcess: process
+            ),
+            clipboardText: { clipboard.text }
+        )
+
+        model.start()
+        await waitUntil(model.core) { state in
+            if case .running(let info) = state {
+                return info.profile == .subscription(id: "sub-a", name: "Tokyo")
+            }
+            return false
+        }
+        #expect(process.startCalls.count == 1)
+
+        // 1. Selecting a subscription in MenuBarModel switches SubscriptionsModel & reloads core.
+        model.menuBar.selectSubscription("sub-b")
+        #expect(model.subscriptions.activeSubscriptionID == "sub-b")
+        await waitUntil(model.core) { state in
+            if case .running(let info) = state {
+                return info.profile == .subscription(id: "sub-b", name: "Singapore")
+            }
+            return false
+        }
+        #expect(process.startCalls.count == 2)
+        #expect(process.startCalls[1].configuration.contains("SingaporeNode"))
+
+        // 2. Updating active subscription via MenuBarModel updates store & reloads core.
+        model.menuBar.updateSubscription("sub-b")
+        while model.menuBar.updatingSubscriptionIDs.contains("sub-b") {
+            await Task.yield()
+        }
+        #expect(store.subscriptions.first(where: { $0.id == "sub-b" })?.lastUpdated == updatedDate)
+        await waitUntil(model.core) { _ in process.startCalls.count == 3 }
+
+        // 3. Updating all via MenuBarModel updates all subscriptions.
+        model.menuBar.updateAllSubscriptions()
+        while model.menuBar.isUpdatingAllSubscriptions {
+            await Task.yield()
+        }
+        #expect(store.subscriptions.allSatisfy { $0.lastUpdated == updatedDate })
+        await waitUntil(model.core) { _ in process.startCalls.count == 4 }
+
+        // 4. Importing from clipboard via MenuBarModel adds through SubscriptionsModel.
+        model.menuBar.importSubscriptionFromClipboard()
+        while model.menuBar.isImportingFromClipboard {
+            await Task.yield()
+        }
+        #expect(model.menuBar.clipboardImportError == nil)
+        #expect(model.menuBar.subscriptions.count == 3)
+        #expect(model.subscriptions.state == SubscriptionsModel.State.loaded(store.subscriptions))
+        #expect(store.subscriptions.last?.name == "imported.example.com")
+
+        // 5. Invalid clipboard URL surfaces error from SubscriptionsModel without mutating store.
+        clipboard.text = "http://not-https.example.com/sub"
+        model.menuBar.importSubscriptionFromClipboard()
+        while model.menuBar.isImportingFromClipboard {
+            await Task.yield()
+        }
+        #expect(model.menuBar.clipboardImportError != nil)
+        #expect(store.subscriptions.count == 3)
+    }
+
     private func waitUntil(
         _ controller: CoreController,
         matches predicate: (CoreState) -> Bool
