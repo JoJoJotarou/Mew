@@ -31,6 +31,15 @@ public struct SettingsView: View {
                         Image(systemName: "cpu")
                     }
                 }
+
+            AboutSettingsView()
+                .tabItem {
+                    Label {
+                        Text("About", bundle: .module)
+                    } icon: {
+                        Image(systemName: "info.circle")
+                    }
+                }
         }
     }
 }

@@ -103,6 +103,14 @@ struct SettingsViewRenderTests {
         try render(CoreSettingsView(model: model))
     }
 
+    @Test func about() throws {
+        try render(AboutSettingsView(version: "1.2.0 (345)"))
+    }
+
+    @Test func aboutDark() throws {
+        try render(AboutSettingsView(version: "1.2.0 (345)"), appearance: .darkAqua)
+    }
+
     private static let runningState = CoreState.running(
         CoreRunningInfo(
             profile: .subscription(id: "sub-1", name: "Airport"),

@@ -11,7 +11,7 @@ struct GeneralSettingsView: View {
     let version: String
     @Environment(\.openURL) private var openURL
 
-    init(model: SettingsModel, version: String = Self.bundleVersion) {
+    init(model: SettingsModel, version: String = LicenseCatalog.appVersion()) {
         self.model = model
         self.version = version
     }
@@ -105,13 +105,6 @@ struct GeneralSettingsView: View {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension")
         else { return }
         openURL(url)
-    }
-
-    private static var bundleVersion: String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        let version = info["CFBundleShortVersionString"] as? String ?? "unknown"
-        let build = info["CFBundleVersion"] as? String ?? "unknown"
-        return "\(version) (\(build))"
     }
 }
 
