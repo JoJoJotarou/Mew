@@ -1,8 +1,10 @@
 import AppKit
 import DesignSystem
+import KeyboardShortcuts
 import MenuBarFeature
 import OSLog
 import Observation
+import SettingsFeature
 import SwiftUI
 import os
 
@@ -22,6 +24,7 @@ public final class MenuBarController: NSObject {
         return view
     }()
     private let eventMonitors = OSAllocatedUnfairLock(uncheckedState: [Any]())
+    private let shortcutTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private var isObservingNotifications = false
     /// The panel's laid-out height excluding shadow insets.
     private var panelHeight: CGFloat = 0
@@ -36,6 +39,8 @@ public final class MenuBarController: NSObject {
     var quit: () -> Void = { NSApp.terminate(nil) }
     /// Runs a closed flyout's exit fade; headless tests settle immediately.
     var flyoutAnimator: FlyoutPresentation.Animator = FlyoutPresentation.panelMotion
+    /// Overrides status-item placement computation in headless tests.
+    var panelPlacement: (() -> PanelPlacement?)?
 
     private final class FlyoutWindow {
         let initialFlyout: Flyout
@@ -105,6 +110,7 @@ public final class MenuBarController: NSObject {
     }
 
     deinit {
+        cancelShortcutListener()
         removeEventMonitors()
         workspaceNotificationCenter.removeObserver(self)
         defaultNotificationCenter.removeObserver(self)
@@ -130,10 +136,12 @@ public final class MenuBarController: NSObject {
         button.setAccessibilityIdentifier("MewStatusItem")
         statusItem = item
         observeStatus()
+        installShortcutListener()
         Log.app.notice("status item installed")
     }
 
-    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+    /// Opens the panel when closed, or closes it when open.
+    func togglePanel() {
         if isOpen {
             closePanel()
         } else {
@@ -141,26 +149,75 @@ public final class MenuBarController: NSObject {
         }
     }
 
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        togglePanel()
+    }
+
+    var hasActiveShortcutListener: Bool {
+        shortcutTask.withLock { $0 != nil }
+    }
+
+    func installShortcutListener(
+        events: @escaping @Sendable () -> AsyncStream<Void> = {
+            AsyncStream { continuation in
+                let task = Task {
+                    for await _ in KeyboardShortcuts.events(.keyUp, for: .togglePanel) {
+                        continuation.yield(())
+                    }
+                    continuation.finish()
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+        }
+    ) {
+        cancelShortcutListener()
+        let stream = events()
+        let task = Task { [weak self] in
+            for await _ in stream {
+                guard !Task.isCancelled else { break }
+                self?.togglePanel()
+            }
+        }
+        shortcutTask.withLock { $0 = task }
+    }
+
+    nonisolated func cancelShortcutListener() {
+        let task = shortcutTask.withLock { task in
+            let current = task
+            task = nil
+            return current
+        }
+        task?.cancel()
+    }
+
     // MARK: Open & close
 
     func openPanel() {
+        guard let placement = panelPlacement?() ?? statusItemPlacement() else {
+            return
+        }
+        open(at: placement)
+        if showsWindows {
+            installEventMonitors()
+        }
+        statusItem?.button?.highlight(true)
+    }
+
+    private func statusItemPlacement() -> PanelPlacement? {
         guard let button = statusItem?.button, let buttonWindow = button.window else {
             Log.app.error("cannot open the panel: the status item has no window")
-            return
+            return nil
         }
         guard let screen = buttonWindow.screen ?? NSScreen.main else {
             Log.app.error("cannot open the panel: no screen")
-            return
+            return nil
         }
-        let placement = PanelPlacement(
+        return PanelPlacement(
             statusItemFrame: buttonWindow.convertToScreen(button.convert(button.bounds, to: nil)),
             visibleFrame: screen.visibleFrame,
             panelWidth: Metrics.panelWidth,
             shadowInsets: PanelMetrics.shadowInsets
         )
-        open(at: placement)
-        installEventMonitors()
-        button.highlight(true)
     }
 
     func open(at placement: PanelPlacement) {

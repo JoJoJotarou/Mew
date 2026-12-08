@@ -33,19 +33,23 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
         .package(url: "https://github.com/jpsim/Yams", exact: "6.3.0"),
+        .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", exact: "3.1.0"),
     ],
     targets: [
         .target(
             name: "AppRoot",
             dependencies: [
                 "SettingsFeature", "SubscriptionsFeature", "MenuBarFeature", "DesignSystem", "Platform", "Profiles",
-                "Runtime",
+                "Runtime", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
             swiftSettings: ui
         ),
         .target(
             name: "SettingsFeature",
-            dependencies: ["Platform", "Runtime", "Profiles", "DesignSystem"],
+            dependencies: [
+                "Platform", "Runtime", "Profiles", "DesignSystem",
+                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+            ],
             path: "Sources/Features/Settings",
             resources: [.process("Resources")],
             swiftSettings: ui
@@ -178,6 +182,7 @@ let package = Package(
                 "SubscriptionsFeature",
                 "MenuBarFeature",
                 "DesignSystem",
+                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
             path: "Tests/AppRootTests",
             swiftSettings: ui

@@ -1,6 +1,15 @@
 {
-  "originHash" : "f1de95c5da3f1a49afd733a58cde8bed42ee6d2a42c30aaafc1d9b0895503c1c",
+  "originHash" : "c04a6bf80dce98766ca4b94814882ad79247ad35dcf3a0714065f0e147a829a7",
   "pins" : [
+    {
+      "identity" : "keyboardshortcuts",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sindresorhus/KeyboardShortcuts",
+      "state" : {
+        "revision" : "772133d9dbe800fdac0473226822994c5c162c58",
+        "version" : "3.1.0"
+      }
+    },
     {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",
