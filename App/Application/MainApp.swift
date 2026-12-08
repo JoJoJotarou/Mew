@@ -66,6 +66,7 @@ private func makeServices() -> AppServices {
             appearance: LiveAppearanceService(),
             launchAtLogin: LiveLaunchAtLoginService(),
             notifications: LiveNotificationService(),
+            lifecycle: LiveSystemLifecycleMonitor(),
             clock: LiveClock(),
             now: LiveClock.currentDate,
             networkDetector: LiveNetworkInterfaceDetector()
