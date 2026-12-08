@@ -99,6 +99,16 @@
         }
       }
     },
+    "Check ports and logs in Settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在设置中检查端口与日志。"
+          }
+        }
+      }
+    },
     "Choose how traffic is routed: by rules, all through a proxy, or all direct." : {
       "localizations" : {
         "zh-Hans" : {
@@ -159,6 +169,46 @@
         }
       }
     },
+    "Core failed to start" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核启动失败"
+          }
+        }
+      }
+    },
+    "Core is starting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核正在启动"
+          }
+        }
+      }
+    },
+    "Core is stopped" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核已停止"
+          }
+        }
+      }
+    },
+    "Core stopped" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核已停止"
+          }
+        }
+      }
+    },
     "Default order" : {
       "localizations" : {
         "zh-Hans" : {
@@ -179,6 +229,16 @@
         }
       }
     },
+    "Download" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载"
+          }
+        }
+      }
+    },
     "Download the latest profiles for all subscriptions" : {
       "localizations" : {
         "zh-Hans" : {
@@ -195,6 +255,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "错误"
+          }
+        }
+      }
+    },
+    "Exit distribution" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出口分布"
           }
         }
       }
@@ -277,6 +347,26 @@
         }
       }
     },
+    "Guessed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推测"
+          }
+        }
+      }
+    },
+    "Guessed from node name" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按节点名推测"
+          }
+        }
+      }
+    },
     "HTTP error %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -307,6 +397,16 @@
         }
       }
     },
+    "Invalid port configuration" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端口配置无效"
+          }
+        }
+      }
+    },
     "Just now" : {
       "localizations" : {
         "zh-Hans" : {
@@ -327,6 +427,16 @@
         }
       }
     },
+    "Location not measured" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位置未实测"
+          }
+        }
+      }
+    },
     "Manage Subscriptions…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -343,6 +453,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有订阅"
+          }
+        }
+      }
+    },
+    "No active profile" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无启用配置"
           }
         }
       }
@@ -393,6 +513,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开主窗口"
+          }
+        }
+      }
+    },
+    "Open Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开设置"
           }
         }
       }
@@ -487,6 +617,26 @@
         }
       }
     },
+    "Port %@ is in use" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端口 %@ 已被占用"
+          }
+        }
+      }
+    },
+    "Profile failed to load" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置加载失败"
+          }
+        }
+      }
+    },
     "Proxy Groups" : {
       "localizations" : {
         "zh-Hans" : {
@@ -503,6 +653,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "退出 Mew"
+          }
+        }
+      }
+    },
+    "Quit the app using the port, or change it in Settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请退出占用该端口的应用，或在设置中更改端口。"
           }
         }
       }
@@ -607,6 +767,16 @@
         }
       }
     },
+    "Start or inspect the core in Settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在设置中启动或检查内核。"
+          }
+        }
+      }
+    },
     "Starting…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -628,6 +798,16 @@
       }
     },
     "Subscription" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅"
+          }
+        }
+      }
+    },
+    "Subscriptions" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -777,6 +957,16 @@
         }
       }
     },
+    "This Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机"
+          }
+        }
+      }
+    },
     "Timeout" : {
       "localizations" : {
         "zh-Hans" : {
@@ -787,12 +977,72 @@
         }
       }
     },
+    "Today" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今日"
+          }
+        }
+      }
+    },
+    "Today %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今日 %@"
+          }
+        }
+      }
+    },
+    "Today · %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今日 · %@"
+          }
+        }
+      }
+    },
+    "Traffic Chart" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "流量图表"
+          }
+        }
+      }
+    },
+    "Traffic goes direct" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "流量直连出站"
+          }
+        }
+      }
+    },
     "Unavailable" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "不可用"
+          }
+        }
+      }
+    },
+    "Unmeasured" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未实测"
           }
         }
       }
@@ -863,6 +1113,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新中…"
+          }
+        }
+      }
+    },
+    "Upload" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上传"
+          }
+        }
+      }
+    },
+    "Upload %@, download %@, today %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上传 %1$@，下载 %2$@，今日 %3$@"
           }
         }
       }

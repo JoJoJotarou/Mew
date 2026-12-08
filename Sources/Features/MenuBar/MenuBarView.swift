@@ -40,7 +40,7 @@ public struct MenuBarView: View {
 
     private var panelContent: some View {
         VStack(spacing: 0) {
-            statusHeader
+            HeroView(model: model)
             Hairline()
             ControlsSection(model: model)
             Hairline()
@@ -48,40 +48,6 @@ public struct MenuBarView: View {
             Hairline()
             bottomSection
         }
-    }
-
-    private var statusHeader: some View {
-        HStack(spacing: Metrics.columnSpacing) {
-            Circle()
-                .fill(statusDotColor)
-                .frame(width: Metrics.statusDot, height: Metrics.statusDot)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: Metrics.lineSpacing) {
-                statusLabel
-                    .font(Typography.heroStatus)
-                    .foregroundStyle(.primary)
-                if let profileLabel {
-                    profileLabel
-                        .font(Typography.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
-
-            Spacer(minLength: Metrics.columnSpacing)
-
-            PanelIconButton(
-                systemName: "macwindow",
-                label: Text("Open Main Window", bundle: .module),
-                tooltip: Text("Open Main Window", bundle: .module),
-                action: { model.requestOpenMainWindow() }
-            )
-        }
-        .padding(.horizontal, Metrics.gutter)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .contain)
     }
 
     private var navigationSection: some View {
@@ -176,41 +142,6 @@ public struct MenuBarView: View {
             }
         }
         .buttonStyle(PanelRowButtonStyle(isFocused: isFocused))
-    }
-
-    private var statusDotColor: Color {
-        switch model.coreState {
-        case .running:
-            Color(nsColor: Palette.good)
-        case .starting:
-            Color(nsColor: Palette.fair)
-        case .stopped, .failed:
-            Color(nsColor: Palette.critical)
-        }
-    }
-
-    private var statusLabel: Text {
-        switch model.coreState {
-        case .running:
-            Text("Running", bundle: .module)
-        case .starting:
-            Text("Starting…", bundle: .module)
-        case .stopped:
-            Text("Stopped", bundle: .module)
-        case .failed:
-            Text("Error", bundle: .module)
-        }
-    }
-
-    private var profileLabel: Text? {
-        switch model.activeProfileSummary {
-        case .standby:
-            Text("Standby", bundle: .module)
-        case .subscription(_, let name):
-            Text(verbatim: name)
-        case nil:
-            nil
-        }
     }
 }
 

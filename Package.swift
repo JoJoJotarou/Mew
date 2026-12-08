@@ -39,8 +39,8 @@ let package = Package(
         .target(
             name: "AppRoot",
             dependencies: [
-                "SettingsFeature", "SubscriptionsFeature", "MenuBarFeature", "DesignSystem", "Platform", "Profiles",
-                "Runtime", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+                "SettingsFeature", "SubscriptionsFeature", "MenuBarFeature", "DesignSystem", "Mihomo", "Platform",
+                "Profiles", "Runtime", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
             resources: [.process("Resources")],
             swiftSettings: ui

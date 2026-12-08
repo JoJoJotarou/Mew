@@ -9,3 +9,13 @@ public struct PreferenceKey<Value: PreferenceValue>: Sendable {
         self.defaultValue = defaultValue
     }
 }
+
+extension PreferenceKey where Value == String {
+    /// Selected Hero traffic chart style raw value (`HeroChartStyle.rawValue`, default `"curve"`).
+    public static var heroChartStyle: Self { Self("panel.chartStyle", default: "curve") }
+
+    #if DEBUG
+        /// Debug-only Hero "Today" layout raw value (`HeroTodayLayout.rawValue`, default `"sideBySide"`).
+        public static var heroLayout: Self { Self("panel.heroLayout", default: "sideBySide") }
+    #endif
+}
