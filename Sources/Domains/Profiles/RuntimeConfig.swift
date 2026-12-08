@@ -6,16 +6,34 @@ public enum ProxyMode: String, Sendable, CaseIterable {
     case rule, global, direct
 }
 
+/// TUN settings Mew composes into the runtime configuration when TUN is enabled.
+public struct TUNSettings: Sendable, Equatable {
+    public var enabled: Bool
+    public var routeExcludeAddresses: [String]
+
+    public init(enabled: Bool, routeExcludeAddresses: [String] = []) {
+        self.enabled = enabled
+        self.routeExcludeAddresses = routeExcludeAddresses
+    }
+}
+
 /// Mew's settings that the composer writes over every subscription.
 public struct ComposerSettings: Sendable, Equatable {
     public var mixedPort: Int
     public var controllerPort: Int
     public var mode: ProxyMode
+    public var tun: TUNSettings?
 
-    public init(mixedPort: Int, controllerPort: Int, mode: ProxyMode) {
+    public init(
+        mixedPort: Int,
+        controllerPort: Int,
+        mode: ProxyMode,
+        tun: TUNSettings? = nil
+    ) {
         self.mixedPort = mixedPort
         self.controllerPort = controllerPort
         self.mode = mode
+        self.tun = tun
     }
 }
 
@@ -86,6 +104,12 @@ public enum OverrideReason: Sendable, Equatable {
     case noDNSServer
     /// TUN stays off until Mew starts the core through its helper.
     case tunOff
+    /// TUN is turned on with kernel-managed routing and interface detection.
+    case tunOn
+    /// Mew's TUN and DNS settings required while TUN mode is enabled.
+    case tunDefaults
+    /// Bypass routes Mew appends to the subscription's TUN excluded addresses.
+    case tunBypassRoutes
     /// The provider's cache is named after its content, inside the subscription's folder.
     case providerCache
 }
