@@ -1,6 +1,7 @@
 import DesignSystem
 import Foundation
 import Observation
+import Profiles
 import Runtime
 
 /// Which flyout window is shown beside the main panel. Pushing a group's nodes stays
@@ -77,7 +78,12 @@ public final class MenuBarModel {
     /// Keyboard navigation state machine for the panel and active flyout.
     public let keyboard = PanelKeyboardNavigator()
 
+    /// Optimistic outbound mode shown while an in-flight mode switch is pending.
+    public private(set) var pendingOutboundMode: ProxyMode?
+
     @ObservationIgnored private let coreStateProvider: @MainActor () -> CoreState
+    @ObservationIgnored private let preferredModeProvider: @MainActor () -> ProxyMode
+    @ObservationIgnored public var onSelectMode: (@MainActor (ProxyMode) async -> Void)?
     @ObservationIgnored public var onOpenMainWindow: (@MainActor () -> Void)?
     @ObservationIgnored public var onOpenSettings: (@MainActor () -> Void)?
     @ObservationIgnored public var onQuit: (@MainActor () -> Void)?
@@ -91,15 +97,35 @@ public final class MenuBarModel {
     @ObservationIgnored private var flyoutClosedByClick: Flyout?
     @ObservationIgnored private var rowAnchors: [String: CGFloat] = [:]
     @ObservationIgnored private var pendingKeyboardFocusFirst = false
+    @ObservationIgnored private var modeRequestTask: Task<Void, Never>?
+    @ObservationIgnored private var modeRequestGeneration: UInt64 = 0
+
+    public var systemProxyUnavailableReason: String {
+        String(
+            localized: "System Proxy requires the privileged helper (coming soon).",
+            bundle: .module
+        )
+    }
+
+    public var tunUnavailableReason: String {
+        String(
+            localized: "TUN Mode requires the privileged helper (coming soon).",
+            bundle: .module
+        )
+    }
 
     public init(
         coreState: @escaping @MainActor () -> CoreState = { .stopped },
+        outboundMode: @escaping @MainActor () -> ProxyMode = { .rule },
+        onSelectMode: (@MainActor (ProxyMode) async -> Void)? = nil,
         onOpenMainWindow: (@MainActor () -> Void)? = nil,
         onOpenSettings: (@MainActor () -> Void)? = nil,
         onQuit: (@MainActor () -> Void)? = nil,
         onPanelOpenChange: (@MainActor (Bool) -> Void)? = nil
     ) {
         self.coreStateProvider = coreState
+        self.preferredModeProvider = outboundMode
+        self.onSelectMode = onSelectMode
         self.onOpenMainWindow = onOpenMainWindow
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
@@ -116,6 +142,34 @@ public final class MenuBarModel {
     public var isCoreRunning: Bool {
         if case .running = coreState { return true }
         return false
+    }
+
+    /// Active outbound routing mode: optimistic selection or live `CoreRunningInfo.mode`
+    /// while running, otherwise the caller-provided preferred mode.
+    public var outboundMode: ProxyMode {
+        if case .running(let info) = coreState {
+            return pendingOutboundMode ?? info.mode
+        }
+        return preferredModeProvider()
+    }
+
+    /// Optimistically selects `mode` and forwards the request to `onSelectMode`, snapping
+    /// back to the live core mode if the request fails or leaves the core unchanged.
+    public func selectMode(_ mode: ProxyMode) {
+        guard isCoreRunning, mode != outboundMode else { return }
+        pendingOutboundMode = mode
+        modeRequestGeneration &+= 1
+        let myGeneration = modeRequestGeneration
+        modeRequestTask?.cancel()
+        modeRequestTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.modeRequestGeneration == myGeneration {
+                    self.pendingOutboundMode = nil
+                    self.modeRequestTask = nil
+                }
+            }
+            await self?.onSelectMode?(mode)
+        }
     }
 
     /// Human-readable active profile name from `coreState`, if available.

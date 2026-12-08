@@ -41,6 +41,10 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
         try decode(CoreConfigs.self, from: await send("GET", ["configs"]), endpoint: "GET /configs")
     }
 
+    public func setMode(_ mode: String) async throws(MihomoError) {
+        _ = try await send("PATCH", ["configs"], body: ["mode": mode])
+    }
+
     public func proxies() async throws(MihomoError) -> ProxySnapshot {
         try decode(ProxySnapshot.self, from: await send("GET", ["proxies"]), endpoint: "GET /proxies")
     }

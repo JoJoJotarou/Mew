@@ -81,10 +81,14 @@ public final class CoreController {
     public var streams: (any MihomoStreams)? { client as? any MihomoStreams }
     public private(set) var lastSettings: CoreSettings?
     public private(set) var lastProfile: CoreProfile?
+    /// Called synchronously on the main actor whenever a live mode change updates `state` and `lastSettings`.
+    @ObservationIgnored public var onRunningModeChanged: (@MainActor (ProxyMode) -> Void)?
 
     private let process: any CoreProcess
     private var generation: UInt64 = 0
+    private var modeGeneration: UInt64 = 0
     private var activeTask: Task<Void, Never>?
+    private var modeTask: Task<Void, Never>?
 
     public init(process: any CoreProcess) {
         self.process = process
@@ -100,9 +104,13 @@ public final class CoreController {
     public func apply(profile: CoreProfile, settings: CoreSettings) async {
         generation &+= 1
         let myGeneration = generation
+        modeGeneration &+= 1
         let previousTask = activeTask
         activeTask = nil
         previousTask?.cancel()
+        let previousModeTask = modeTask
+        modeTask = nil
+        previousModeTask?.cancel()
 
         lastProfile = profile
         lastSettings = settings
@@ -120,7 +128,8 @@ public final class CoreController {
                 profile: profile,
                 settings: settings,
                 wasActive: wasActive,
-                previousTask: previousTask
+                previousTask: previousTask,
+                previousModeTask: previousModeTask
             )
         }
         activeTask = task
@@ -138,14 +147,110 @@ public final class CoreController {
         await apply(profile: lastProfile, settings: lastSettings)
     }
 
+    /// Switches the running core's outbound mode via `PATCH /configs`, cancelling any
+    /// superseded in-flight patch and waiting for it to finish before sending the next patch
+    /// so wire order stays deterministic, and synchronizing `state` and `lastSettings` with
+    /// the core's applied mode.
+    public func setMode(_ mode: ProxyMode) async throws(MihomoError) {
+        guard !Task.isCancelled else {
+            throw .cancelled
+        }
+        guard activeTask == nil, case .running = state, let client else {
+            throw .unreachable("core is not running")
+        }
+        let myGeneration = generation
+        modeGeneration &+= 1
+        let myModeGeneration = modeGeneration
+        let previousModeTask = modeTask
+        modeTask = nil
+        previousModeTask?.cancel()
+
+        let operation = Task<Result<Void, MihomoError>, Never> { @MainActor [weak self] in
+            await previousModeTask?.value
+            guard let self,
+                !Task.isCancelled,
+                self.generation == myGeneration,
+                self.modeGeneration == myModeGeneration,
+                case .running = self.state
+            else {
+                return .failure(.cancelled)
+            }
+            do throws(MihomoError) {
+                try await client.setMode(mode.rawValue)
+                // Record the landed mode immediately even if a newer request already bumped
+                // `modeGeneration`, so a subsequent failed patch cannot leave local state stale.
+                if self.generation == myGeneration {
+                    self.applyRunningMode(mode)
+                }
+                return .success(())
+            } catch {
+                if !Task.isCancelled,
+                    self.generation == myGeneration,
+                    self.modeGeneration == myModeGeneration,
+                    let configs = try? await client.configs(),
+                    let synced = ProxyMode(rawValue: configs.mode.lowercased()),
+                    self.generation == myGeneration,
+                    self.modeGeneration == myModeGeneration
+                {
+                    self.applyRunningMode(synced)
+                }
+                return .failure(error)
+            }
+        }
+        let trackedTask = Task<Void, Never> { @MainActor [weak self] in
+            defer {
+                if let self, self.generation == myGeneration, self.modeGeneration == myModeGeneration {
+                    self.modeTask = nil
+                }
+            }
+            await withTaskCancellationHandler {
+                _ = await operation.value
+            } onCancel: {
+                operation.cancel()
+            }
+        }
+        modeTask = trackedTask
+
+        let result = await withTaskCancellationHandler {
+            await operation.value
+        } onCancel: {
+            trackedTask.cancel()
+        }
+        try result.get()
+        guard !Task.isCancelled,
+            generation == myGeneration,
+            modeGeneration == myModeGeneration,
+            case .running = state
+        else {
+            throw .cancelled
+        }
+    }
+
+    private func applyRunningMode(_ mode: ProxyMode) {
+        guard case .running(let latest) = state else { return }
+        lastSettings?.mode = mode
+        state = .running(
+            CoreRunningInfo(
+                profile: latest.profile,
+                ports: latest.ports,
+                mode: mode,
+                overrides: latest.overrides
+            ))
+        onRunningModeChanged?(mode)
+    }
+
     /// Cancels any in-flight start, stops the running core if active, clears `client`, and
     /// transitions `state` to `.failed(failure)`.
     public func fail(with failure: CoreFailure) async {
         generation &+= 1
         let myGeneration = generation
+        modeGeneration &+= 1
         let previousTask = activeTask
         activeTask = nil
         previousTask?.cancel()
+        let previousModeTask = modeTask
+        modeTask = nil
+        previousModeTask?.cancel()
 
         lastProfile = nil
         lastSettings = nil
@@ -164,6 +269,7 @@ public final class CoreController {
                 }
             }
             await previousTask?.value
+            await previousModeTask?.value
             await self.failBeforeStart(failure, generation: myGeneration, wasActive: wasActive)
         }
         activeTask = task
@@ -179,12 +285,17 @@ public final class CoreController {
     public func stop() async {
         generation &+= 1
         let myGeneration = generation
+        modeGeneration &+= 1
         let previousTask = activeTask
         activeTask = nil
         previousTask?.cancel()
+        let previousModeTask = modeTask
+        modeTask = nil
+        previousModeTask?.cancel()
         client = nil
         state = .stopped
         await previousTask?.value
+        await previousModeTask?.value
         guard generation == myGeneration else { return }
         await process.stop()
         if generation == myGeneration {
@@ -198,7 +309,8 @@ public final class CoreController {
         profile: CoreProfile,
         settings: CoreSettings,
         wasActive: Bool,
-        previousTask: Task<Void, Never>?
+        previousTask: Task<Void, Never>?,
+        previousModeTask: Task<Void, Never>?
     ) async {
         defer {
             if generation == myGeneration {
@@ -208,6 +320,7 @@ public final class CoreController {
 
         guard generation == myGeneration else { return }
         await previousTask?.value
+        await previousModeTask?.value
         guard generation == myGeneration else { return }
 
         if settings.mixedPort == 0 {

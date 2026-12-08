@@ -29,6 +29,18 @@ struct LiveMihomoClientTests {
         #expect(select.now == Self.awkwardName)
     }
 
+    @Test func switchesOutboundMode() async throws {
+        let environment = try #require(ContractEnvironment.current)
+        let (core, client) = try await Self.start(environment)
+        defer { core.stop() }
+
+        #expect(try await client.configs().mode == "rule")
+        try await client.setMode("global")
+        #expect(try await client.configs().mode == "global")
+        try await client.setMode("direct")
+        #expect(try await client.configs().mode == "direct")
+    }
+
     @Test func readsEveryListedEndpoint() async throws {
         let environment = try #require(ContractEnvironment.current)
         let (core, client) = try await Self.start(environment)

@@ -10,6 +10,9 @@ public protocol MihomoClient: Sendable {
     /// `GET /configs`.
     func configs() async throws(MihomoError) -> CoreConfigs
 
+    /// `PATCH /configs`: updates the core's outbound mode (`rule`, `global`, `direct`).
+    func setMode(_ mode: String) async throws(MihomoError)
+
     /// `GET /proxies`.
     func proxies() async throws(MihomoError) -> ProxySnapshot
 

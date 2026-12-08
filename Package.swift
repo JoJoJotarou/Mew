@@ -175,6 +175,7 @@ let package = Package(
             name: "AppRootTests",
             dependencies: [
                 "AppRoot",
+                "Mihomo",
                 "Platform",
                 "Profiles",
                 "Runtime",
@@ -208,6 +209,7 @@ let package = Package(
         .target(
             name: "MenuBarFeature",
             dependencies: [
+                "Profiles",
                 "Runtime",
                 "DesignSystem",
                 "AppKitBridge",

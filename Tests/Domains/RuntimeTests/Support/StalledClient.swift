@@ -5,6 +5,7 @@ struct StalledClient: MihomoClient {
     func version() async throws(MihomoError) -> CoreVersion { try await stall() }
     func select(_ proxy: String, in group: String) async throws(MihomoError) { try await stall() as Void }
     func configs() async throws(MihomoError) -> CoreConfigs { try await stall() }
+    func setMode(_ mode: String) async throws(MihomoError) { try await stall() as Void }
     func proxies() async throws(MihomoError) -> ProxySnapshot { try await stall() }
     func proxy(named name: String) async throws(MihomoError) -> ProxyNode { try await stall() }
     func rules() async throws(MihomoError) -> RuleList { try await stall() }

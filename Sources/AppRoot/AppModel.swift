@@ -1,4 +1,5 @@
 import MenuBarFeature
+import Mihomo
 import OSLog
 import Observation
 import Platform
@@ -42,11 +43,24 @@ public final class AppModel {
             preferences: services.platform.preferences,
             onActiveSubscriptionDidChange: { callbacks.reload?() }
         )
+        let preferences = services.platform.preferences
+        core.onRunningModeChanged = { mode in
+            preferences[.outboundMode] = mode.rawValue
+        }
         self.menuBar = MenuBarModel(
-            coreState: { [weak core] in core?.state ?? .stopped }
+            coreState: { [weak core] in core?.state ?? .stopped },
+            outboundMode: {
+                Self.savedOutboundMode(from: preferences)
+            },
+            onSelectMode: { mode in
+                await callbacks.selectMode?(mode)
+            }
         )
         callbacks.reload = { [weak self] in
             self?.scheduleCoreReload()
+        }
+        callbacks.selectMode = { [weak self] mode in
+            await self?.setOutboundMode(mode)
         }
     }
 
@@ -84,12 +98,16 @@ public final class AppModel {
         }
     }
 
-    /// Reads current ports and active subscription from preferences and store, then applies
-    /// them to `core` (or transitions `core` to `.failed(.profileReadFailed(_))` on read failure).
+    /// Reads current ports, mode, and active subscription from preferences and store, then
+    /// applies them to `core` (or transitions `core` to `.failed(.profileReadFailed(_))` on read failure).
     public func reloadCore() async {
         let mixedPort = UInt16(exactly: services.platform.preferences[.mixedPort]) ?? 0
         let controllerPort = UInt16(exactly: services.platform.preferences[.controllerPort]) ?? 0
-        let coreSettings = CoreSettings(mixedPort: mixedPort, controllerPort: controllerPort)
+        let coreSettings = CoreSettings(
+            mixedPort: mixedPort,
+            controllerPort: controllerPort,
+            mode: Self.savedOutboundMode(from: services.platform.preferences)
+        )
 
         let activeID = services.platform.preferences[.activeSubscriptionID]
         let profile: CoreProfile
@@ -117,6 +135,19 @@ public final class AppModel {
         await core.apply(profile: profile, settings: coreSettings)
     }
 
+    /// Switches the running core's outbound mode via `PATCH /configs`; persistence is
+    /// synchronized immediately via `core.onRunningModeChanged` when the core's mode updates.
+    public func setOutboundMode(_ mode: ProxyMode) async {
+        guard !isStopping else { return }
+        do throws(MihomoError) {
+            try await core.setMode(mode)
+        } catch .cancelled {
+            return
+        } catch {
+            Log.app.error("switching outbound mode failed: \(String(describing: error), privacy: .private)")
+        }
+    }
+
     /// Cancels any scheduled core reload and stops the running core cleanly.
     public func stop() async {
         isStopping = true
@@ -127,9 +158,14 @@ public final class AppModel {
         await task?.value
         await core.stop()
     }
+
+    private static func savedOutboundMode(from preferences: any PreferencesStore) -> ProxyMode {
+        ProxyMode(rawValue: preferences[.outboundMode].lowercased()) ?? .rule
+    }
 }
 
 @MainActor
 private final class CallbackBox {
     var reload: (@MainActor () -> Void)?
+    var selectMode: (@MainActor (ProxyMode) async -> Void)?
 }
