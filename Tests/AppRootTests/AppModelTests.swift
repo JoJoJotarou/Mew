@@ -1017,6 +1017,148 @@ struct AppModelTests {
         #expect(model.menuBar.geoUpdateStatus == .idle)
     }
 
+    @Test func wakeAndSatisfiedNetworkChangeReconnectStreamsCoalesceBurstsAndInvokeHook() async {
+        let clock = DebounceTestClock(recordedDuration: .milliseconds(250))
+        var sleeps = clock.sleeps.makeAsyncIterator()
+        let lifecycle = MockSystemLifecycleMonitor()
+        let streams = MockMihomoStreams()
+        let client = StreamingMockClient(streams: streams)
+        let process = MockCoreProcess(startHandler: { _, _ in .success(client) })
+        var hookEvents: [SystemLifecycleEvent] = []
+
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(lifecycle: lifecycle, clock: clock),
+                coreProcess: process
+            )
+        )
+        model.onLifecycleRefresh = { event in
+            hookEvents.append(event)
+        }
+
+        model.start()
+        #expect(lifecycle.subscriberCount == 1)
+
+        await waitUntil(model.core) { state in
+            if case .running = state { return true }
+            return false
+        }
+        let initialStreamsOpened = await waitCondition {
+            streams.trafficOpenCount == 1 && streams.connectionsOpenCount == 1
+                && streams.activeTrafficCount == 1 && streams.activeConnectionsCount == 1
+        }
+        #expect(initialStreamsOpened)
+
+        // Establish a TrafficLedger baseline before reconnect; reconnect must NOT reset it.
+        streams.sendTraffic(TrafficSample(up: 0, down: 0, upTotal: 1_000, downTotal: 2_000))
+        streams.sendTraffic(TrafficSample(up: 100, down: 200, upTotal: 1_100, downTotal: 2_200))
+        let recordedBeforeWake = await waitCondition {
+            model.trafficLedger.today.total == TrafficBytes(upload: 100, download: 200)
+        }
+        #expect(recordedBeforeWake)
+
+        // .willSleep and .networkChanged(isSatisfied: false) must not crash or reconnect streams.
+        lifecycle.emit(.willSleep)
+        lifecycle.emit(.networkChanged(isSatisfied: false))
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        #expect(streams.trafficOpenCount == 1)
+        #expect(streams.connectionsOpenCount == 1)
+        #expect(hookEvents.isEmpty)
+
+        // Rapid burst: .didWake followed by .networkChanged(isSatisfied: true) coalesces into one refresh.
+        lifecycle.emit(.didWake)
+        let firstDebounce = await sleeps.next()
+        #expect(firstDebounce != nil)
+
+        lifecycle.emit(.networkChanged(isSatisfied: true))
+        let secondDebounce = await sleeps.next()
+        #expect(secondDebounce != nil)
+        #expect(streams.trafficOpenCount == 1)
+        #expect(hookEvents.isEmpty)
+
+        secondDebounce?.end()
+        let coalescedReconnected = await waitCondition {
+            streams.trafficOpenCount == 2 && streams.connectionsOpenCount == 2
+                && streams.activeTrafficCount == 1 && streams.activeConnectionsCount == 1
+                && hookEvents == [.networkChanged(isSatisfied: true)]
+        }
+        #expect(coalescedReconnected)
+
+        // Standalone .didWake triggers another reconnect and hook invocation.
+        lifecycle.emit(.didWake)
+        let wakeDebounce = await sleeps.next()
+        wakeDebounce?.end()
+        let wakeReconnected = await waitCondition {
+            streams.trafficOpenCount == 3 && streams.connectionsOpenCount == 3
+                && hookEvents == [.networkChanged(isSatisfied: true), .didWake]
+        }
+        #expect(wakeReconnected)
+
+        // Post-reconnect cumulative totals continue seamlessly from the existing ledger baseline.
+        streams.sendTraffic(TrafficSample(up: 50, down: 150, upTotal: 1_150, downTotal: 2_350))
+        let recordedAfterWake = await waitCondition {
+            model.trafficLedger.today.total == TrafficBytes(upload: 150, download: 350)
+        }
+        #expect(recordedAfterWake)
+
+        await model.stop()
+        #expect(lifecycle.subscriberCount == 0)
+    }
+
+    @Test func stopStopsLifecycleObservationAndCancelsPendingDebounce() async {
+        let clock = DebounceTestClock(recordedDuration: .milliseconds(250))
+        var sleeps = clock.sleeps.makeAsyncIterator()
+        let lifecycle = MockSystemLifecycleMonitor()
+        let streams = MockMihomoStreams()
+        let client = StreamingMockClient(streams: streams)
+        let process = MockCoreProcess(startHandler: { _, _ in .success(client) })
+        var hookEvents: [SystemLifecycleEvent] = []
+
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(lifecycle: lifecycle, clock: clock),
+                coreProcess: process
+            )
+        )
+        model.onLifecycleRefresh = { event in
+            hookEvents.append(event)
+        }
+
+        model.start()
+        #expect(lifecycle.subscriberCount == 1)
+
+        await waitUntil(model.core) { state in
+            if case .running = state { return true }
+            return false
+        }
+        let initialStreamsOpened = await waitCondition {
+            streams.trafficOpenCount == 1 && streams.connectionsOpenCount == 1
+        }
+        #expect(initialStreamsOpened)
+
+        // Schedule a pending debounce, then stop before it fires.
+        lifecycle.emit(.didWake)
+        let pendingDebounce = await sleeps.next()
+        #expect(pendingDebounce != nil)
+
+        await model.stop()
+        #expect(lifecycle.subscriberCount == 0)
+        #expect(lifecycle.cancellationCount == 1)
+        #expect(streams.trafficOpenCount == 1)
+        #expect(hookEvents.isEmpty)
+
+        // Events emitted after stop() must be ignored.
+        lifecycle.emit(.didWake)
+        lifecycle.emit(.networkChanged(isSatisfied: true))
+        for _ in 0..<10 {
+            await Task.yield()
+        }
+        #expect(streams.trafficOpenCount == 1)
+        #expect(hookEvents.isEmpty)
+    }
+
     private func makeConnection(id: String, chains: [String], upload: Int, download: Int) -> Connection {
         Connection(
             id: id,
@@ -1125,4 +1267,113 @@ private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
         mockStreams.connections(interval: interval)
     }
     func logs(level: LogMessage.Level) -> MihomoStream<LogMessage> { mockStreams.logs(level: level) }
+}
+
+private final class DebounceTestClock: Clock, Sendable {
+    struct Instant: InstantProtocol {
+        let offset: Duration
+
+        func advanced(by duration: Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Duration { other.offset - offset }
+        static func < (lhs: Instant, rhs: Instant) -> Bool { lhs.offset < rhs.offset }
+    }
+
+    final class Sleep: Sendable {
+        let duration: Duration
+        private let clock: DebounceTestClock
+        private let state = OSAllocatedUnfairLock<State>(initialState: .waiting)
+
+        private enum State {
+            case waiting
+            case suspended(CheckedContinuation<Void, any Error>)
+            case cancelled
+            case ended
+        }
+
+        fileprivate init(duration: Duration, clock: DebounceTestClock) {
+            self.duration = duration
+            self.clock = clock
+        }
+
+        func end() {
+            let result = state.withLock {
+                state -> (advance: Bool, continuation: CheckedContinuation<Void, any Error>?) in
+                switch state {
+                case .waiting:
+                    state = .ended
+                    return (true, nil)
+                case .suspended(let continuation):
+                    state = .ended
+                    return (true, continuation)
+                case .cancelled, .ended:
+                    return (false, nil)
+                }
+            }
+            if result.advance {
+                clock.elapsed.withLock { $0 += duration }
+            }
+            result.continuation?.resume()
+        }
+
+        fileprivate func suspend(_ continuation: CheckedContinuation<Void, any Error>) {
+            let outcome = state.withLock { state -> Result<Void, any Error>? in
+                switch state {
+                case .waiting:
+                    state = .suspended(continuation)
+                    return nil
+                case .cancelled:
+                    return .failure(CancellationError())
+                case .ended:
+                    return .success(())
+                case .suspended:
+                    preconditionFailure("DebounceTestClock sleep suspended twice")
+                }
+            }
+            if let outcome {
+                continuation.resume(with: outcome)
+            }
+        }
+
+        fileprivate func cancel() {
+            let continuation = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+                switch state {
+                case .waiting:
+                    state = .cancelled
+                    return nil
+                case .suspended(let continuation):
+                    state = .cancelled
+                    return continuation
+                case .cancelled, .ended:
+                    return nil
+                }
+            }
+            continuation?.resume(throwing: CancellationError())
+        }
+    }
+
+    let sleeps: AsyncStream<Sleep>
+    private let started: AsyncStream<Sleep>.Continuation
+    private let recordedDuration: Duration?
+    private let elapsed = OSAllocatedUnfairLock(initialState: Duration.zero)
+
+    init(recordedDuration: Duration? = nil) {
+        self.recordedDuration = recordedDuration
+        (sleeps, started) = AsyncStream.makeStream(of: Sleep.self, bufferingPolicy: .unbounded)
+    }
+
+    var now: Instant { Instant(offset: elapsed.withLock { $0 }) }
+    var minimumResolution: Duration { .zero }
+
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+        let duration = now.duration(to: deadline)
+        let sleep = Sleep(duration: duration, clock: self)
+        if recordedDuration == nil || recordedDuration == duration {
+            started.yield(sleep)
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { sleep.suspend($0) }
+        } onCancel: {
+            sleep.cancel()
+        }
+    }
 }

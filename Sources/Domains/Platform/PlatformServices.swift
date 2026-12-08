@@ -8,6 +8,7 @@ public struct PlatformServices {
     public let appearance: any AppearanceService
     public let launchAtLogin: any LaunchAtLoginService
     public let notifications: any NotificationService
+    public let lifecycle: any SystemLifecycleMonitor
     public let clock: any Clock<Duration>
     public let now: @Sendable () -> Date
     public let networkDetector: any NetworkInterfaceDetector
@@ -18,6 +19,7 @@ public struct PlatformServices {
         appearance: any AppearanceService,
         launchAtLogin: any LaunchAtLoginService,
         notifications: any NotificationService,
+        lifecycle: any SystemLifecycleMonitor,
         clock: any Clock<Duration>,
         now: @escaping @Sendable () -> Date,
         networkDetector: any NetworkInterfaceDetector
@@ -27,6 +29,7 @@ public struct PlatformServices {
         self.appearance = appearance
         self.launchAtLogin = launchAtLogin
         self.notifications = notifications
+        self.lifecycle = lifecycle
         self.clock = clock
         self.now = now
         self.networkDetector = networkDetector
@@ -39,6 +42,7 @@ public struct PlatformServices {
             appearance: any AppearanceService = MockAppearanceService(),
             launchAtLogin: any LaunchAtLoginService = MockLaunchAtLoginService(),
             notifications: any NotificationService = MockNotificationService(),
+            lifecycle: any SystemLifecycleMonitor = MockSystemLifecycleMonitor(),
             clock: any Clock<Duration> = MockClock(),
             now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
             networkDetector: any NetworkInterfaceDetector = MockNetworkInterfaceDetector()
@@ -49,6 +53,7 @@ public struct PlatformServices {
                 appearance: appearance,
                 launchAtLogin: launchAtLogin,
                 notifications: notifications,
+                lifecycle: lifecycle,
                 clock: clock,
                 now: now,
                 networkDetector: networkDetector

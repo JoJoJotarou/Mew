@@ -224,6 +224,16 @@ public final class CoreSession {
         reconcileStreams()
     }
 
+    /// Drops and restarts all active demanded WebSocket streams without clearing registered
+    /// demands, detaching the client, or discarding cached proxies, resetting connection delta
+    /// baselines cleanly.
+    public func reconnectStreams() {
+        guard isAttached, streams != nil, !activeDemands.isEmpty else { return }
+        cancelStreamTasks()
+        activeLogLevel = nil
+        reconcileStreams()
+    }
+
     /// Fetches `/proxies` and updates `proxies`, `proxyGroups`, and `nodesByName`.
     public func refreshProxies() async {
         guard let task = startRefreshProxiesTask() else { return }

@@ -8,6 +8,7 @@ import Profiles
 import Runtime
 import SettingsFeature
 import SubscriptionsFeature
+import os
 
 /// Root of the model tree: owns shared app-wide models, builds per-window models on
 /// demand, and runs one-shot startup side effects in `start()` after launch finishes.
@@ -26,25 +27,32 @@ public final class AppModel {
     public let windows = WindowCoordinator()
     public let notifications: AppNotificationCoordinator
     public var updater: any UpdaterService { services.platform.updater }
+    @ObservationIgnored public var onLifecycleRefresh: (@MainActor (SystemLifecycleEvent) async -> Void)?
 
     @ObservationIgnored private let services: AppServices
     @ObservationIgnored private let callbacks = CallbackBox()
+    @ObservationIgnored private let lifecycleDebounce: Duration
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var isStopping = false
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
     @ObservationIgnored private var geoUpdateTask: Task<Result<Void, MihomoError>, Never>?
+    @ObservationIgnored private let lifecycleTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    @ObservationIgnored private let lifecycleRefreshTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    @ObservationIgnored private var lifecycleRefreshGeneration: UInt64 = 0
     @ObservationIgnored private weak var attachedClientObject: AnyObject?
 
     public init(
         services: AppServices,
-        clipboardText: @escaping @MainActor () -> String? = { NSPasteboard.general.string(forType: .string) }
+        clipboardText: @escaping @MainActor () -> String? = { NSPasteboard.general.string(forType: .string) },
+        lifecycleDebounce: Duration = .milliseconds(250)
     ) {
         let core = CoreController(process: services.coreProcess)
         let session = CoreSession(clock: services.platform.clock)
         let trafficLedger = TrafficLedger(store: services.trafficLedgerStore, now: services.platform.now)
         let callbacks = self.callbacks
         self.services = services
+        self.lifecycleDebounce = lifecycleDebounce
         self.core = core
         self.session = session
         self.trafficLedger = trafficLedger
@@ -201,6 +209,11 @@ public final class AppModel {
         observeGeoUpdates()
     }
 
+    deinit {
+        lifecycleTask.withLock { $0 }?.cancel()
+        lifecycleRefreshTask.withLock { $0 }?.cancel()
+    }
+
     /// Registers window-opening actions from the SwiftUI `App` scene before any window or panel appears.
     public func registerWindowActions(
         openMainWindow: @escaping @MainActor () -> Void,
@@ -212,13 +225,14 @@ public final class AppModel {
 
     /// Runs post-launch side effects once (called from `AppDelegate.applicationDidFinishLaunching`).
     public func start() {
-        guard !hasStarted else { return }
+        guard !hasStarted, !isStopping else { return }
         hasStarted = true
         trafficLedger.start()
         services.platform.appearance.apply(services.platform.preferences[.appearance])
         services.platform.updater.start()
         notifications.start()
         subscriptions.load()
+        startLifecycleMonitor()
         scheduleCoreReload()
     }
 
@@ -332,14 +346,32 @@ public final class AppModel {
         return await task.value
     }
 
-    /// Cancels any scheduled core reload or GEO update, detaches `CoreSession`, and stops the running core cleanly.
+    /// Cancels any scheduled core reload or GEO update, stops lifecycle observation, detaches
+    /// `CoreSession`, and stops the running core cleanly.
     public func stop() async {
         isStopping = true
         notifications.stop()
+        let currentLifecycleTask = lifecycleTask.withLock { state -> Task<Void, Never>? in
+            let task = state
+            state = nil
+            return task
+        }
+        currentLifecycleTask?.cancel()
+
+        lifecycleRefreshGeneration &+= 1
+        let currentLifecycleRefreshTask = lifecycleRefreshTask.withLock { state -> Task<Void, Never>? in
+            let task = state
+            state = nil
+            return task
+        }
+        currentLifecycleRefreshTask?.cancel()
         reloadGeneration &+= 1
         let task = reloadTask
         reloadTask = nil
         task?.cancel()
+
+        await currentLifecycleTask?.value
+        await currentLifecycleRefreshTask?.value
         await task?.value
         let geoTask = geoUpdateTask
         geoUpdateTask = nil
@@ -354,6 +386,75 @@ public final class AppModel {
         trafficLedger.resetSessionBaseline()
         trafficLedger.flushIfNeeded()
         await core.stop()
+    }
+
+    private func startLifecycleMonitor() {
+        let events = services.platform.lifecycle.events
+        let task = Task { @MainActor [weak self] in
+            for await event in events {
+                guard let self, !Task.isCancelled, !self.isStopping else { break }
+                self.handleLifecycleEvent(event)
+            }
+        }
+        let previous = lifecycleTask.withLock { current -> Task<Void, Never>? in
+            let prev = current
+            current = task
+            return prev
+        }
+        previous?.cancel()
+    }
+
+    private func handleLifecycleEvent(_ event: SystemLifecycleEvent) {
+        switch event {
+        case .willSleep:
+            Log.app.debug("system will sleep")
+        case .didWake, .networkChanged(isSatisfied: true):
+            scheduleLifecycleRefresh(for: event)
+        case .networkChanged(isSatisfied: false):
+            Log.app.debug("network path unsatisfied")
+        }
+    }
+
+    private func scheduleLifecycleRefresh(for event: SystemLifecycleEvent) {
+        guard !isStopping else { return }
+        lifecycleRefreshGeneration &+= 1
+        let myGeneration = lifecycleRefreshGeneration
+        let debounce = lifecycleDebounce
+        let clock = services.platform.clock
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.lifecycleRefreshGeneration == myGeneration {
+                    self.lifecycleRefreshTask.withLock { $0 = nil }
+                }
+            }
+            if debounce > .zero {
+                do {
+                    try await clock.sleep(for: debounce)
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled, !self.isStopping, self.lifecycleRefreshGeneration == myGeneration else {
+                return
+            }
+            await self.performLifecycleRefresh(for: event)
+        }
+        let previous = lifecycleRefreshTask.withLock { current -> Task<Void, Never>? in
+            let prev = current
+            current = task
+            return prev
+        }
+        previous?.cancel()
+    }
+
+    private func performLifecycleRefresh(for event: SystemLifecycleEvent) async {
+        guard !Task.isCancelled, !isStopping else { return }
+        if session.isAttached, case .running = core.state {
+            session.reconnectStreams()
+        }
+        await onLifecycleRefresh?(event)
     }
 
     private func observeCoreSession() {

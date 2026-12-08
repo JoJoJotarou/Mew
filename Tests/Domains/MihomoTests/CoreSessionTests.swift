@@ -716,6 +716,116 @@ struct CoreSessionTests {
         #expect(session.proxyGroups.map(\.name) == ["Alpha", "Zeta"])
     }
 
+    @Test func reconnectStreamsNoOpsWhenDetachedOrWithoutDemands() async {
+        let clock = TestClock()
+        let streams = MockMihomoStreams()
+        let client = MockMihomoClient()
+        let session = CoreSession(clock: clock)
+        defer { session.detach() }
+
+        // Detached: safe no-op.
+        session.reconnectStreams()
+        #expect(!session.isAttached)
+        #expect(streams.trafficOpenCount == 0)
+
+        // Attached with empty demands: safe no-op.
+        session.attach(client: client, streams: streams)
+        session.reconnectStreams()
+        await Task.yield()
+        #expect(streams.trafficOpenCount == 0)
+        #expect(streams.connectionsOpenCount == 0)
+        #expect(streams.logsOpenCount == 0)
+        #expect(session.streamHealth == .inactive)
+    }
+
+    @Test func reconnectStreamsRestartsDemandedStreamsPreservesStateAndResetsConnectionBaseline() async throws {
+        let clock = TestClock()
+        let streams = MockMihomoStreams()
+        let snapshot = ProxySnapshot(proxies: [
+            "Proxy": makeGroup(name: "Proxy", type: "Selector", all: ["Tokyo"], now: "Tokyo"),
+            "Tokyo": makeProxy(name: "Tokyo"),
+        ])
+        let client = MockMihomoClient(proxies: snapshot)
+        let session = CoreSession(clock: clock)
+        defer { session.detach() }
+        var events = streams.lifecycleEvents.makeAsyncIterator()
+
+        session.attach(client: client, streams: streams)
+        session.setDemands([.traffic, .connections, .logs(.info)], for: "panel")
+        await waitUntil(session) { $0.proxies == snapshot }
+        _ = await events.next()
+        _ = await events.next()
+        _ = await events.next()
+
+        // Establish a non-zero connection rate before reconnecting.
+        streams.sendConnections(
+            ConnectionSnapshot(
+                downloadTotal: 1_000,
+                uploadTotal: 200,
+                memory: 10_000,
+                connections: [makeConnection(id: "c1", exit: "Tokyo", upload: 200, download: 1_000)]
+            ))
+        await waitUntil(session) { $0.coreMemoryBytes == 10_000 }
+        streams.sendConnections(
+            ConnectionSnapshot(
+                downloadTotal: 5_000,
+                uploadTotal: 600,
+                memory: 12_000,
+                connections: [makeConnection(id: "c1", exit: "Tokyo", upload: 600, download: 5_000)]
+            ))
+        await waitUntil(session) { $0.coreMemoryBytes == 12_000 }
+        #expect(session.connections.first?.uploadRate == 400)
+        #expect(session.connections.first?.downloadRate == 4_000)
+
+        // Reconnect: drops old streams, opens fresh ones, keeps demands and proxies.
+        session.reconnectStreams()
+        #expect(session.isAttached)
+        #expect(session.activeDemands == [.traffic, .connections, .logs(.info)])
+        #expect(session.proxies == snapshot)
+        #expect(session.trafficHealth == .connecting)
+        #expect(session.connectionsHealth == .connecting)
+        #expect(session.logsHealth == .connecting)
+
+        while streams.trafficOpenCount < 2 || streams.connectionsOpenCount < 2 || streams.logsOpenCount < 2
+            || streams.trafficCloseCount < 1 || streams.connectionsCloseCount < 1 || streams.logsCloseCount < 1
+        {
+            await Task.yield()
+        }
+        #expect(streams.activeTrafficCount == 1)
+        #expect(streams.activeConnectionsCount == 1)
+        #expect(streams.activeLogCount == 1)
+
+        // First post-reconnect snapshot re-establishes ConnectionDeltaMerger baseline with 0 rates.
+        streams.sendConnections(
+            ConnectionSnapshot(
+                downloadTotal: 9_000,
+                uploadTotal: 1_000,
+                memory: 14_000,
+                connections: [makeConnection(id: "c1", exit: "Tokyo", upload: 1_000, download: 9_000)]
+            ))
+        await waitUntil(session) { $0.coreMemoryBytes == 14_000 }
+        #expect(session.connections.first?.uploadRate == 0)
+        #expect(session.connections.first?.downloadRate == 0)
+        #expect(session.connectionsHealth == .live)
+
+        // Second post-reconnect snapshot computes clean delta rates from the new baseline.
+        streams.sendConnections(
+            ConnectionSnapshot(
+                downloadTotal: 10_500,
+                uploadTotal: 1_250,
+                memory: 15_000,
+                connections: [makeConnection(id: "c1", exit: "Tokyo", upload: 1_250, download: 10_500)]
+            ))
+        await waitUntil(session) { $0.coreMemoryBytes == 15_000 }
+        #expect(session.connections.first?.uploadRate == 250)
+        #expect(session.connections.first?.downloadRate == 1_500)
+
+        streams.sendTraffic(TrafficSample(up: 10, down: 20, upTotal: 10, downTotal: 20))
+        streams.sendLog(LogMessage(type: "info", payload: "reconnected"))
+        await waitUntil(session) { $0.trafficHealth == .live && $0.logsHealth == .live }
+        #expect(session.streamHealth == .live)
+    }
+
     private func waitUntil(_ session: CoreSession, matches predicate: (CoreSession) -> Bool) async {
         while !predicate(session) {
             await withCheckedContinuation { continuation in
