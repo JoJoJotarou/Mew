@@ -111,6 +111,18 @@ struct SettingsViewRenderTests {
         try render(AboutSettingsView(version: "1.2.0 (345)"), appearance: .darkAqua)
     }
 
+    @Test func bypass() throws {
+        try render(bypassSettings())
+    }
+
+    @Test func bypassDark() throws {
+        try render(bypassSettings(), appearance: .darkAqua)
+    }
+
+    @Test func bypassAllExpanded() throws {
+        try render(bypassSettings(expanded: Set(BypassPresetID.allCases), extraEntries: 8))
+    }
+
     private static let runningState = CoreState.running(
         CoreRunningInfo(
             profile: .subscription(id: "sub-1", name: "Airport"),
@@ -148,5 +160,42 @@ struct SettingsViewRenderTests {
             coreState: { coreState }
         )
         return CoreSettingsView(model: model)
+    }
+
+    private func bypassSettings(
+        expanded: Set<BypassPresetID> = [.lan],
+        extraEntries: Int = 0
+    ) -> BypassNetworksSettingsView {
+        let detector = MockNetworkInterfaceDetector(vpns: [
+            DetectedVPN(
+                id: "tailscale:utun4",
+                name: "Tailscale",
+                interfaceName: "utun4",
+                kind: .knownPreset(presetID: "tailscale"),
+                suggestedEntries: BypassPresetID.tailscale.allEntries
+            ),
+            DetectedVPN(
+                id: "competing:utun5",
+                name: "utun5",
+                interfaceName: "utun5",
+                kind: .competingGlobalTUN(interfaceName: "utun5"),
+                suggestedEntries: []
+            ),
+        ])
+        let model = SettingsModel(
+            platform: .mock(networkDetector: detector)
+        )
+        model.bypassNetworks.customEntryDraft = "10.20.0.0/16"
+        model.bypassNetworks.addCustomEntry()
+        model.bypassNetworks.customEntryDraft = "*.internal.corp"
+        model.bypassNetworks.addCustomEntry()
+        for index in 0..<extraEntries {
+            model.bypassNetworks.customEntryDraft = "10.30.\(index).0/24"
+            model.bypassNetworks.addCustomEntry()
+        }
+        return BypassNetworksSettingsView(
+            model: model.bypassNetworks,
+            initiallyExpandedPresets: expanded
+        )
     }
 }

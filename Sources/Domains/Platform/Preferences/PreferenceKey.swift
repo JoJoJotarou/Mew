@@ -13,4 +13,7 @@ public struct PreferenceKey<Value: PreferenceValue>: Sendable {
 extension PreferenceKey where Value == String {
     /// Selected Hero traffic chart style raw value (`HeroChartStyle.rawValue`, default `"curve"`).
     public static var heroChartStyle: Self { Self("panel.chartStyle", default: "curve") }
+
+    /// JSON-encoded `BypassNetworkConfig` shared by System Proxy and TUN mode.
+    public static var bypassNetworksJSON: Self { Self("bypassNetworksJSON", default: "") }
 }

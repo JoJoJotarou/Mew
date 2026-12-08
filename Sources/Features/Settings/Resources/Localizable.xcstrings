@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ detected on %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %2$@ 上检测到 %1$@"
+          }
+        }
+      }
+    },
     "90° Steps" : {
       "localizations" : {
         "zh-Hans" : {
@@ -27,6 +37,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前配置"
+          }
+        }
+      }
+    },
+    "Add" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加"
+          }
+        }
+      }
+    },
+    "Add to Custom Bypass" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加到自定义绕过"
+          }
+        }
+      }
+    },
+    "Added" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加"
+          }
+        }
+      }
+    },
+    "Another VPN on %@ may compete with Mew’s TUN routing." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 上的另一个 VPN 可能会与 Mew 的 TUN 路由冲突。"
           }
         }
       }
@@ -81,6 +131,16 @@
         }
       }
     },
+    "Bypass" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不经过 Mew"
+          }
+        }
+      }
+    },
     "Change…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -107,6 +167,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "关闭"
+          }
+        }
+      }
+    },
+    "Collapsed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已折叠"
           }
         }
       }
@@ -221,12 +291,52 @@
         }
       }
     },
+    "Custom Entries" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义名单"
+          }
+        }
+      }
+    },
+    "Custom bypass entry" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义绕过规则"
+          }
+        }
+      }
+    },
     "Dark" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "深色"
+          }
+        }
+      }
+    },
+    "Detected VPNs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检测到的 VPN"
+          }
+        }
+      }
+    },
+    "Domains" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "域名"
           }
         }
       }
@@ -241,6 +351,56 @@
         }
       }
     },
+    "Enable Preset" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用预设"
+          }
+        }
+      }
+    },
+    "Enable Tailscale Preset" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用 Tailscale 预设"
+          }
+        }
+      }
+    },
+    "Enter a valid IPv4/IPv6 address, CIDR range, or domain." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入有效的 IPv4/IPv6 地址、CIDR 网段或域名。"
+          }
+        }
+      }
+    },
+    "Enter an IP address, CIDR range, or domain." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入 IP 地址、CIDR 网段或域名。"
+          }
+        }
+      }
+    },
+    "Entries cannot contain spaces or control characters." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "规则不能包含空格或控制字符。"
+          }
+        }
+      }
+    },
     "Error" : {
       "localizations" : {
         "zh-Hans" : {
@@ -251,12 +411,42 @@
         }
       }
     },
+    "Expanded" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已展开"
+          }
+        }
+      }
+    },
     "Flight Arc" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "航线弧"
+          }
+        }
+      }
+    },
+    "GNU General Public License v3.0" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GNU 通用公共许可证 v3.0"
+          }
+        }
+      }
+    },
+    "GNU General Public License v3.0 (GPL-3.0)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GNU 通用公共许可证 v3.0 (GPL-3.0)"
           }
         }
       }
@@ -281,22 +471,22 @@
         }
       }
     },
-    "GNU General Public License v3.0" : {
+    "IP & CIDR" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GNU 通用公共许可证 v3.0"
+            "value" : "IP 与网段"
           }
         }
       }
     },
-    "GNU General Public License v3.0 (GPL-3.0)" : {
+    "IP, CIDR, or domain (e.g. 10.20.0.0/16, *.corp.local)" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GNU 通用公共许可证 v3.0 (GPL-3.0)"
+            "value" : "IP、CIDR 或域名（如 10.20.0.0/16、*.corp.local）"
           }
         }
       }
@@ -351,6 +541,26 @@
         }
       }
     },
+    "Local Network (LAN)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域网 (LAN)"
+          }
+        }
+      }
+    },
+    "Localhost" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地回环"
+          }
+        }
+      }
+    },
     "Logs" : {
       "localizations" : {
         "zh-Hans" : {
@@ -371,22 +581,22 @@
         }
       }
     },
-    "Mixed and controller ports cannot both be %@." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "混合端口和控制器端口不能同为 %@。"
-          }
-        }
-      }
-    },
     "Mixed Port" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "混合端口"
+          }
+        }
+      }
+    },
+    "Mixed and controller ports cannot both be %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "混合端口和控制器端口不能同为 %@。"
           }
         }
       }
@@ -487,6 +697,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "端口"
+          }
+        }
+      }
+    },
+    "Presets" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预设"
+          }
+        }
+      }
+    },
+    "Profile ID \"%@\" is invalid." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置 ID“%@”无效。"
+          }
+        }
+      }
+    },
+    "Profile YAML is invalid on line %@: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置第 %1$@ 行 YAML 无效：%2$@"
+          }
+        }
+      }
+    },
+    "Profile YAML is invalid: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置 YAML 无效：%@"
           }
         }
       }
@@ -601,16 +851,6 @@
         }
       }
     },
-    "Profile ID \"%@\" is invalid." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "配置 ID“%@”无效。"
-          }
-        }
-      }
-    },
     "Profile uses an unsupported local file provider (%@: %@)." : {
       "localizations" : {
         "zh-Hans" : {
@@ -621,22 +861,12 @@
         }
       }
     },
-    "Profile YAML is invalid on line %@: %@" : {
+    "Protected by %@ preset" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "配置第 %1$@ 行 YAML 无效：%2$@"
-          }
-        }
-      }
-    },
-    "Profile YAML is invalid: %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "配置 YAML 无效：%@"
+            "value" : "已通过“%@”预设绕过"
           }
         }
       }
@@ -647,6 +877,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "公共领域"
+          }
+        }
+      }
+    },
+    "Refresh detected VPNs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新检测到的 VPN"
+          }
+        }
+      }
+    },
+    "Remove entry" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除规则"
+          }
+        }
+      }
+    },
+    "Reset Defaults" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复默认"
           }
         }
       }
@@ -667,6 +927,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在运行"
+          }
+        }
+      }
+    },
+    "Shared by System Proxy and TUN mode. Domain entries apply to System Proxy; IP and CIDR entries apply to both." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统代理与 TUN 模式共用此名单。域名规则仅作用于系统代理；IP 与 CIDR 网段对两者均生效。"
           }
         }
       }
@@ -737,6 +1007,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跟随系统"
+          }
+        }
+      }
+    },
+    "Tailscale" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tailscale"
           }
         }
       }
@@ -821,6 +1101,16 @@
         }
       }
     },
+    "VPN detected on %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %@ 上检测到 VPN"
+          }
+        }
+      }
+    },
     "Version" : {
       "localizations" : {
         "zh-Hans" : {
@@ -847,6 +1137,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "YAML 解析与序列化库"
+          }
+        }
+      }
+    },
+    "You can add up to %lld custom entries." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最多可添加 %lld 条自定义规则。"
           }
         }
       }

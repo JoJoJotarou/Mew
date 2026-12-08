@@ -32,6 +32,15 @@ public struct SettingsView: View {
                     }
                 }
 
+            BypassNetworksSettingsView(model: model.bypassNetworks)
+                .tabItem {
+                    Label {
+                        Text("Bypass", bundle: .module)
+                    } icon: {
+                        Image(systemName: "network.badge.shield.half.filled")
+                    }
+                }
+
             AboutSettingsView()
                 .tabItem {
                     Label {
