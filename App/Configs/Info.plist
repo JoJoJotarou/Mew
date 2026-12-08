@@ -9,6 +9,8 @@
 	</array>
 	<key>MewCoreVersion</key>
 	<string>$(MIHOMO_VERSION)</string>
+	<key>MewGeoCommit</key>
+	<string>$(GEO_COMMIT)</string>
 	<key>SUFeedURL</key>
 	<string>https://github.com/$(GITHUB_REPOSITORY)/releases/latest/download/appcast-$(APPCAST_ARCH).xml</string>
 	<key>SUPublicEDKey</key>

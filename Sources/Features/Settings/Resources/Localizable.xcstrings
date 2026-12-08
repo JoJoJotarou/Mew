@@ -11,6 +11,16 @@
         }
       }
     },
+    "About" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于"
+          }
+        }
+      }
+    },
     "Active Profile" : {
       "localizations" : {
         "zh-Hans" : {
@@ -61,6 +71,16 @@
         }
       }
     },
+    "Bundled GeoIP and GeoSite routing databases (includes MaxMind GeoLite2 and V2Ray domain-list-community data)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内置 GeoIP 与 GeoSite 路由数据库（包含 MaxMind GeoLite2 与 V2Ray domain-list-community 数据）"
+          }
+        }
+      }
+    },
     "Change…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -77,6 +97,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查更新…"
+          }
+        }
+      }
+    },
+    "Close" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
           }
         }
       }
@@ -241,6 +271,46 @@
         }
       }
     },
+    "Global keyboard shortcut recorder and handler" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全局快捷键录制与响应组件"
+          }
+        }
+      }
+    },
+    "GNU General Public License v3.0" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GNU 通用公共许可证 v3.0"
+          }
+        }
+      }
+    },
+    "GNU General Public License v3.0 (GPL-3.0)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GNU 通用公共许可证 v3.0 (GPL-3.0)"
+          }
+        }
+      }
+    },
+    "In-app software update framework" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用内软件更新框架"
+          }
+        }
+      }
+    },
     "Language" : {
       "localizations" : {
         "zh-Hans" : {
@@ -261,6 +331,16 @@
         }
       }
     },
+    "License & Source" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "许可证与源码"
+          }
+        }
+      }
+    },
     "Light" : {
       "localizations" : {
         "zh-Hans" : {
@@ -277,6 +357,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "日志"
+          }
+        }
+      }
+    },
+    "Mirrored Pulse" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "镜像脉冲"
           }
         }
       }
@@ -331,12 +421,12 @@
         }
       }
     },
-    "Mirrored Pulse" : {
+    "Offline world land mask for the flight-arc chart" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "镜像脉冲"
+            "value" : "用于航线弧图表的离线世界陆地掩码"
           }
         }
       }
@@ -367,6 +457,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开面板"
+          }
+        }
+      }
+    },
+    "Open-Source Acknowledgments" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开源致谢"
           }
         }
       }
@@ -541,6 +641,16 @@
         }
       }
     },
+    "Public Domain" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公共领域"
+          }
+        }
+      }
+    },
     "Restart Core" : {
       "localizations" : {
         "zh-Hans" : {
@@ -557,6 +667,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在运行"
+          }
+        }
+      }
+    },
+    "Source" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "源码"
+          }
+        }
+      }
+    },
+    "Source Code" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "源码"
           }
         }
       }
@@ -671,6 +801,16 @@
         }
       }
     },
+    "Unmodified upstream proxy core binary" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未修改的上游代理内核二进制文件"
+          }
+        }
+      }
+    },
     "Updates" : {
       "localizations" : {
         "zh-Hans" : {
@@ -687,6 +827,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "版本"
+          }
+        }
+      }
+    },
+    "View GPL-3.0 License…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看 GPL-3.0 许可证…"
+          }
+        }
+      }
+    },
+    "YAML parser and serializer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YAML 解析与序列化库"
           }
         }
       }
