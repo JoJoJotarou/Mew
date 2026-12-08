@@ -86,12 +86,7 @@ public struct MenuBarView: View {
 
     private var navigationSection: some View {
         VStack(spacing: 0) {
-            flyoutRow(
-                id: PanelRowID.subscriptions,
-                flyout: .subscriptions,
-                icon: "rectangle.stack",
-                title: Text("Subscriptions", bundle: .module)
-            )
+            SubscriptionRow(model: model)
             // M2-08 will swap in GlobalNodeRow when outboundMode == .global.
             if model.outboundMode != .direct {
                 ProxyGroupsRow(model: model)

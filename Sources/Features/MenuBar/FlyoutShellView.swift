@@ -65,28 +65,34 @@ public struct FlyoutShellView: View {
     public var body: some View {
         let cappedHeight = model.flyoutContentHeight(for: shown, cappedAt: placement.panelFrame.height)
 
-        flyoutContent(for: shown)
-            .frame(width: Metrics.flyoutWidth, height: cappedHeight, alignment: .top)
-            .clipped()
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                heightChanged(height)
+        Group {
+            if shown == .subscriptions {
+                SubscriptionFlyoutView(model: model, maxHeight: placement.panelFrame.height)
+            } else {
+                flyoutContent(for: shown)
+                    .frame(width: Metrics.flyoutWidth, height: cappedHeight, alignment: .top)
+                    .clipped()
             }
-            .panelChrome(room: placement.windowInsets)
-            .opacity(presentation.isShown ? 1 : 0)
-            .offset(x: Self.slide(side: placement.side, isShown: presentation.isShown, reduceMotion: reduceMotion))
-            .padding(placement.windowInsets)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .onAppear {
-                if !presentation.isShown {
-                    withAnimation(Motion.expand) { presentation.isShown = true }
-                }
+        }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+            heightChanged(height)
+        }
+        .panelChrome(room: placement.windowInsets)
+        .opacity(presentation.isShown ? 1 : 0)
+        .offset(x: Self.slide(side: placement.side, isShown: presentation.isShown, reduceMotion: reduceMotion))
+        .padding(placement.windowInsets)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            if !presentation.isShown {
+                withAnimation(Motion.expand) { presentation.isShown = true }
             }
-            .onChange(of: model.activeFlyout) { _, newValue in
-                guard let newValue, newValue.kind == initialFlyout.kind, newValue != shown else { return }
-                withAnimation(reduceMotion ? nil : Motion.expand) {
-                    shown = newValue
-                }
+        }
+        .onChange(of: model.activeFlyout) { _, newValue in
+            guard let newValue, newValue.kind == initialFlyout.kind, newValue != shown else { return }
+            withAnimation(reduceMotion ? nil : Motion.expand) {
+                shown = newValue
             }
+        }
     }
 
     @ViewBuilder
@@ -132,19 +138,7 @@ public struct FlyoutShellView: View {
     @ViewBuilder
     private func rows(for flyout: Flyout) -> some View {
         switch flyout {
-        case .subscriptions:
-            shellInfoRow(
-                title: activeSubscriptionTitle,
-                icon: "checkmark.circle"
-            )
-            shellActionRow(
-                id: PanelRowID.subscriptionManage,
-                title: Text("Manage Subscriptions…", bundle: .module),
-                icon: "list.bullet"
-            ) {
-                model.activateRow(rowID: PanelRowID.subscriptionManage)
-            }
-        case .groups:
+        case .subscriptions, .groups:
             EmptyView()
         case .core:
             shellActionRow(
@@ -172,19 +166,6 @@ public struct FlyoutShellView: View {
         }
     }
 
-    private func shellInfoRow(title: Text, icon: String) -> some View {
-        HStack(spacing: Metrics.columnSpacing) {
-            RowIcon(systemName: icon)
-            title
-                .font(Typography.row)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: Metrics.columnSpacing)
-        }
-        .padding(.horizontal, Metrics.gutter)
-        .frame(height: Metrics.rowHeight)
-    }
-
     private func shellActionRow(
         id: String,
         title: Text,
@@ -209,14 +190,4 @@ public struct FlyoutShellView: View {
         .buttonStyle(PanelRowButtonStyle(isFocused: isFocused))
     }
 
-    private var activeSubscriptionTitle: Text {
-        switch model.activeProfileSummary {
-        case .standby:
-            Text("Standby", bundle: .module)
-        case .subscription(_, let name):
-            Text(verbatim: name)
-        case nil:
-            Text("No active profile", bundle: .module)
-        }
-    }
 }

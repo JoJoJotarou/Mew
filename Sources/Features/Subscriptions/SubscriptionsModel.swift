@@ -39,6 +39,12 @@ public final class SubscriptionsModel {
         preferences[.activeSubscriptionID]
     }
 
+    /// Localized store load error when `state` is `.failed`, or `nil` otherwise.
+    public var loadErrorMessage: String? {
+        guard case .failed(let error) = state else { return nil }
+        return SubscriptionsText.problemString(error)
+    }
+
     @ObservationIgnored private let store: any SubscriptionStore
     @ObservationIgnored private let updater: any SubscriptionUpdating
     @ObservationIgnored private let preferences: any PreferencesStore

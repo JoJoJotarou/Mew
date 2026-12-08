@@ -12,6 +12,8 @@ import Testing
 
 @MainActor
 struct MenuBarViewRenderTests {
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+
     @Test func panelRunning() async throws {
         let model = await makeSessionModel()
         try renderPanel(model, appearance: .aqua)
@@ -56,6 +58,92 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
+    @Test func panelSubscriptionWarningBadge() throws {
+        let sub = makeSubscription(
+            id: "sub-warn",
+            name: "Tokyo High-Speed Line With Very Long Name",
+            upload: 50_000_000_000,
+            download: 120_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(3 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-300)
+        )
+        let model = makeRunningModel(subscriptions: [sub], activeID: sub.id)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelSubscriptionWarningBadgeDark() throws {
+        let sub = makeSubscription(
+            id: "sub-warn",
+            name: "Tokyo High-Speed Line With Very Long Name",
+            upload: 50_000_000_000,
+            download: 120_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(3 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-300)
+        )
+        let model = makeRunningModel(subscriptions: [sub], activeID: sub.id)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func panelSubscriptionCriticalBadge() throws {
+        let sub = makeSubscription(
+            id: "sub-crit",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(20 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-3600),
+            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
+        )
+        let model = makeRunningModel(subscriptions: [sub], activeID: sub.id)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelSubscriptionCriticalBadgeDark() throws {
+        let sub = makeSubscription(
+            id: "sub-crit",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(20 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-3600),
+            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
+        )
+        let model = makeRunningModel(subscriptions: [sub], activeID: sub.id)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func panelSubscriptionEmpty() throws {
+        let model = makeRunningModel(subscriptions: [], activeID: nil)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelSubscriptionEmptyDark() throws {
+        let model = makeRunningModel(subscriptions: [], activeID: nil)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func panelSubscriptionEmptyClipboard() throws {
+        let model = makeRunningModel(
+            subscriptions: [],
+            activeID: nil,
+            clipboardText: "https://sub.example.com/clash?token=abc"
+        )
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelSubscriptionEmptyClipboardDark() throws {
+        let model = makeRunningModel(
+            subscriptions: [],
+            activeID: nil,
+            clipboardText: "https://sub.example.com/clash?token=abc"
+        )
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
     @Test func flyoutGroups() async throws {
         try await renderGroupsFlyout(appearance: .aqua)
     }
@@ -72,14 +160,59 @@ struct MenuBarViewRenderTests {
         try await renderGroupNodeListFlyout(appearance: .darkAqua)
     }
 
-    private func makeRunningModel(mode: ProxyMode = .rule) -> MenuBarModel {
+    @Test func flyoutSubscriptions() throws {
+        try renderSubscriptionsFlyout(focusSecondRow: false, appearance: .aqua)
+    }
+
+    @Test func flyoutSubscriptionsDark() throws {
+        try renderSubscriptionsFlyout(focusSecondRow: false, appearance: .darkAqua)
+    }
+
+    @Test func flyoutSubscriptionsFocused() throws {
+        try renderSubscriptionsFlyout(focusSecondRow: true, appearance: .aqua)
+    }
+
+    @Test func flyoutSubscriptionsFocusedDark() throws {
+        try renderSubscriptionsFlyout(focusSecondRow: true, appearance: .darkAqua)
+    }
+
+    private func makeRunningModel(
+        mode: ProxyMode = .rule,
+        subscriptions: [Subscription]? = nil,
+        activeID: String? = "sub-1",
+        updatingIDs: Set<String> = [],
+        clipboardText: String? = nil
+    ) -> MenuBarModel {
+        let defaultSub = makeSubscription(
+            id: "sub-1",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(30 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-180)
+        )
+        let list = subscriptions ?? [defaultSub]
+        let profile: CoreProfileSummary =
+            if let active = list.first(where: { $0.id == activeID }) {
+                .subscription(id: active.id, name: active.name)
+            } else {
+                .standby
+            }
         let info = CoreRunningInfo(
-            profile: .subscription(id: "sub-1", name: "Tokyo High-Speed"),
+            profile: profile,
             ports: CorePorts(mixed: 7890, controller: 9090),
             mode: mode,
             overrides: []
         )
-        return MenuBarModel(coreState: { .running(info) })
+        return MenuBarModel(
+            coreState: { .running(info) },
+            subscriptions: { list },
+            activeSubscriptionID: { activeID },
+            updatingSubscriptionIDs: { updatingIDs },
+            now: { Self.now },
+            clipboardText: { clipboardText }
+        )
     }
 
     private func makeSessionModel() async -> MenuBarModel {
@@ -193,18 +326,99 @@ struct MenuBarViewRenderTests {
         while session.proxies == nil {
             await Task.yield()
         }
+        let defaultSub = makeSubscription(
+            id: "sub-1",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(30 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-180)
+        )
         let info = CoreRunningInfo(
-            profile: .subscription(id: "sub-1", name: "Tokyo High-Speed"),
+            profile: .subscription(id: defaultSub.id, name: defaultSub.name),
             ports: CorePorts(mixed: 7890, controller: 9090),
             mode: .rule,
             overrides: []
         )
-        return MenuBarModel(session: session, coreState: { .running(info) })
+        return MenuBarModel(
+            session: session,
+            coreState: { .running(info) },
+            subscriptions: { [defaultSub] },
+            activeSubscriptionID: { defaultSub.id },
+            now: { Self.now }
+        )
     }
 
     private func makeNode(_ name: String, type: String, delay: Int?) -> ProxyNode {
         let history = delay.map { [DelayPoint(time: "2026-12-08T00:00:00Z", delay: $0)] } ?? []
         return ProxyNode(name: name, type: type, history: history, now: nil, all: nil, fixed: nil, udp: true)
+    }
+
+    private func makeSubscription(
+        id: String,
+        name: String,
+        upload: Int64? = nil,
+        download: Int64? = nil,
+        total: Int64? = nil,
+        expire: Date? = nil,
+        lastUpdated: Date? = nil,
+        lastFailure: SubscriptionFailure? = nil
+    ) -> Subscription {
+        var sub = Subscription(id: id, name: name, url: URL(string: "https://example.com/\(id)")!)
+        sub.lastUpdated = lastUpdated
+        sub.lastFailure = lastFailure
+        if upload != nil || download != nil || total != nil || expire != nil {
+            sub.usage = SubscriptionUsage(upload: upload, download: download, total: total, expire: expire)
+        }
+        return sub
+    }
+
+    private func makeFlyoutSampleSubscriptions() -> [Subscription] {
+        [
+            makeSubscription(
+                id: "sub-1",
+                name: "Tokyo High-Speed",
+                upload: 10_000_000_000,
+                download: 30_000_000_000,
+                total: 200_000_000_000,
+                expire: Self.now.addingTimeInterval(45 * 86_400),
+                lastUpdated: Self.now.addingTimeInterval(-180)
+            ),
+            makeSubscription(
+                id: "sub-2",
+                name: "Singapore Low Traffic & Expiring Soon",
+                upload: 15_000_000_000,
+                download: 73_000_000_000,
+                total: 100_000_000_000,
+                expire: Self.now.addingTimeInterval(3 * 86_400),
+                lastUpdated: Self.now.addingTimeInterval(-2 * 3_600)
+            ),
+            makeSubscription(
+                id: "sub-3",
+                name: "Hong Kong Exhausted & Expired",
+                upload: 20_000_000_000,
+                download: 77_000_000_000,
+                total: 100_000_000_000,
+                expire: Self.now.addingTimeInterval(-2 * 86_400),
+                lastUpdated: Self.now.addingTimeInterval(-2 * 86_400),
+                lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-600), reason: .httpStatus(403))
+            ),
+            makeSubscription(
+                id: "sub-4",
+                name: "Self-hosted Backup",
+                lastUpdated: Self.now.addingTimeInterval(-30)
+            ),
+            makeSubscription(
+                id: "sub-5",
+                name: "Osaka Syncing Now",
+                upload: 5_000_000_000,
+                download: 20_000_000_000,
+                total: 100_000_000_000,
+                expire: Self.now.addingTimeInterval(90 * 86_400),
+                lastUpdated: Self.now.addingTimeInterval(-7_200)
+            ),
+        ]
     }
 
     private func renderPanel(
@@ -237,6 +451,21 @@ struct MenuBarViewRenderTests {
         let flyout = Flyout.groups(selectedGroup: "Hong Kong")
         model.openFlyout(flyout, anchorOffset: 100)
         try renderFlyout(model, flyout: flyout, appearance: appearance, function: function)
+    }
+
+    private func renderSubscriptionsFlyout(
+        focusSecondRow: Bool,
+        appearance: NSAppearance.Name,
+        function: String = #function
+    ) throws {
+        let subs = makeFlyoutSampleSubscriptions()
+        let model = makeRunningModel(subscriptions: subs, activeID: "sub-1", updatingIDs: ["sub-5"])
+        model.panelDidOpen()
+        model.openFlyout(.subscriptions, anchorOffset: 100, focusFirst: focusSecondRow)
+        if focusSecondRow {
+            model.moveFocusDown()
+        }
+        try renderFlyout(model, flyout: .subscriptions, appearance: appearance, function: function)
     }
 
     private func renderFlyout(

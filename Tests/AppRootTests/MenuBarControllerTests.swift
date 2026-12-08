@@ -273,7 +273,16 @@ struct MenuBarControllerTests {
     @Test func keyboardRoutingRespectsTextViewFirstResponderExceptEscapeAndShortcuts() throws {
         var openedSettings = 0
         var quits = 0
-        let model = MenuBarModel(onOpenSettings: { openedSettings += 1 })
+        let sub = Subscription(
+            id: "sub-1",
+            name: "Tokyo",
+            url: try #require(URL(string: "https://example.com/sub"))
+        )
+        let model = MenuBarModel(
+            subscriptions: { [sub] },
+            activeSubscriptionID: { sub.id },
+            onOpenSettings: { openedSettings += 1 }
+        )
         let (controller, _) = openController(model)
         controller.quit = { quits += 1 }
 

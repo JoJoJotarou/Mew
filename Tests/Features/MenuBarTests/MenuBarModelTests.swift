@@ -90,7 +90,7 @@ struct MenuBarModelTests {
         model.panelDidOpen()
 
         model.openFlyout(.subscriptions, anchorOffset: 80, focusFirst: true)
-        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.subscriptionManage)
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.subscriptionImportClipboard)
 
         // Reassigning the same flyout must not leave `pendingKeyboardFocusFirst` armed for the next open.
         model.openFlyout(.subscriptions, anchorOffset: 80, focusFirst: true)
