@@ -87,6 +87,7 @@ flowchart LR
     MainApp --> AppRoot
     MainApp --> MihomoLive & ProfilesLive & RuntimeLive & PlatformLive
     AppRoot --> MenuBarFeature & MainWindowFeature & SettingsFeature
+    AppRoot & SettingsFeature --> KeyboardShortcuts
     MenuBarFeature & MainWindowFeature & SettingsFeature --> Runtime & Profiles & DesignSystem
     MenuBarFeature & MainWindowFeature --> Mihomo
     MenuBarFeature & SettingsFeature --> Platform
@@ -104,6 +105,7 @@ flowchart LR
 | 四个领域，按「什么一起变」来分 | 跟内核说话、订阅和配置、跑起来并接管、root 那一侧；一个画面或一个接口一个 target 会把接线乘上好几倍（见「暂不做」） |
 | `CoreSession` 放在 `Mihomo`，不放在某个 feature 里 | 面板和主窗口显示的是同一份实时状态；`AppModel` 持有唯一的那个实例，由它负责落每一次更新，连接也只 diff 一次 |
 | Yams 只出现在 `Profiles`，唯一带第三方包的 Core | 只有 composer 读 YAML，而它是纯逻辑，不构建应用就能测；root helper 从不解析 YAML，所以以 root 跑的那部分代码保持很小 |
+| KeyboardShortcuts 只出现在 `SettingsFeature` 与 `AppRoot` | 全局快捷键没有领域逻辑：`SettingsFeature` 定义快捷键名与录制框，`AppRoot` 监听按键事件开关菜单栏面板 |
 | `Helper` 没有 Live | 它的另一侧是 root helper，一个只依赖 `Helper` 的可执行 target |
 | 内核控制器走本地 HTTP 加一个随机密钥 | 内核在 unix socket 控制器上会跳过密钥，而 `URLSession` 连不了 unix socket |
 | 订阅放在主窗口，不放在设置里 | 它们是用户的内容，状态一直在变（用量、到期、更新失败）；设置放的是配一次就不再动的偏好 |

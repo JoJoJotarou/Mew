@@ -89,6 +89,7 @@ flowchart LR
     MainApp --> AppRoot
     MainApp --> MihomoLive & ProfilesLive & RuntimeLive & PlatformLive
     AppRoot --> MenuBarFeature & MainWindowFeature & SettingsFeature
+    AppRoot & SettingsFeature --> KeyboardShortcuts
     MenuBarFeature & MainWindowFeature & SettingsFeature --> Runtime & Profiles & DesignSystem
     MenuBarFeature & MainWindowFeature --> Mihomo
     MenuBarFeature & SettingsFeature --> Platform
@@ -106,6 +107,7 @@ flowchart LR
 | Four domains, split by what changes together | talking to the core, subscriptions and config, running and taking over, the root side; a target per screen or endpoint multiplies wiring (see Not yet) |
 | `CoreSession` in `Mihomo`, not in a feature | the panel and the main window show the same live state; `AppModel` holds the one instance, which applies each update and diffs connections once |
 | Yams only in `Profiles`, the one Core with a package | only the composer reads YAML, and it is pure logic tested without the app; the root helper never parses YAML, so the code that runs as root stays small |
+| KeyboardShortcuts only in `SettingsFeature` and `AppRoot` | global hotkeys have no domain logic: `SettingsFeature` owns the shortcut name and recorder, and `AppRoot` listens for key events to toggle the menu bar panel |
 | `Helper` has no Live | its other side is the root helper, an executable target that depends on `Helper` alone |
 | The core's controller on local HTTP with a random secret | the core skips the secret on its unix-socket controller, and `URLSession` cannot talk to a unix socket |
 | Subscriptions in the main window, not Settings | they are the user's content with changing state (usage, expiry, failed updates); Settings holds set-once preferences |

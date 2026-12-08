@@ -291,6 +291,16 @@
         }
       }
     },
+    "Open Panel" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开面板"
+          }
+        }
+      }
+    },
     "Port changes restart the core." : {
       "localizations" : {
         "zh-Hans" : {

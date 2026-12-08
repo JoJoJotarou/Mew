@@ -1,9 +1,12 @@
 import AppKit
 import DesignSystem
+import KeyboardShortcuts
 import MenuBarFeature
 import Runtime
+import SettingsFeature
 import SwiftUI
 import Testing
+import os
 
 @testable import AppRoot
 
@@ -68,6 +71,74 @@ struct MenuBarControllerTests {
         controller.closePanel()
         #expect(!controller.isPanelOpen)
         #expect(!model.isPanelOpen)
+    }
+
+    @Test func togglePanelSwitchesOpenStateAndExposesShortcutName() {
+        #expect(KeyboardShortcuts.Name.togglePanel.rawValue == "togglePanel")
+        #expect(KeyboardShortcuts.Name.togglePanel.initialShortcut == nil)
+
+        let model = MenuBarModel()
+        let controller = MenuBarController(
+            model: model,
+            workspaceNotificationCenter: NotificationCenter(),
+            defaultNotificationCenter: NotificationCenter()
+        )
+        controller.showsWindows = false
+
+        // Without install() or a placement override, togglePanel() stays closed safely.
+        controller.togglePanel()
+        #expect(!controller.isPanelOpen)
+        #expect(!model.isPanelOpen)
+
+        let placement = makePlacement()
+        controller.panelPlacement = { placement }
+        controller.togglePanel()
+        settle(controller.window)
+        #expect(controller.isPanelOpen)
+        #expect(model.isPanelOpen)
+
+        controller.togglePanel()
+        #expect(!controller.isPanelOpen)
+        #expect(!model.isPanelOpen)
+    }
+
+    @Test func shortcutListenerReplacesPreviousSubscriptionWithoutDuplicateTogglesAndCancelsOnDeinit() async {
+        let (stream1, cont1) = AsyncStream.makeStream(of: Void.self)
+        let (stream2, cont2) = AsyncStream.makeStream(of: Void.self)
+        let terminated1 = OSAllocatedUnfairLock(initialState: false)
+        let terminated2 = OSAllocatedUnfairLock(initialState: false)
+        cont1.onTermination = { _ in terminated1.withLock { $0 = true } }
+        cont2.onTermination = { _ in terminated2.withLock { $0 = true } }
+
+        let placement = makePlacement()
+        let model = MenuBarModel()
+        var controller: MenuBarController? = MenuBarController(
+            model: model,
+            workspaceNotificationCenter: NotificationCenter(),
+            defaultNotificationCenter: NotificationCenter()
+        )
+        controller?.showsWindows = false
+        controller?.panelPlacement = { placement }
+
+        // Installing a second listener must cancel the first so an event never double-toggles.
+        controller?.installShortcutListener(events: { stream1 })
+        controller?.installShortcutListener(events: { stream2 })
+        #expect(controller?.hasActiveShortcutListener == true)
+
+        cont2.yield(())
+        for _ in 0..<50 where controller?.isPanelOpen == false {
+            await Task.yield()
+        }
+        #expect(controller?.isPanelOpen == true)
+        #expect(terminated1.withLock { $0 })
+
+        // Releasing controller cancels the active listener cleanly in deinit.
+        controller?.closePanel()
+        controller = nil
+        for _ in 0..<50 where !terminated2.withLock({ $0 }) {
+            await Task.yield()
+        }
+        #expect(terminated2.withLock { $0 })
     }
 
     @Test func flyoutOpensSwapsAndPushesSameWindowForGroups() throws {

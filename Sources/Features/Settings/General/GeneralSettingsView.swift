@@ -1,4 +1,5 @@
 import Foundation
+import KeyboardShortcuts
 import Platform
 import SwiftUI
 
@@ -36,6 +37,9 @@ struct GeneralSettingsView: View {
                     }
                 } label: {
                     Text("Language", bundle: .module)
+                }
+                KeyboardShortcuts.Recorder(for: .togglePanel) {
+                    Text("Open Panel", bundle: .module)
                 }
             }
 

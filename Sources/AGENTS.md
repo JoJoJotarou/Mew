@@ -7,8 +7,8 @@ rationale in [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 
 | Folder | Target | Holds | May depend on |
 | --- | --- | --- | --- |
-| `AppRoot/` | `AppRoot` | `AppServices`, `AppModel`, `AppScenes` | `*Feature`, `<Domain>` |
-| `Features/<Name>/` | `<Name>Feature` | one user area: screens, `<Name>Model`, `Resources/Localizable.xcstrings` | `<Domain>`, `DesignSystem`, `Kits` |
+| `AppRoot/` | `AppRoot` | `AppServices`, `AppModel`, `AppScenes` | `*Feature`, `<Domain>`, KeyboardShortcuts |
+| `Features/<Name>/` | `<Name>Feature` | one user area: screens, `<Name>Model`, `Resources/Localizable.xcstrings` | `<Domain>`, `DesignSystem`, `Kits`; `SettingsFeature` also KeyboardShortcuts |
 | `DesignSystem/` | `DesignSystem` | Mew's look from DESIGN.md: `Palette`, `Typography`, `Metrics`, `Radius`, `Motion`; no domain | `Kits` only |
 | `Domains/<Name>/` | `<Name>` | protocols, value types, pure logic, `Mocks/` (`#if DEBUG`) | other `<Domain>` (acyclic), `Kits`; `Profiles` also Yams |
 | `Domains/<Name>Live/` | `<Name>Live` | real system/network/file implementations | its Core, other Cores, `Kits` (never another Live) |
@@ -18,7 +18,7 @@ rationale in [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 - Create `Kits/<Name>/` (app-agnostic wrappers) only when first needed.
 - Always scaffold features with `make feature NAME=<Name> CORES="..."` — never by hand. Do not name modules after SwiftUI types (`Settings`, `App`).
 - Add each new domain's Core + Live targets to `AppModules` (for `MainApp`) and optionally export a `<Domain>Domain` product in `Package.swift` for future widgets/extensions.
-- Mew's domains are `Mihomo`, `Profiles`, `Runtime` and `Helper` ([map](../docs/ARCHITECTURE.md#mews-modules)); place new code in one of them before proposing another. Each third-party package has one door, the only target that depends on it: Sparkle in `PlatformLive`, and Yams (approved for the config composer, added with it) in `Profiles`. The root helper, `NetworkHelper`, is an executable target that depends on `Helper` alone.
+- Mew's domains are `Mihomo`, `Profiles`, `Runtime` and `Helper` ([map](../docs/ARCHITECTURE.md#mews-modules)); place new code in one of them before proposing another. Each third-party package has a narrow door: Sparkle in `PlatformLive`, Yams (approved for the config composer, added with it) in `Profiles`, and KeyboardShortcuts in `SettingsFeature` and `AppRoot`. The root helper, `NetworkHelper`, is an executable target that depends on `Helper` alone.
 - An executable the app bundles in `Contents/Helpers/` (`CoreSupervisor` now, `NetworkHelper` later) is a SwiftPM `executableTarget` the tests build, and a command-line tool target in `App/App.xcodeproj` compiling the same folder (a synchronized group) that the App target embeds; see [App/AGENTS.md](../App/AGENTS.md).
 - Only `App/Application/MainApp.swift` instantiates Live services. Cross-feature actions pass closures from `AppRoot` or open windows by id (`openWindow`).
 
