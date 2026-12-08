@@ -14,6 +14,7 @@ public enum FlyoutKind: Equatable, Hashable, Sendable {
     case groups
     case global
     case core
+    case issues
 }
 
 /// The active second-level flyout route shown beside the main panel.
@@ -22,6 +23,7 @@ public enum Flyout: Equatable, Hashable, Sendable {
     case groups(selectedGroup: String?)
     case global
     case core
+    case issues
 
     /// The flyout window kind that hosts this route.
     public var kind: FlyoutKind {
@@ -30,6 +32,7 @@ public enum Flyout: Equatable, Hashable, Sendable {
         case .groups: .groups
         case .global: .global
         case .core: .core
+        case .issues: .issues
         }
     }
 
@@ -44,6 +47,7 @@ public enum Flyout: Equatable, Hashable, Sendable {
 
 /// Stable identifiers for keyboard-navigable rows in the main panel and flyouts.
 public enum PanelRowID {
+    public static let issues = "main.issues"
     public static let subscriptions = "main.subscriptions"
     public static let subscriptionEmptyImport = "main.subscriptions.importClipboard"
     public static let groups = "main.groups"
@@ -61,6 +65,7 @@ public enum PanelRowID {
 
     public static let groupPrefix = "flyout.groups.group."
     public static let nodePrefix = "flyout.groups.node."
+    public static let issuePrefix = "flyout.issues.item."
 
     public static func subscriptionItem(_ id: String) -> String {
         "\(subscriptionItemPrefix)\(id)"
@@ -69,6 +74,13 @@ public enum PanelRowID {
     public static func subscriptionID(fromItemRowID rowID: String) -> String? {
         guard rowID.hasPrefix(subscriptionItemPrefix) else { return nil }
         return String(rowID.dropFirst(subscriptionItemPrefix.count))
+    }
+
+    public static func issue(_ id: String) -> String { issuePrefix + id }
+
+    public static func issueID(fromRowID rowID: String) -> String? {
+        guard rowID.hasPrefix(issuePrefix) else { return nil }
+        return String(rowID.dropFirst(issuePrefix.count))
     }
 
     public static let coreCloseConnections = "flyout.core.closeConnections"
@@ -163,7 +175,7 @@ public final class MenuBarModel {
             return showsSearch(inGroup: groupName)
         case .global:
             return totalMemberCount(ofGroup: Self.globalGroupName) > 0
-        case .groups(selectedGroup: nil), .subscriptions, .core, nil:
+        case .groups(selectedGroup: nil), .subscriptions, .core, .issues, nil:
             return false
         }
     }
@@ -530,6 +542,156 @@ public final class MenuBarModel {
     /// Current timestamp from the injected `now` closure.
     public var currentDate: Date {
         nowProvider()
+    }
+
+    /// Active abnormal conditions ordered with `.blocking` before `.warning`.
+    public var issues: [CoreIssue] {
+        var collected = CoreIssue.from(coreState: coreState)
+
+        if subscriptionsLoadError != nil {
+            collected.append(
+                CoreIssue(
+                    severity: .blocking,
+                    source: .subscription,
+                    kind: .subscriptionLoadFailed,
+                    action: .openSubscriptions
+                )
+            )
+        }
+
+        if let active = activeSubscription {
+            let isUpdating = updatingSubscriptionIDs.contains(active.id)
+            if let badge = SubscriptionFormatting.badge(for: active, isUpdating: isUpdating, now: now) {
+                switch badge {
+                case .updating:
+                    break
+                case .failed:
+                    collected.append(
+                        CoreIssue(
+                            severity: .warning,
+                            source: .subscription,
+                            kind: .subscriptionUpdateFailed(id: active.id, name: active.name),
+                            action: .retrySubscriptionUpdate(id: active.id)
+                        )
+                    )
+                case .expired:
+                    collected.append(
+                        CoreIssue(
+                            severity: .warning,
+                            source: .subscription,
+                            kind: .subscriptionExpired(id: active.id, name: active.name),
+                            action: .openSubscriptions
+                        )
+                    )
+                case .expiresSoon:
+                    collected.append(
+                        CoreIssue(
+                            severity: .warning,
+                            source: .subscription,
+                            kind: .subscriptionExpiringSoon(id: active.id, name: active.name),
+                            action: .openSubscriptions
+                        )
+                    )
+                case .lowTraffic(let percentLeft):
+                    let remaining = active.usage.flatMap(SubscriptionFormatting.remainingFraction)
+                    let isExhausted = (remaining.map { $0 <= 0 } ?? false) || percentLeft == 0
+                    let kind: CoreIssue.Kind =
+                        isExhausted
+                        ? .subscriptionExhausted(id: active.id, name: active.name)
+                        : .subscriptionLowTraffic(id: active.id, name: active.name)
+                    collected.append(
+                        CoreIssue(
+                            severity: .warning,
+                            source: .subscription,
+                            kind: kind,
+                            action: .openSubscriptions
+                        )
+                    )
+                }
+            }
+        }
+
+        if isCoreRunning, let groupName = activeGroupWithAllNodesTimedOut() {
+            collected.append(
+                CoreIssue(
+                    severity: .warning,
+                    source: .proxyGroup,
+                    kind: .activeGroupAllTimedOut(groupName: groupName),
+                    action: nil
+                )
+            )
+        }
+
+        return CoreIssue.sorted(collected)
+    }
+
+    /// Whether any active issue is `.blocking` (used to drive the menu bar error icon).
+    ///
+    /// Reads only the blocking-capable inputs (`coreState` and `subscriptionsLoadError`) so
+    /// status-icon observation never subscribes to proxy-group or latency updates.
+    public var hasBlockingIssue: Bool {
+        if case .failed = coreState { return true }
+        return subscriptionsLoadError != nil
+    }
+
+    /// Whether activating the Hero status-line issues row opens `Flyout.issues` rather than
+    /// invoking a single issue's inline action directly.
+    var opensIssuesFlyout: Bool {
+        let active = issues
+        guard !active.isEmpty else { return false }
+        if case .stopped = coreState { return true }
+        return active.count > 1
+    }
+
+    /// Executes an issue's remediation action from the Hero status line or issues flyout.
+    public func performIssueAction(_ action: CoreIssue.Action) {
+        switch action {
+        case .openSettings:
+            requestOpenSettings()
+        case .openSubscriptions:
+            requestOpenMainWindow()
+        case .retrySubscriptionUpdate(let id):
+            if activeFlyout?.kind == .issues {
+                closeFlyout()
+            }
+            updateSubscription(id)
+        case .restartCore:
+            if activeFlyout?.kind == .issues {
+                closeFlyout()
+            }
+            onRestartCore?()
+        }
+    }
+
+    private func activeGroupWithAllNodesTimedOut() -> String? {
+        guard let targetGroup = primaryActiveProxyGroupName() else { return nil }
+        let testableNodes = uniqueMembers(ofGroup: targetGroup).filter(isTestableNode)
+        guard !testableNodes.isEmpty else { return nil }
+        guard testableNodes.allSatisfy({ latency(of: $0) == .timeout }) else { return nil }
+        return targetGroup
+    }
+
+    private func primaryActiveProxyGroupName() -> String? {
+        switch outboundMode {
+        case .direct:
+            return nil
+        case .global:
+            return Self.globalGroupName
+        case .rule:
+            let preferredGroups =
+                proxyGroups.filter { ProxyGroupKind(mihomoType: $0.type) == .select }
+                + proxyGroups.filter { ProxyGroupKind(mihomoType: $0.type) != .select }
+            guard let root = preferredGroups.first else { return nil }
+            if uniqueMembers(ofGroup: root.name).contains(where: isTestableNode) {
+                return root.name
+            }
+            for step in pickPath(of: root.name) where isGroup(step) {
+                if uniqueMembers(ofGroup: step).contains(where: isTestableNode) {
+                    return step
+                }
+            }
+            return root.name
+        }
     }
 
     /// Active outbound routing mode: optimistic selection or live `CoreRunningInfo.mode`
@@ -1186,6 +1348,7 @@ public final class MenuBarModel {
     /// Opens `flyout` at `anchorOffset` below the panel top.
     public func openFlyout(_ flyout: Flyout, anchorOffset: CGFloat, focusFirst: Bool = false) {
         guard isPanelOpen else { return }
+        if case .issues = flyout, issues.isEmpty { return }
         defer { pendingKeyboardFocusFirst = false }
         clockTick &+= 1
         flyoutClosedByClick = nil
@@ -1464,6 +1627,8 @@ public final class MenuBarModel {
                 rows: flyoutRows(for: flyout).count,
                 sections: flyoutSectionCount(for: flyout)
             ).height(cappedAt: maxHeight)
+        case .issues:
+            return IssuesFlyoutLayout(issueCount: issues.count).height(cappedAt: maxHeight)
         }
     }
 
@@ -1484,7 +1649,7 @@ public final class MenuBarModel {
             return ProxyFlyoutLayout.globalNodes(
                 count: totalMemberCount(ofGroup: Self.globalGroupName)
             ).height(cappedAt: maxHeight)
-        case .subscriptions, .core:
+        case .subscriptions, .core, .issues:
             return flyoutContentHeight(for: flyout, cappedAt: maxHeight)
         }
     }
@@ -1554,6 +1719,21 @@ public final class MenuBarModel {
         }
 
         switch rowID {
+        case PanelRowID.issues:
+            let active = issues
+            guard !active.isEmpty else { return false }
+            if opensIssuesFlyout {
+                let anchor = max(rowAnchor(for: rowID), 9)
+                if viaKeyboard {
+                    openFlyout(.issues, anchorOffset: anchor, focusFirst: true)
+                } else {
+                    toggleFlyout(.issues, anchorOffset: anchor)
+                }
+                return true
+            }
+            guard let action = active.first?.action else { return false }
+            performIssueAction(action)
+            return true
         case PanelRowID.subscriptions:
             if subscriptionsLoadError != nil || subscriptions.isEmpty {
                 requestOpenMainWindow()
@@ -1651,6 +1831,13 @@ public final class MenuBarModel {
                 selectSubscription(id)
                 return true
             }
+            if let issueID = PanelRowID.issueID(fromRowID: rowID),
+                let issue = issues.first(where: { $0.id == issueID })
+            {
+                guard let action = issue.action else { return false }
+                performIssueAction(action)
+                return true
+            }
             return false
         }
     }
@@ -1663,6 +1850,15 @@ public final class MenuBarModel {
 
     func currentMainPanelRows() -> [NavigableRow] {
         var rows: [NavigableRow] = []
+        let activeIssues = issues
+        if !activeIssues.isEmpty {
+            let opensFlyout = opensIssuesFlyout
+            if opensFlyout || activeIssues.first?.action != nil {
+                rows.append(
+                    NavigableRow(id: PanelRowID.issues, isEnabled: true, opensFlyout: opensFlyout)
+                )
+            }
+        }
         if subscriptionsLoadError != nil {
             rows.append(NavigableRow(id: PanelRowID.subscriptions, opensFlyout: false))
         } else if subscriptions.isEmpty {
@@ -1765,6 +1961,8 @@ public final class MenuBarModel {
             }
             rows.append(NavigableRow(id: PanelRowID.coreOpenLogs))
             return rows
+        case .issues:
+            return issues.map { NavigableRow(id: PanelRowID.issue($0.id), isEnabled: $0.action != nil) }
         }
     }
 
@@ -2043,6 +2241,10 @@ public final class MenuBarModel {
             return true
         }
         switch rowID {
+        case PanelRowID.issues:
+            guard opensIssuesFlyout else { return false }
+            openFlyout(.issues, anchorOffset: max(rowAnchor(for: rowID), 9), focusFirst: focusFirst)
+            return true
         case PanelRowID.subscriptions:
             guard subscriptionsLoadError == nil, !subscriptions.isEmpty else { return false }
             openFlyout(.subscriptions, anchorOffset: rowAnchor(for: rowID), focusFirst: focusFirst)
@@ -2070,7 +2272,7 @@ public final class MenuBarModel {
 
     private func isFlyoutKindCompatible(_ kind: FlyoutKind, with mode: ProxyMode) -> Bool {
         switch kind {
-        case .subscriptions, .core: true
+        case .subscriptions, .core, .issues: true
         case .groups: mode == .rule
         case .global: mode == .global
         }
@@ -2264,6 +2466,26 @@ struct ProxyFlyoutLayout {
     static func globalNodes(count: Int) -> Self {
         let head = topPadding + headerHeight + dividerSpacing + dividerHeight
         return Self(head: head, rowCount: count)
+    }
+}
+
+/// Pure height calculation for `IssuesFlyoutView`.
+struct IssuesFlyoutLayout {
+    static let topPadding: CGFloat = PanelMetrics.flyoutFirstRowTop
+    static let bottomPadding: CGFloat = Metrics.sectionSpacing
+
+    let issueCount: Int
+
+    var fullHeight: CGFloat {
+        Self.topPadding + CGFloat(max(issueCount, 1)) * Metrics.twoLineRowHeight + Self.bottomPadding
+    }
+
+    func height(cappedAt maxHeight: CGFloat) -> CGFloat {
+        let full = fullHeight
+        guard full > maxHeight else { return full }
+        let room = maxHeight - Self.topPadding - Self.bottomPadding
+        let visibleRows = max(1, Int((room / Metrics.twoLineRowHeight).rounded(.down)))
+        return Self.topPadding + CGFloat(visibleRows) * Metrics.twoLineRowHeight + Self.bottomPadding
     }
 }
 

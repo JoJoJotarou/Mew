@@ -134,6 +134,57 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
+    @Test func heroWarningIssue() async throws {
+        let model = await makeWarningIssueModel()
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroWarningIssueDark() async throws {
+        let model = await makeWarningIssueModel()
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func heroMultipleIssues() throws {
+        let model = makeMultipleIssuesModel()
+        #expect(model.issues.count == 2)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroMultipleIssuesDark() throws {
+        let model = makeMultipleIssuesModel()
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func heroRunningMultipleWarnings() async throws {
+        let model = await makeRunningMultipleWarningsModel()
+        #expect(model.issues.count == 2)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroRunningMultipleWarningsDark() async throws {
+        let model = await makeRunningMultipleWarningsModel()
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func heroStoppedWithWarning() throws {
+        let expiredSub = makeSubscription(
+            id: "sub-stopped-warn",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(-2 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-3 * 86_400)
+        )
+        let model = MenuBarModel(
+            coreState: { .stopped },
+            subscriptions: { [expiredSub] },
+            activeSubscriptionID: { expiredSub.id },
+            now: { Self.now }
+        )
+        try renderPanel(model, appearance: .aqua)
+    }
+
     @Test func panelFocusedRow() async throws {
         let model = await makeSessionModel()
         model.panelDidOpen()
@@ -274,6 +325,14 @@ struct MenuBarViewRenderTests {
         try await renderGlobalNodesFlyout(appearance: .darkAqua)
     }
 
+    @Test func flyoutIssues() async throws {
+        try await renderIssuesFlyout(appearance: .aqua)
+    }
+
+    @Test func flyoutIssuesDark() async throws {
+        try await renderIssuesFlyout(appearance: .darkAqua)
+    }
+
     private func makeRunningModel(
         mode: ProxyMode = .rule,
         subscriptions: [Subscription]? = nil,
@@ -331,10 +390,101 @@ struct MenuBarViewRenderTests {
         try await renderCoreFlyout(full: false, appearance: .darkAqua)
     }
 
+    private func makeWarningIssueModel() async -> MenuBarModel {
+        let failedSub = makeSubscription(
+            id: "sub-warn",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(30 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-3_600),
+            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
+        )
+        return await makeSessionModel(subscriptions: [failedSub], activeID: failedSub.id)
+    }
+
+    private func makeMultipleIssuesModel() -> MenuBarModel {
+        let expiredSub = makeSubscription(
+            id: "sub-crit",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(-2 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-3 * 86_400),
+            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
+        )
+        return MenuBarModel(
+            coreState: { .failed(.process(.portInUse(port: 7890, use: .mixed))) },
+            subscriptions: { [expiredSub] },
+            activeSubscriptionID: { expiredSub.id },
+            now: { Self.now }
+        )
+    }
+
+    private func makeRunningMultipleWarningsModel() async -> MenuBarModel {
+        let deadSnapshot = ProxySnapshot(proxies: [
+            "GLOBAL": ProxyNode(
+                name: "GLOBAL", type: "Selector", history: [], now: "Proxy", all: ["Proxy"], fixed: nil),
+            "Proxy": ProxyNode(
+                name: "Proxy", type: "Selector", history: [], now: "Dead-01",
+                all: ["DIRECT", "Dead-01", "Dead-02"], fixed: nil),
+            "DIRECT": ProxyNode(name: "DIRECT", type: "Direct", history: [], now: nil, all: nil, fixed: nil),
+            "Dead-01": ProxyNode(
+                name: "Dead-01",
+                type: "Shadowsocks",
+                history: [DelayPoint(time: "2026-12-08T00:00:00Z", delay: 0)],
+                now: nil,
+                all: nil,
+                fixed: nil
+            ),
+            "Dead-02": ProxyNode(
+                name: "Dead-02",
+                type: "Shadowsocks",
+                history: [DelayPoint(time: "2026-12-08T00:00:00Z", delay: 0)],
+                now: nil,
+                all: nil,
+                fixed: nil
+            ),
+        ])
+        let client = MockMihomoClient(proxies: deadSnapshot)
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: client, streams: MockMihomoStreams())
+        while session.proxies == nil {
+            await Task.yield()
+        }
+        let failedSub = makeSubscription(
+            id: "sub-warn-2",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(30 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-3_600),
+            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
+        )
+        let info = CoreRunningInfo(
+            profile: .subscription(id: failedSub.id, name: failedSub.name),
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: []
+        )
+        return MenuBarModel(
+            session: session,
+            coreState: { .running(info) },
+            subscriptions: { [failedSub] },
+            activeSubscriptionID: { failedSub.id },
+            now: { Self.now }
+        )
+    }
+
     private func makeSessionModel(
         mode: ProxyMode = .rule,
         chartStyle: HeroChartStyle = .curve,
-        heroLayout: HeroTodayLayout = .sideBySide
+        heroLayout: HeroTodayLayout = .sideBySide,
+        subscriptions customSubscriptions: [Subscription]? = nil,
+        activeID customActiveID: String? = nil
     ) async -> MenuBarModel {
         let snapshot = ProxySnapshot(proxies: [
             "GLOBAL": ProxyNode(
@@ -464,8 +614,11 @@ struct MenuBarViewRenderTests {
         ledger.start()
         ledger.ingest(TrafficSample(up: 0, down: 0, upTotal: 0, downTotal: 0))
         ledger.ingest(TrafficSample(up: 14_200, down: 1_340_000, upTotal: 124_000_000, downTotal: 2_380_000_000))
+        let activeSub = customSubscriptions ?? [defaultSub]
+        let resolvedActiveID = customActiveID ?? defaultSub.id
+        let activeName = activeSub.first(where: { $0.id == resolvedActiveID })?.name ?? defaultSub.name
         let info = CoreRunningInfo(
-            profile: .subscription(id: defaultSub.id, name: defaultSub.name),
+            profile: .subscription(id: resolvedActiveID, name: activeName),
             ports: CorePorts(mixed: 7890, controller: 9090),
             mode: mode,
             overrides: []
@@ -474,8 +627,8 @@ struct MenuBarViewRenderTests {
             session: session,
             trafficLedger: ledger,
             coreState: { .running(info) },
-            subscriptions: { [defaultSub] },
-            activeSubscriptionID: { defaultSub.id },
+            subscriptions: { activeSub },
+            activeSubscriptionID: { resolvedActiveID },
             now: { Self.now }
         )
         model.chartStyle = chartStyle
@@ -730,6 +883,62 @@ struct MenuBarViewRenderTests {
         model.openFlyout(.core, anchorOffset: 240)
         await model.refreshCoreMaintenance()
         try renderFlyout(model, flyout: .core, rowTop: 420, appearance: appearance, function: function)
+    }
+
+    private func renderIssuesFlyout(
+        appearance: NSAppearance.Name,
+        function: String = #function
+    ) async throws {
+        let deadSnapshot = ProxySnapshot(proxies: [
+            "GLOBAL": ProxyNode(
+                name: "GLOBAL", type: "Selector", history: [], now: "Proxy", all: ["Proxy"], fixed: nil),
+            "Proxy": ProxyNode(
+                name: "Proxy", type: "Selector", history: [], now: "Dead-01",
+                all: ["DIRECT", "Dead-01"], fixed: nil),
+            "DIRECT": ProxyNode(name: "DIRECT", type: "Direct", history: [], now: nil, all: nil, fixed: nil),
+            "Dead-01": ProxyNode(
+                name: "Dead-01",
+                type: "Shadowsocks",
+                history: [DelayPoint(time: "2026-12-08T00:00:00Z", delay: 0)],
+                now: nil,
+                all: nil,
+                fixed: nil
+            ),
+        ])
+        let client = MockMihomoClient(proxies: deadSnapshot)
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: client, streams: MockMihomoStreams())
+        while session.proxies == nil {
+            await Task.yield()
+        }
+        let failedSub = makeSubscription(
+            id: "sub-crit",
+            name: "Tokyo High-Speed",
+            upload: 10_000_000_000,
+            download: 30_000_000_000,
+            total: 200_000_000_000,
+            expire: Self.now.addingTimeInterval(30 * 86_400),
+            lastUpdated: Self.now.addingTimeInterval(-3_600),
+            lastFailure: SubscriptionFailure(date: Self.now.addingTimeInterval(-120), reason: .timedOut)
+        )
+        let info = CoreRunningInfo(
+            profile: .subscription(id: failedSub.id, name: failedSub.name),
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: []
+        )
+        let model = MenuBarModel(
+            session: session,
+            coreState: { .running(info) },
+            subscriptions: { [failedSub] },
+            subscriptionsLoadError: { "Could not read subscriptions.json" },
+            activeSubscriptionID: { failedSub.id },
+            now: { Self.now }
+        )
+        model.panelDidOpen()
+        let flyout = Flyout.issues
+        model.openFlyout(flyout, anchorOffset: 9, focusFirst: true)
+        try renderFlyout(model, flyout: flyout, appearance: appearance, function: function)
     }
 
     private func renderFlyout(

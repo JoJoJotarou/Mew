@@ -109,32 +109,13 @@ public enum HeroHeadline: Equatable {
     }
 
     private static func resolveFailure(_ failure: CoreFailure) -> HeroHeadline {
-        switch failure {
-        case .process(.portInUse(let port, _)):
-            let portText = String(port)
-            return .alert(
-                title: String(localized: "Port \(portText) is in use", bundle: .module),
-                detail: String(
-                    localized: "Quit the app using the port, or change it in Settings.",
-                    bundle: .module
-                )
-            )
-        case .samePort, .invalidPort:
-            return .alert(
-                title: String(localized: "Invalid port configuration", bundle: .module),
-                detail: String(localized: "Check ports and logs in Settings.", bundle: .module)
-            )
-        case .profileReadFailed, .compositionFailed:
-            return .alert(
-                title: String(localized: "Profile failed to load", bundle: .module),
-                detail: String(localized: "Check ports and logs in Settings.", bundle: .module)
-            )
-        case .process, .verificationFailed:
-            return .alert(
-                title: String(localized: "Core failed to start", bundle: .module),
-                detail: String(localized: "Check ports and logs in Settings.", bundle: .module)
-            )
+        if let issue = CoreIssue.from(coreState: .failed(failure)).first {
+            return .alert(title: issue.localizedTitle, detail: issue.localizedDetail)
         }
+        return .alert(
+            title: String(localized: "Core failed to start", bundle: .module),
+            detail: String(localized: "Check ports and logs in Settings.", bundle: .module)
+        )
     }
 
     @MainActor
