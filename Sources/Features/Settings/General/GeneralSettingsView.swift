@@ -49,6 +49,7 @@ struct GeneralSettingsView: View {
                 } label: {
                     Text("Traffic Chart", bundle: .module)
                 }
+                LaunchAtLoginToggle(model: model.launchAtLogin)
             }
 
             Section {

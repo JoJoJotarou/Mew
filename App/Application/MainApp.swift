@@ -64,6 +64,7 @@ private func makeServices() -> AppServices {
             updater: LiveUpdaterService(),
             preferences: LivePreferencesStore(),
             appearance: LiveAppearanceService(),
+            launchAtLogin: LiveLaunchAtLoginService(),
             clock: LiveClock(),
             now: LiveClock.currentDate
         ),
