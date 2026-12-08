@@ -45,6 +45,15 @@ public struct SubscriptionUsage: Codable, Sendable, Equatable {
         self.total = total
         self.expire = expire
     }
+
+    /// Whole days remaining until `expire` (rounded up, minimum 1) when still in the future
+    /// and within `window`; nil when `expire` is missing, already elapsed, or outside `window`.
+    public func daysUntilExpiry(within window: TimeInterval, now: Date) -> Int? {
+        guard let expire else { return nil }
+        let remaining = expire.timeIntervalSince(now)
+        guard remaining > 0, remaining <= window else { return nil }
+        return max(1, Int(ceil(remaining / 86_400)))
+    }
 }
 
 public struct SubscriptionFailure: Codable, Sendable, Equatable {

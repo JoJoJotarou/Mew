@@ -1,6 +1,112 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ expires in %lld days." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ expires in %lld day."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ expires in %lld days."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 将在 %lld 天后到期。"
+          }
+        }
+      }
+    },
+    "Active subscription expires in %lld days." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Active subscription expires in %lld day."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Active subscription expires in %lld days."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前订阅将在 %lld 天后到期。"
+          }
+        }
+      }
+    },
+    "Check or re-import the active subscription." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查或重新导入当前订阅。"
+          }
+        }
+      }
+    },
+    "Check or update the active subscription." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查或更新当前订阅。"
+          }
+        }
+      }
+    },
+    "Check ports and logs in Settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在设置中检查端口与日志。"
+          }
+        }
+      }
+    },
+    "Core failed to start" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核启动失败"
+          }
+        }
+      }
+    },
+    "Invalid port configuration" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端口配置无效"
+          }
+        }
+      }
+    },
     "Mew — Active" : {
       "localizations" : {
         "zh-Hans" : {
@@ -37,6 +143,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mew — 已停止"
+          }
+        }
+      }
+    },
+    "Open Subscriptions to inspect the error." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开订阅管理查看详情。"
+          }
+        }
+      }
+    },
+    "Port %@ is in use" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端口 %@ 已被占用"
+          }
+        }
+      }
+    },
+    "Profile configuration invalid" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅配置无效"
+          }
+        }
+      }
+    },
+    "Profile failed to load" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置加载失败"
+          }
+        }
+      }
+    },
+    "Quit the app using the port, or change it in Settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请退出占用该端口的应用，或在设置中更改端口。"
+          }
+        }
+      }
+    },
+    "Subscription expiring soon" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅即将到期"
+          }
+        }
+      }
+    },
+    "Subscriptions failed to load" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅加载失败"
           }
         }
       }

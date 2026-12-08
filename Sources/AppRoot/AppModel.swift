@@ -24,6 +24,7 @@ public final class AppModel {
     public let subscriptions: SubscriptionsModel
     public let menuBar: MenuBarModel
     public let windows = WindowCoordinator()
+    public let notifications: AppNotificationCoordinator
     public var updater: any UpdaterService { services.platform.updater }
 
     @ObservationIgnored private let services: AppServices
@@ -70,7 +71,7 @@ public final class AppModel {
         core.onRunningModeChanged = { mode in
             preferences[.outboundMode] = mode.rawValue
         }
-        self.menuBar = MenuBarModel(
+        let menuBar = MenuBarModel(
             session: session,
             trafficLedger: trafficLedger,
             preferences: preferences,
@@ -141,6 +142,25 @@ public final class AppModel {
             },
             onOpenLogsFolder: services.openLogsFolder
         )
+        self.menuBar = menuBar
+        self.notifications = AppNotificationCoordinator(
+            notifications: services.platform.notifications,
+            preferences: preferences,
+            now: services.platform.now,
+            coreState: { [weak core] in core?.state ?? .stopped },
+            hasSubscriptionLoadError: { [weak subscriptionsModel] in
+                subscriptionsModel?.loadErrorMessage != nil
+            },
+            activeSubscription: { [weak subscriptionsModel] in
+                guard let subscriptionsModel,
+                    case .loaded(let list) = subscriptionsModel.state
+                else { return nil }
+                let activeID = subscriptionsModel.activeSubscriptionID
+                guard !activeID.isEmpty else { return nil }
+                return list.first { $0.id == activeID }
+            },
+            isPanelOpen: { [weak menuBar] in menuBar?.isPanelOpen ?? false }
+        )
         callbacks.reload = { [weak self] in
             self?.scheduleCoreReload()
         }
@@ -166,6 +186,7 @@ public final class AppModel {
         trafficLedger.start()
         services.platform.appearance.apply(services.platform.preferences[.appearance])
         services.platform.updater.start()
+        notifications.start()
         subscriptions.load()
         scheduleCoreReload()
     }
@@ -242,6 +263,7 @@ public final class AppModel {
     /// Cancels any scheduled core reload, detaches `CoreSession`, and stops the running core cleanly.
     public func stop() async {
         isStopping = true
+        notifications.stop()
         reloadGeneration &+= 1
         let task = reloadTask
         reloadTask = nil
