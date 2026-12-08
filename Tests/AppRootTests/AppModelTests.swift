@@ -764,7 +764,10 @@ struct AppModelTests {
             return false
         }
         #expect(model.trafficLedger.today.total == TrafficBytes(upload: 1_000, download: 4_000))
-        #expect(model.session.activeDemands == Set<CoreSession.StreamDemand>([.traffic, .connections]))
+        let ledgerDemandsActive = await waitCondition {
+            model.session.activeDemands == Set<CoreSession.StreamDemand>([.traffic, .connections])
+        }
+        #expect(ledgerDemandsActive)
         let opened1 = try #require(await events.next())
         let opened2 = try #require(await events.next())
         #expect(opened1 == .openedTraffic || opened2 == .openedTraffic)
@@ -806,7 +809,10 @@ struct AppModelTests {
 
         // Core restart resets session baseline without losing today's accumulated total.
         await model.reloadCore()
-        let reopened = await waitCondition { streams.activeTrafficCount == 1 && streams.activeConnectionsCount == 1 }
+        let reopened = await waitCondition {
+            streams.trafficOpenCount == 2 && streams.connectionsOpenCount == 2
+                && streams.activeTrafficCount == 1 && streams.activeConnectionsCount == 1
+        }
         #expect(reopened)
         streams.sendTraffic(TrafficSample(up: 0, down: 0, upTotal: 500_000, downTotal: 900_000))
         streams.sendTraffic(TrafficSample(up: 10, down: 20, upTotal: 500_010, downTotal: 900_020))
