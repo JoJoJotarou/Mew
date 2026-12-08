@@ -1,3 +1,5 @@
+import Foundation
+import Mihomo
 import Platform
 import Profiles
 import Runtime
@@ -10,6 +12,7 @@ public struct AppServices {
     public let subscriptionStore: any SubscriptionStore
     public let subscriptionUpdater: any SubscriptionUpdating
     public let coreProcess: any CoreProcess
+    public let trafficLedgerStore: any TrafficLedgerStore
     public let openLogsFolder: @MainActor () -> Void
 
     public init(
@@ -17,12 +20,14 @@ public struct AppServices {
         subscriptionStore: any SubscriptionStore,
         subscriptionUpdater: any SubscriptionUpdating,
         coreProcess: any CoreProcess,
+        trafficLedgerStore: any TrafficLedgerStore,
         openLogsFolder: @escaping @MainActor () -> Void
     ) {
         self.platform = platform
         self.subscriptionStore = subscriptionStore
         self.subscriptionUpdater = subscriptionUpdater
         self.coreProcess = coreProcess
+        self.trafficLedgerStore = trafficLedgerStore
         self.openLogsFolder = openLogsFolder
     }
 
@@ -32,6 +37,7 @@ public struct AppServices {
             subscriptionStore: any SubscriptionStore = MockSubscriptionStore(),
             subscriptionUpdater: any SubscriptionUpdating = MockSubscriptionUpdater(),
             coreProcess: any CoreProcess = MockCoreProcess(),
+            trafficLedgerStore: any TrafficLedgerStore = MockTrafficLedgerStore(),
             openLogsFolder: @escaping @MainActor () -> Void = {}
         ) -> Self {
             Self(
@@ -39,6 +45,7 @@ public struct AppServices {
                 subscriptionStore: subscriptionStore,
                 subscriptionUpdater: subscriptionUpdater,
                 coreProcess: coreProcess,
+                trafficLedgerStore: trafficLedgerStore,
                 openLogsFolder: openLogsFolder
             )
         }

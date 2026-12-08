@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "90° Steps" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "90° 阶梯"
+          }
+        }
+      }
+    },
     "Active Profile" : {
       "localizations" : {
         "zh-Hans" : {
@@ -171,12 +181,32 @@
         }
       }
     },
+    "Curve" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曲线"
+          }
+        }
+      }
+    },
     "Dark" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "深色"
+          }
+        }
+      }
+    },
+    "Dot Matrix" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点阵"
           }
         }
       }
@@ -191,12 +221,32 @@
         }
       }
     },
+    "Flight Arc" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "航线弧"
+          }
+        }
+      }
+    },
     "General" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "通用"
+          }
+        }
+      }
+    },
+    "Hero Layout (Debug)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hero 布局（调试）"
           }
         }
       }
@@ -277,6 +327,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "混合端口必须是 1 到 65535 之间的数字。"
+          }
+        }
+      }
+    },
+    "Mirrored Pulse" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "镜像脉冲"
           }
         }
       }
@@ -491,6 +551,16 @@
         }
       }
     },
+    "Side-by-Side ①" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "并排 ①"
+          }
+        }
+      }
+    },
     "Standby" : {
       "localizations" : {
         "zh-Hans" : {
@@ -557,6 +627,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "应用中缺少内置的 mihomo 内核。"
+          }
+        }
+      }
+    },
+    "Today + Exit Bar ③" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今日 + 去向条 ③"
+          }
+        }
+      }
+    },
+    "Today Primary ②" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今日为主 ②"
+          }
+        }
+      }
+    },
+    "Traffic Chart" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图表样式"
           }
         }
       }

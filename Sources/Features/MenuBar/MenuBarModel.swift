@@ -173,6 +173,7 @@ public final class MenuBarModel {
     private var clockTick: UInt64 = 0
 
     @ObservationIgnored private let session: CoreSession?
+    @ObservationIgnored private let trafficLedger: TrafficLedger?
     @ObservationIgnored private let preferences: (any PreferencesStore)?
     @ObservationIgnored private let coreStateProvider: @MainActor () -> CoreState
     @ObservationIgnored private let preferredModeProvider: @MainActor () -> ProxyMode
@@ -202,6 +203,10 @@ public final class MenuBarModel {
     @ObservationIgnored package var onDismissRequested: (@MainActor () -> Void)?
 
     private var fallbackNodeOrder: NodeOrder = .subscription
+    private var fallbackChartStyle: HeroChartStyle = .curve
+    #if DEBUG
+        private var fallbackHeroLayout: HeroTodayLayout = .sideBySide
+    #endif
     private var testedLatencies: [String: RecordedLatency] = [:]
     private var latenciesBeforeTests: [String: ProxyLatency]?
 
@@ -218,6 +223,7 @@ public final class MenuBarModel {
     @ObservationIgnored private var singleTestGenerations: [String: UInt64] = [:]
 
     public static let globalGroupName = "GLOBAL"
+    public static let heroStreamConsumerID = "menuBar.hero"
     public static let defaultDelayTestURL = "https://www.gstatic.com/generate_204"
     public static let defaultDelayTestTimeout: Duration = .seconds(5)
     public static let defaultMaxDelayTestConcurrency = 6
@@ -238,6 +244,7 @@ public final class MenuBarModel {
 
     public init(
         session: CoreSession? = nil,
+        trafficLedger: TrafficLedger? = nil,
         preferences: (any PreferencesStore)? = nil,
         coreState: @escaping @MainActor () -> CoreState = { .stopped },
         outboundMode: @escaping @MainActor () -> ProxyMode = { .rule },
@@ -262,6 +269,7 @@ public final class MenuBarModel {
         onPanelOpenChange: (@MainActor (Bool) -> Void)? = nil
     ) {
         self.session = session
+        self.trafficLedger = trafficLedger
         self.preferences = preferences
         self.coreStateProvider = coreState
         self.preferredModeProvider = outboundMode
@@ -289,6 +297,7 @@ public final class MenuBarModel {
         observeModeAndCoreState()
         if session != nil {
             observeSessionState()
+            observeHeroStreamDemands()
         }
     }
 
@@ -464,6 +473,93 @@ public final class MenuBarModel {
     /// Cycles the node sort order (`subscription` -> `latency` -> `name`).
     public func cycleNodeOrder() {
         nodeOrder = nodeOrder.next
+    }
+
+    /// Persisted Hero chart style (defaults to `.curve`).
+    public var chartStyle: HeroChartStyle {
+        get {
+            guard let preferences else { return fallbackChartStyle }
+            return HeroChartStyle(rawValue: preferences[.heroChartStyle]) ?? .curve
+        }
+        set {
+            if let preferences {
+                preferences[.heroChartStyle] = newValue.rawValue
+            } else {
+                fallbackChartStyle = newValue
+            }
+        }
+    }
+
+    #if DEBUG
+        /// Debug-only Hero Today layout selector (Q4 comparison, defaults to `.sideBySide`).
+        public var heroLayout: HeroTodayLayout {
+            get {
+                guard let preferences else { return fallbackHeroLayout }
+                return HeroTodayLayout(rawValue: preferences[.heroLayout]) ?? .sideBySide
+            }
+            set {
+                if let preferences {
+                    preferences[.heroLayout] = newValue.rawValue
+                } else {
+                    fallbackHeroLayout = newValue
+                }
+            }
+        }
+    #endif
+
+    // MARK: Hero live traffic & exits
+
+    /// Ordered throughput samples (oldest to newest, max 72) for the Hero chart.
+    public var trafficSamples: [TrafficSample] {
+        session?.trafficHistory.samples ?? []
+    }
+
+    /// Most recent live upload/download throughput sample.
+    public var currentTraffic: TrafficSample {
+        session?.currentTraffic ?? .zero
+    }
+
+    /// Active exits ranked by traffic share over the smoothing window, or empty when idle.
+    public var activeExitShares: [ExitShare] {
+        guard let session, !session.isTrafficIdle else { return [] }
+        return session.exitShares
+    }
+
+    /// Today's real upload and download byte totals from `TrafficLedger`.
+    public var todayTraffic: TrafficBytes {
+        trafficLedger?.today.total ?? .zero
+    }
+
+    /// Today's real per-exit byte totals from `TrafficLedger`.
+    public var todayByExit: [String: TrafficBytes] {
+        trafficLedger?.today.byExit ?? [:]
+    }
+
+    /// Standby exit node name when traffic is idle in the current outbound mode.
+    public var standbyExitName: String? {
+        switch outboundMode {
+        case .direct:
+            return ExitTraffic.direct
+        case .global:
+            return pickPath(of: "GLOBAL").last ?? nodesByName["GLOBAL"]?.now
+        case .rule:
+            if let topToday =
+                todayByExit
+                .filter({ $0.key != ExitTraffic.direct && $0.value.total > 0 })
+                .max(by: { $0.value.total < $1.value.total })?.key
+            {
+                return topToday
+            }
+            let preferredGroups =
+                proxyGroups.filter { ProxyGroupKind(mihomoType: $0.type) == .select }
+                + proxyGroups.filter { ProxyGroupKind(mihomoType: $0.type) != .select }
+            for group in preferredGroups {
+                if let leaf = pickPath(of: group.name).last {
+                    return leaf
+                }
+            }
+            return nil
+        }
     }
 
     // MARK: Proxy groups & nodes
@@ -817,6 +913,7 @@ public final class MenuBarModel {
             isPanelOpen = true
             onPanelOpenChange?(true)
         }
+        syncHeroStreamDemands()
         refreshProxies()
     }
 
@@ -833,6 +930,7 @@ public final class MenuBarModel {
             isPanelOpen = false
             onPanelOpenChange?(false)
         }
+        syncHeroStreamDemands()
     }
 
     /// Requests dismissing the panel (closing any open flyout as well).
@@ -1312,6 +1410,25 @@ public final class MenuBarModel {
             }
         }
         keyboard.setMainRows(currentMainPanelRows())
+    }
+
+    private func observeHeroStreamDemands() {
+        withObservationTracking {
+            syncHeroStreamDemands()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.observeHeroStreamDemands()
+            }
+        }
+    }
+
+    private func syncHeroStreamDemands() {
+        guard let session else { return }
+        if isPanelOpen, isCoreRunning {
+            session.setDemands([.traffic, .connections], for: Self.heroStreamConsumerID)
+        } else {
+            session.clearDemands(for: Self.heroStreamConsumerID)
+        }
     }
 
     private func observeSessionState() {

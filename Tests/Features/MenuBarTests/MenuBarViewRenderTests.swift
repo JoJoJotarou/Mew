@@ -54,6 +54,76 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
+    @Test func heroCurve() async throws {
+        let model = await makeSessionModel(chartStyle: .curve)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroCurveDark() async throws {
+        let model = await makeSessionModel(chartStyle: .curve)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func heroDotMatrix() async throws {
+        let model = await makeSessionModel(chartStyle: .dotMatrix)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroSteps() async throws {
+        let model = await makeSessionModel(chartStyle: .steps)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroPulse() async throws {
+        let model = await makeSessionModel(chartStyle: .pulse)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroFlightArc() async throws {
+        let model = await makeSessionModel(chartStyle: .flightArc)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroFlightArcDark() async throws {
+        let model = await makeSessionModel(chartStyle: .flightArc)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func heroLayoutSideBySide() async throws {
+        let model = await makeSessionModel(chartStyle: .curve, heroLayout: .sideBySide)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroLayoutTodayPrimary() async throws {
+        let model = await makeSessionModel(chartStyle: .curve, heroLayout: .todayPrimary)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroLayoutTodayBar() async throws {
+        let model = await makeSessionModel(chartStyle: .curve, heroLayout: .todayWithBar)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroPortInUse() throws {
+        let model = MenuBarModel(coreState: { .failed(.process(.portInUse(port: 7890, use: .mixed))) })
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroPortInUseDark() throws {
+        let model = MenuBarModel(coreState: { .failed(.process(.portInUse(port: 7890, use: .mixed))) })
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func heroStopped() throws {
+        let model = MenuBarModel(coreState: { .stopped })
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func heroStoppedDark() throws {
+        let model = MenuBarModel(coreState: { .stopped })
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
     @Test func panelFocusedRow() async throws {
         let model = await makeSessionModel()
         model.panelDidOpen()
@@ -233,7 +303,11 @@ struct MenuBarViewRenderTests {
         )
     }
 
-    private func makeSessionModel(mode: ProxyMode = .rule) async -> MenuBarModel {
+    private func makeSessionModel(
+        mode: ProxyMode = .rule,
+        chartStyle: HeroChartStyle = .curve,
+        heroLayout: HeroTodayLayout = .sideBySide
+    ) async -> MenuBarModel {
         let snapshot = ProxySnapshot(proxies: [
             "GLOBAL": ProxyNode(
                 name: "GLOBAL",
@@ -342,8 +416,9 @@ struct MenuBarViewRenderTests {
             "REJECT": makeNode("REJECT", type: "Reject", delay: nil),
         ])
         let client = MockMihomoClient(proxies: snapshot)
+        let streams = MockMihomoStreams()
         let session = CoreSession(clock: MockClock())
-        session.attach(client: client, streams: MockMihomoStreams())
+        session.attach(client: client, streams: streams)
         while session.proxies == nil {
             await Task.yield()
         }
@@ -356,18 +431,90 @@ struct MenuBarViewRenderTests {
             expire: Self.now.addingTimeInterval(30 * 86_400),
             lastUpdated: Self.now.addingTimeInterval(-180)
         )
+        let ledgerDate = Date(timeIntervalSinceReferenceDate: 750_000_000)
+        let ledger = TrafficLedger(store: MockTrafficLedgerStore(), now: { ledgerDate })
+        ledger.start()
+        ledger.ingest(TrafficSample(up: 0, down: 0, upTotal: 0, downTotal: 0))
+        ledger.ingest(TrafficSample(up: 14_200, down: 1_340_000, upTotal: 124_000_000, downTotal: 2_380_000_000))
         let info = CoreRunningInfo(
             profile: .subscription(id: defaultSub.id, name: defaultSub.name),
             ports: CorePorts(mixed: 7890, controller: 9090),
             mode: mode,
             overrides: []
         )
-        return MenuBarModel(
+        let model = MenuBarModel(
             session: session,
+            trafficLedger: ledger,
             coreState: { .running(info) },
             subscriptions: { [defaultSub] },
             activeSubscriptionID: { defaultSub.id },
             now: { Self.now }
+        )
+        model.chartStyle = chartStyle
+        model.heroLayout = heroLayout
+        model.panelDidOpen()
+        while streams.activeTrafficCount == 0 || streams.activeConnectionsCount == 0 {
+            await Task.yield()
+        }
+
+        for index in 0..<72 {
+            let wave = Double((index * 17 + 5) % 19) / 18.0
+            let up = index == 71 ? 14_200 : Int(4_000 + wave * 280_000)
+            let down = index == 71 ? 1_340_000 : Int(60_000 + wave * 3_400_000)
+            streams.sendTraffic(TrafficSample(up: up, down: down, upTotal: up, downTotal: down))
+            while session.trafficHistory.count < index + 1 {
+                await Task.yield()
+            }
+        }
+        streams.sendConnections(
+            ConnectionSnapshot(
+                downloadTotal: 0,
+                uploadTotal: 0,
+                memory: 1_000,
+                connections: [
+                    makeConnection(id: "c-hk", chains: ["HK-01", "Proxy"], upload: 0, download: 0),
+                    makeConnection(id: "c-us", chains: ["US-01", "Fallback"], upload: 0, download: 0),
+                    makeConnection(id: "c-direct", chains: ["DIRECT"], upload: 0, download: 0),
+                ]
+            ))
+        streams.sendConnections(
+            ConnectionSnapshot(
+                downloadTotal: 1_000_000,
+                uploadTotal: 100_000,
+                memory: 1_000,
+                connections: [
+                    makeConnection(id: "c-hk", chains: ["HK-01", "Proxy"], upload: 68_000, download: 680_000),
+                    makeConnection(id: "c-us", chains: ["US-01", "Fallback"], upload: 22_000, download: 220_000),
+                    makeConnection(id: "c-direct", chains: ["DIRECT"], upload: 10_000, download: 100_000),
+                ]
+            ))
+        while session.trafficHistory.count < 72 || session.exitShares.isEmpty {
+            await Task.yield()
+        }
+
+        return model
+    }
+
+    private func makeConnection(id: String, chains: [String], upload: Int, download: Int) -> Connection {
+        Connection(
+            id: id,
+            upload: upload,
+            download: download,
+            start: "2026-12-08T00:00:00Z",
+            chains: chains,
+            rule: "MATCH",
+            rulePayload: "",
+            metadata: ConnectionMetadata(
+                network: "tcp",
+                type: "HTTPS",
+                sourceIP: "127.0.0.1",
+                sourcePort: "1234",
+                destinationIP: "1.1.1.1",
+                destinationPort: "443",
+                host: "example.com",
+                process: "",
+                processPath: ""
+            )
         )
     }
 

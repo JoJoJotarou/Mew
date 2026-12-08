@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 import Observation
 import Platform
@@ -9,6 +10,30 @@ import Testing
 
 @MainActor
 struct SettingsModelTests {
+    @Test func chartStyleDefaultsToCurveAndPersistsAcrossReads() {
+        let preferences = MockPreferencesStore()
+        let model = makeModel(preferences: preferences)
+
+        #expect(model.chartStyle == .curve)
+
+        model.chartStyle = .flightArc
+        #expect(preferences[.heroChartStyle] == "flightArc")
+        #expect(model.chartStyle == .flightArc)
+    }
+
+    #if DEBUG
+        @Test func heroLayoutDefaultsToSideBySideAndPersists() {
+            let preferences = MockPreferencesStore()
+            let model = makeModel(preferences: preferences)
+
+            #expect(model.heroLayout == .sideBySide)
+
+            model.heroLayout = .todayWithBar
+            #expect(preferences[.heroLayout] == "todayWithBar")
+            #expect(model.heroLayout == .todayWithBar)
+        }
+    #endif
+
     @Test func initReadsSavedAppearanceWithoutApplying() {
         let service = MockAppearanceService()
         let model = makeModel(preferences: MockPreferencesStore(values: ["appearance": "dark"]), appearance: service)

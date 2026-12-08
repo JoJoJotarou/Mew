@@ -13,8 +13,13 @@ import SubscriptionsFeature
 /// demand, and runs one-shot startup side effects in `start()` after launch finishes.
 @Observable
 public final class AppModel {
+    /// Demand consumer ID owned by `AppModel` so `TrafficLedger` records accurate daily, hourly,
+    /// and per-exit byte totals continuously while the core runs (even when the panel is closed).
+    public static let trafficLedgerStreamConsumerID = "appModel.trafficLedger"
+
     public let core: CoreController
     public let session: CoreSession
+    public let trafficLedger: TrafficLedger
     public let settings: SettingsModel
     public let subscriptions: SubscriptionsModel
     public let menuBar: MenuBarModel
@@ -34,10 +39,18 @@ public final class AppModel {
     ) {
         let core = CoreController(process: services.coreProcess)
         let session = CoreSession(clock: services.platform.clock)
+        let trafficLedger = TrafficLedger(store: services.trafficLedgerStore, now: services.platform.now)
         let callbacks = CallbackBox()
         self.services = services
         self.core = core
         self.session = session
+        self.trafficLedger = trafficLedger
+        session.onTrafficSample = { [weak trafficLedger] sample in
+            trafficLedger?.ingest(sample)
+        }
+        session.onConnectionSnapshot = { [weak trafficLedger] snapshot in
+            trafficLedger?.ingest(snapshot)
+        }
         self.settings = SettingsModel(
             platform: services.platform,
             coreState: { [weak core] in core?.state ?? .stopped },
@@ -58,6 +71,7 @@ public final class AppModel {
         }
         self.menuBar = MenuBarModel(
             session: session,
+            trafficLedger: trafficLedger,
             preferences: preferences,
             coreState: { [weak core] in core?.state ?? .stopped },
             outboundMode: {
@@ -128,6 +142,7 @@ public final class AppModel {
     public func start() {
         guard !hasStarted else { return }
         hasStarted = true
+        trafficLedger.start()
         services.platform.appearance.apply(services.platform.preferences[.appearance])
         services.platform.updater.start()
         subscriptions.load()
@@ -185,6 +200,7 @@ public final class AppModel {
         }
 
         guard !Task.isCancelled else { return }
+        trafficLedger.resetSessionBaseline()
         await core.apply(profile: profile, settings: coreSettings)
         syncCoreSession()
     }
@@ -211,7 +227,11 @@ public final class AppModel {
         task?.cancel()
         await task?.value
         attachedClientObject = nil
+        session.clearDemands(for: Self.trafficLedgerStreamConsumerID)
+        session.clearDemands(for: MenuBarModel.heroStreamConsumerID)
         session.detach()
+        trafficLedger.resetSessionBaseline()
+        trafficLedger.flushIfNeeded()
         await core.stop()
     }
 
@@ -230,8 +250,11 @@ public final class AppModel {
         let client = core.client
         guard !isStopping, case .running = state, let client else {
             attachedClientObject = nil
+            session.clearDemands(for: Self.trafficLedgerStreamConsumerID)
             if session.isAttached {
                 session.detach()
+                trafficLedger.resetSessionBaseline()
+                trafficLedger.flushIfNeeded()
             }
             return
         }
@@ -241,8 +264,10 @@ public final class AppModel {
         let isNewClient = isClassClient && clientObject !== attachedClientObject
         if !session.isAttached || isNewClient {
             attachedClientObject = clientObject
+            trafficLedger.resetSessionBaseline()
             session.attach(client: client, streams: core.streams)
         }
+        session.setDemands([.traffic, .connections], for: Self.trafficLedgerStreamConsumerID)
     }
 
     private static func savedOutboundMode(from preferences: any PreferencesStore) -> ProxyMode {

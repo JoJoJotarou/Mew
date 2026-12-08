@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 import Observation
 import Platform
@@ -31,6 +32,18 @@ public final class SettingsModel {
             appearanceService.apply(newValue)
         }
     }
+
+    public var chartStyle: HeroChartStyle {
+        get { HeroChartStyle(rawValue: preferences[.heroChartStyle]) ?? .curve }
+        set { preferences[.heroChartStyle] = newValue.rawValue }
+    }
+
+    #if DEBUG
+        public var heroLayout: HeroTodayLayout {
+            get { HeroTodayLayout(rawValue: preferences[.heroLayout]) ?? .sideBySide }
+            set { preferences[.heroLayout] = newValue.rawValue }
+        }
+    #endif
 
     public var mixedPortText: String {
         get {

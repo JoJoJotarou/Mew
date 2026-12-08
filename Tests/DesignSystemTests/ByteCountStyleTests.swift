@@ -27,4 +27,14 @@ struct ByteCountStyleTests {
         let style: ByteCountStyle = .bytes
         #expect(style.locale(Locale(identifier: "de_DE")).format(1_234_567) == "1,2 MB")
     }
+
+    @Test func speedPartsShareRoundingAndUnits() {
+        let style = ByteCountStyle(locale: Locale(identifier: "en_US"))
+        #expect(style.speedParts(0) == ("0", "B/s"))
+        #expect(style.speedParts(999) == ("999", "B/s"))
+        #expect(style.speedParts(1_000) == ("1.0", "KB/s"))
+        #expect(style.speedParts(13_400) == ("13", "KB/s"))
+        #expect(style.speedParts(1_234_567) == ("1.2", "MB/s"))
+        #expect(style.formatSpeed(1_234_567) == "1.2 MB/s")
+    }
 }

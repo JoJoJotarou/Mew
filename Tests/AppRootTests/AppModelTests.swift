@@ -734,6 +734,126 @@ struct AppModelTests {
         #expect(store.subscriptions.count == 3)
     }
 
+    @Test func panelOpenCloseControlsHeroStreamDemandsAndFeedsTrafficLedger() async throws {
+        let streams = MockMihomoStreams()
+        let client = StreamingMockClient(streams: streams)
+        let process = MockCoreProcess(startHandler: { _, _ in .success(client) })
+        let ledgerStore = MockTrafficLedgerStore()
+        let fixedDate = Date(timeIntervalSinceReferenceDate: 750_000_000)
+        let day = LocalDay(date: fixedDate, calendar: .current)
+        ledgerStore.ledgers[day] = DailyTrafficLedger(
+            day: day,
+            hourly: [9: TrafficBytes(upload: 1_000, download: 4_000)],
+            byExit: ["HK-01": TrafficBytes(upload: 1_000, download: 4_000)]
+        )
+
+        var events = streams.lifecycleEvents.makeAsyncIterator()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(now: { fixedDate }),
+                coreProcess: process,
+                trafficLedgerStore: ledgerStore
+            )
+        )
+
+        model.start()
+        // Wait until core is running; AppModel holds ledger demands so Today's traffic records
+        // continuously even while the menu bar panel stays closed.
+        await waitUntil(model.core) { state in
+            if case .running = state { return true }
+            return false
+        }
+        #expect(model.trafficLedger.today.total == TrafficBytes(upload: 1_000, download: 4_000))
+        #expect(model.session.activeDemands == Set<CoreSession.StreamDemand>([.traffic, .connections]))
+        let opened1 = try #require(await events.next())
+        let opened2 = try #require(await events.next())
+        #expect(opened1 == .openedTraffic || opened2 == .openedTraffic)
+        #expect(streams.activeTrafficCount == 1)
+        #expect(streams.activeConnectionsCount == 1)
+
+        // Traffic & connections arriving while the panel is CLOSED still record into today's ledger.
+        streams.sendTraffic(TrafficSample(up: 0, down: 0, upTotal: 100, downTotal: 200))
+        streams.sendTraffic(TrafficSample(up: 50, down: 300, upTotal: 150, downTotal: 500))
+        streams.sendConnections(
+            ConnectionSnapshot(
+                downloadTotal: 200,
+                uploadTotal: 100,
+                memory: 1_024,
+                connections: [makeConnection(id: "c1", chains: ["HK-01"], upload: 100, download: 200)]
+            ))
+        streams.sendConnections(
+            ConnectionSnapshot(
+                downloadTotal: 500,
+                uploadTotal: 150,
+                memory: 1_024,
+                connections: [makeConnection(id: "c1", chains: ["HK-01"], upload: 150, download: 500)]
+            ))
+
+        let recordedClosedTotal = await waitCondition {
+            model.trafficLedger.today.total == TrafficBytes(upload: 1_050, download: 4_300)
+                && model.trafficLedger.today.byExit["HK-01"] == TrafficBytes(upload: 1_050, download: 4_300)
+        }
+        #expect(recordedClosedTotal)
+
+        // Opening and closing the panel adds/removes "menuBar.hero" without opening duplicate streams.
+        model.menuBar.panelDidOpen()
+        #expect(streams.trafficOpenCount == 1)
+        #expect(streams.connectionsOpenCount == 1)
+        model.menuBar.panelDidClose()
+        #expect(model.session.activeDemands == Set<CoreSession.StreamDemand>([.traffic, .connections]))
+        #expect(streams.activeTrafficCount == 1)
+        #expect(streams.activeConnectionsCount == 1)
+
+        // Core restart resets session baseline without losing today's accumulated total.
+        await model.reloadCore()
+        let reopened = await waitCondition { streams.activeTrafficCount == 1 && streams.activeConnectionsCount == 1 }
+        #expect(reopened)
+        streams.sendTraffic(TrafficSample(up: 0, down: 0, upTotal: 500_000, downTotal: 900_000))
+        streams.sendTraffic(TrafficSample(up: 10, down: 20, upTotal: 500_010, downTotal: 900_020))
+        let recordedAfterReload = await waitCondition {
+            model.trafficLedger.today.total == TrafficBytes(upload: 1_060, download: 4_320)
+        }
+        #expect(recordedAfterReload)
+
+        // Stop releases all demands, closes streams, and flushes persisted ledger.
+        await model.stop()
+        #expect(model.session.activeDemands.isEmpty)
+        #expect(streams.activeTrafficCount == 0)
+        #expect(streams.activeConnectionsCount == 0)
+        #expect(ledgerStore.saveCallCount >= 1)
+    }
+
+    private func makeConnection(id: String, chains: [String], upload: Int, download: Int) -> Connection {
+        Connection(
+            id: id,
+            upload: upload,
+            download: download,
+            start: "2026-12-08T00:00:00Z",
+            chains: chains,
+            rule: "MATCH",
+            rulePayload: "",
+            metadata: ConnectionMetadata(
+                network: "tcp",
+                type: "HTTPS",
+                sourceIP: "127.0.0.1",
+                sourcePort: "1234",
+                destinationIP: "1.1.1.1",
+                destinationPort: "443",
+                host: "example.com",
+                process: "",
+                processPath: ""
+            )
+        )
+    }
+
+    private func waitCondition(maxYields: Int = 500, _ predicate: () -> Bool) async -> Bool {
+        for _ in 0..<maxYields {
+            if predicate() { return true }
+            await Task.yield()
+        }
+        return predicate()
+    }
+
     private func waitUntil(
         _ controller: CoreController,
         matches predicate: (CoreState) -> Bool
@@ -764,4 +884,42 @@ struct AppModelTests {
             }
         }
     }
+}
+
+private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
+    private let base = MockMihomoClient()
+    private let mockStreams: MockMihomoStreams
+
+    init(streams: MockMihomoStreams) {
+        self.mockStreams = streams
+    }
+
+    func version() async throws(MihomoError) -> CoreVersion { try await base.version() }
+    func select(_ proxy: String, in group: String) async throws(MihomoError) { try await base.select(proxy, in: group) }
+    func unpin(group: String) async throws(MihomoError) { try await base.unpin(group: group) }
+    func configs() async throws(MihomoError) -> CoreConfigs { try await base.configs() }
+    func setMode(_ mode: String) async throws(MihomoError) { try await base.setMode(mode) }
+    func proxies() async throws(MihomoError) -> ProxySnapshot { try await base.proxies() }
+    func proxy(named name: String) async throws(MihomoError) -> ProxyNode { try await base.proxy(named: name) }
+    func rules() async throws(MihomoError) -> RuleList { try await base.rules() }
+    func connections() async throws(MihomoError) -> ConnectionSnapshot { try await base.connections() }
+    func proxyProviders() async throws(MihomoError) -> ProxyProviderList { try await base.proxyProviders() }
+    func ruleProviders() async throws(MihomoError) -> RuleProviderList { try await base.ruleProviders() }
+    func delay(of proxy: String, url: String, timeout: Duration) async throws(MihomoError) -> ProxyDelay {
+        try await base.delay(of: proxy, url: url, timeout: timeout)
+    }
+    func groupDelay(of group: String, url: String, timeout: Duration) async throws(MihomoError) -> GroupDelays {
+        try await base.groupDelay(of: group, url: url, timeout: timeout)
+    }
+    func loadConfiguration(_ yaml: String, timeout: Duration) async throws(MihomoError) {
+        try await base.loadConfiguration(yaml, timeout: timeout)
+    }
+    func closeAllConnections() async throws(MihomoError) { try await base.closeAllConnections() }
+
+    func traffic() -> MihomoStream<TrafficSample> { mockStreams.traffic() }
+    func memory() -> MihomoStream<MemorySample> { mockStreams.memory() }
+    func connections(interval: Duration) -> MihomoStream<ConnectionSnapshot> {
+        mockStreams.connections(interval: interval)
+    }
+    func logs(level: LogMessage.Level) -> MihomoStream<LogMessage> { mockStreams.logs(level: level) }
 }

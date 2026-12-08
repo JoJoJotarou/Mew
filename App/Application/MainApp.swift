@@ -72,6 +72,7 @@ private func makeServices() -> AppServices {
         coreProcess: bundle.makeProcess { port, secret in
             LiveMihomoClient(port: port, secret: secret)
         },
+        trafficLedgerStore: LiveTrafficLedgerStore(root: root),
         openLogsFolder: { openDirectory(bundle.logsDirectory) }
     )
 }

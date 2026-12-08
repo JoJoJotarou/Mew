@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 import KeyboardShortcuts
 import Platform
@@ -41,6 +42,22 @@ struct GeneralSettingsView: View {
                 KeyboardShortcuts.Recorder(for: .togglePanel) {
                     Text("Open Panel", bundle: .module)
                 }
+                Picker(selection: $model.chartStyle) {
+                    ForEach(HeroChartStyle.allCases, id: \.self) { style in
+                        Self.name(of: style).tag(style)
+                    }
+                } label: {
+                    Text("Traffic Chart", bundle: .module)
+                }
+                #if DEBUG
+                    Picker(selection: $model.heroLayout) {
+                        ForEach(HeroTodayLayout.allCases, id: \.self) { layout in
+                            Self.name(of: layout).tag(layout)
+                        }
+                    } label: {
+                        Text("Hero Layout (Debug)", bundle: .module)
+                    }
+                #endif
             }
 
             Section {
@@ -79,6 +96,26 @@ struct GeneralSettingsView: View {
         case .dark: Text("Dark", bundle: .module)
         }
     }
+
+    private static func name(of chartStyle: HeroChartStyle) -> Text {
+        switch chartStyle {
+        case .dotMatrix: Text("Dot Matrix", bundle: .module)
+        case .curve: Text("Curve", bundle: .module)
+        case .steps: Text("90° Steps", bundle: .module)
+        case .pulse: Text("Mirrored Pulse", bundle: .module)
+        case .flightArc: Text("Flight Arc", bundle: .module)
+        }
+    }
+
+    #if DEBUG
+        private static func name(of heroLayout: HeroTodayLayout) -> Text {
+            switch heroLayout {
+            case .sideBySide: Text("Side-by-Side ①", bundle: .module)
+            case .todayPrimary: Text("Today Primary ②", bundle: .module)
+            case .todayWithBar: Text("Today + Exit Bar ③", bundle: .module)
+            }
+        }
+    #endif
 
     /// The app's own row in Language & Region › Applications: macOS switches an app's
     /// language there (from the languages `CFBundleLocalizations` lists) and relaunches it.

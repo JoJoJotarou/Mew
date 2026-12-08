@@ -85,6 +85,7 @@ public final class CoreSession {
     public private(set) var currentTraffic: TrafficSample = .zero
     public private(set) var trafficHistory: TrafficRingBuffer
     public private(set) var connections: [TrackedConnection] = []
+    public private(set) var connectionsSnapshot: ConnectionSnapshot?
     public private(set) var activeConnectionCount = 0
     public private(set) var exitShares: [ExitShare] = []
     public private(set) var isTrafficIdle = false
@@ -127,6 +128,9 @@ public final class CoreSession {
         demandsByConsumer.values.reduce(into: []) { $0.formUnion($1) }
     }
 
+    @ObservationIgnored public var onTrafficSample: (@MainActor (TrafficSample) -> Void)?
+    @ObservationIgnored public var onConnectionSnapshot: (@MainActor (ConnectionSnapshot) -> Void)?
+
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let stallTimeout: Duration
     @ObservationIgnored private let connectionsInterval: Duration
@@ -143,11 +147,14 @@ public final class CoreSession {
     @ObservationIgnored private var activeLogLevel: LogMessage.Level?
     @ObservationIgnored private var demandsByConsumer: [String: Set<StreamDemand>] = [:]
 
+    /// Default ring-buffer sample count shared with the Hero traffic chart.
+    public static let defaultHistoryCapacity = 72
+
     public init(
         clock: any Clock<Duration>,
         stallTimeout: Duration = .seconds(5),
         connectionsInterval: Duration = .seconds(1),
-        historyCapacity: Int = 72,
+        historyCapacity: Int = defaultHistoryCapacity,
         maxLogCount: Int = 500
     ) {
         self.clock = clock
@@ -192,6 +199,7 @@ public final class CoreSession {
         currentTraffic = .zero
         trafficHistory.reset()
         connections = []
+        connectionsSnapshot = nil
         activeConnectionCount = 0
         exitShares = []
         isTrafficIdle = false
@@ -432,9 +440,9 @@ public final class CoreSession {
             await Self.consumeConnectionsStream(
                 stream,
                 interval: interval,
-                onSummary: { summary in
+                onSummary: { summary, snapshot in
                     self?.applyConnectionSummary(
-                        summary, generation: myGeneration, streamGeneration: myStreamGeneration)
+                        summary, snapshot: snapshot, generation: myGeneration, streamGeneration: myStreamGeneration)
                 },
                 onDisconnected: { error in
                     self?.handleStreamDisconnected(
@@ -482,21 +490,27 @@ public final class CoreSession {
         trafficHistory.append(sample)
         trafficHealth = .live
         resetStallTimer(for: .traffic)
+        onTrafficSample?(sample)
     }
 
     private func applyConnectionSummary(
-        _ summary: ConnectionDeltaSummary, generation myGeneration: UInt64, streamGeneration myStreamGeneration: UInt64
+        _ summary: ConnectionDeltaSummary,
+        snapshot: ConnectionSnapshot,
+        generation myGeneration: UInt64,
+        streamGeneration myStreamGeneration: UInt64
     ) {
         guard isAttached, !Task.isCancelled, generation == myGeneration,
             connectionsStreamGeneration == myStreamGeneration, activeDemands.contains(.connections)
         else { return }
         connections = summary.connections
+        connectionsSnapshot = snapshot
         activeConnectionCount = summary.activeCount
         exitShares = summary.exitShares
         isTrafficIdle = summary.isIdle
         coreMemoryBytes = summary.memory
         connectionsHealth = .live
         resetStallTimer(for: .connections)
+        onConnectionSnapshot?(snapshot)
     }
 
     private func handleLogMessage(
@@ -697,7 +711,7 @@ public final class CoreSession {
     private static func consumeConnectionsStream(
         _ stream: MihomoStream<ConnectionSnapshot>,
         interval: Duration,
-        onSummary: @MainActor @Sendable (ConnectionDeltaSummary) -> Void,
+        onSummary: @MainActor @Sendable (ConnectionDeltaSummary, ConnectionSnapshot) -> Void,
         onDisconnected: @MainActor @Sendable (MihomoError) -> Void,
         onFailed: @MainActor @Sendable (MihomoError) -> Void
     ) async {
@@ -709,7 +723,7 @@ public final class CoreSession {
                 case .message(let snapshot):
                     let summary = merger.merge(snapshot, elapsed: interval)
                     if Task.isCancelled { return }
-                    await onSummary(summary)
+                    await onSummary(summary, snapshot)
                 case .disconnected(let error):
                     merger.reset()
                     await onDisconnected(error)
