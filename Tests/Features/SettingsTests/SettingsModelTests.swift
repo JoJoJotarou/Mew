@@ -21,19 +21,6 @@ struct SettingsModelTests {
         #expect(model.chartStyle == .flightArc)
     }
 
-    #if DEBUG
-        @Test func heroLayoutDefaultsToSideBySideAndPersists() {
-            let preferences = MockPreferencesStore()
-            let model = makeModel(preferences: preferences)
-
-            #expect(model.heroLayout == .sideBySide)
-
-            model.heroLayout = .todayWithBar
-            #expect(preferences[.heroLayout] == "todayWithBar")
-            #expect(model.heroLayout == .todayWithBar)
-        }
-    #endif
-
     @Test func initReadsSavedAppearanceWithoutApplying() {
         let service = MockAppearanceService()
         let model = makeModel(preferences: MockPreferencesStore(values: ["appearance": "dark"]), appearance: service)

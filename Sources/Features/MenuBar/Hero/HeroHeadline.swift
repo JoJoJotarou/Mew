@@ -31,8 +31,8 @@ public struct HeroMapRoute: Equatable, Hashable, Sendable {
     }
 }
 
-/// Resolved presentation content for `HeroView`, covering running (all 3 Q4 layouts),
-/// starting, stopped, and failure alert states without repeating the mode picker.
+/// Resolved presentation content for `HeroView`, covering running, starting,
+/// stopped, and failure alert states without repeating the mode picker.
 public enum HeroHeadline: Equatable {
     case running(Running)
     case starting(title: String, subtitle: String?)
@@ -45,13 +45,6 @@ public enum HeroHeadline: Equatable {
         public let todayUpload: String
         public let todayDownload: String
         public let mapRoutes: [HeroMapRoute]
-        #if DEBUG
-            public let todayTotal: String
-            public let todayPlacesLine: String
-            public let barSegments: [HeroPlaceSegment]
-            public let barTooltip: String?
-            public let showsSegmentedBar: Bool
-        #endif
     }
 
     public var isAlert: Bool {
@@ -126,72 +119,20 @@ public enum HeroHeadline: Equatable {
         let todayDownload = formatter.format(Int64(today.download))
 
         let exitResolution = resolveExits(for: model, locale: locale)
-        #if DEBUG
-            let todayTotal = formatter.format(Int64(today.total))
-            let todayPlaces = groupByPlace(todayByExit: model.todayByExit, locale: locale)
-
-            let barSource: [HeroPlaceSegment]
-            if exitResolution.activeSegments.count >= 2 {
-                barSource = exitResolution.activeSegments
-            } else if todayPlaces.count >= 2 {
-                barSource = todayPlaces
-            } else {
-                barSource = exitResolution.activeSegments
-            }
-
-            let summaryNames: [String]
-            if exitResolution.activeSegments.count >= 2 {
-                summaryNames = exitResolution.activeSegments.prefix(3).map(\.place.displayName)
-            } else if todayPlaces.count >= 2 {
-                summaryNames = todayPlaces.prefix(3).map(\.place.displayName)
-            } else {
-                summaryNames = [exitResolution.title]
-            }
-
-            let placesText = summaryNames.joined(separator: " · ")
-            let todayPlacesLine = String(localized: "Today · \(placesText)", bundle: .module)
-
-            let showsSegmentedBar = model.outboundMode == .rule && barSource.count >= 2
-            let barSegments = showsSegmentedBar ? Array(barSource.prefix(3)) : []
-            let barTooltip: String? =
-                if !barSegments.isEmpty {
-                    barSegments
-                        .map { "\($0.place.displayName) \(Int(($0.share * 100).rounded()))%" }
-                        .joined(separator: " · ")
-                } else {
-                    exitResolution.tooltip
-                }
-
-            return Running(
-                title: exitResolution.title,
-                subtitle: exitResolution.subtitle,
-                tooltip: exitResolution.tooltip,
-                todayUpload: todayUpload,
-                todayDownload: todayDownload,
-                mapRoutes: exitResolution.mapRoutes,
-                todayTotal: todayTotal,
-                todayPlacesLine: todayPlacesLine,
-                barSegments: barSegments,
-                barTooltip: barTooltip,
-                showsSegmentedBar: showsSegmentedBar
-            )
-        #else
-            return Running(
-                title: exitResolution.title,
-                subtitle: exitResolution.subtitle,
-                tooltip: exitResolution.tooltip,
-                todayUpload: todayUpload,
-                todayDownload: todayDownload,
-                mapRoutes: exitResolution.mapRoutes
-            )
-        #endif
+        return Running(
+            title: exitResolution.title,
+            subtitle: exitResolution.subtitle,
+            tooltip: exitResolution.tooltip,
+            todayUpload: todayUpload,
+            todayDownload: todayDownload,
+            mapRoutes: exitResolution.mapRoutes
+        )
     }
 
     private struct ExitResolution {
         let title: String
         let subtitle: String
         let tooltip: String?
-        let activeSegments: [HeroPlaceSegment]
         let mapRoutes: [HeroMapRoute]
     }
 
@@ -270,7 +211,6 @@ public enum HeroHeadline: Equatable {
                 title: top.place.displayName,
                 subtitle: subtitle,
                 tooltip: tooltip,
-                activeSegments: grouped,
                 mapRoutes: routes
             )
         }
@@ -283,7 +223,6 @@ public enum HeroHeadline: Equatable {
             title: title,
             subtitle: subtitle,
             tooltip: nil,
-            activeSegments: [],
             mapRoutes: []
         )
     }
@@ -298,7 +237,6 @@ public enum HeroHeadline: Equatable {
                 title: String(localized: "Standby", bundle: .module),
                 subtitle: String(localized: "No active profile", bundle: .module),
                 tooltip: nil,
-                activeSegments: [],
                 mapRoutes: []
             )
         }
@@ -320,7 +258,6 @@ public enum HeroHeadline: Equatable {
             title: place.displayName,
             subtitle: subtitle,
             tooltip: ProxyName.string(nodeName),
-            activeSegments: [HeroPlaceSegment(place: place, share: 1)],
             mapRoutes: routes
         )
     }
@@ -338,23 +275,5 @@ public enum HeroHeadline: Equatable {
             }
         }
         return merged.sorted { $0.share > $1.share }
-    }
-
-    private static func groupByPlace(todayByExit: [String: TrafficBytes], locale: Locale) -> [HeroPlaceSegment] {
-        let totalBytes = todayByExit.values.reduce(0) { $0 + max($1.total, 0) }
-        guard totalBytes > 0 else { return [] }
-        var byDisplay: [String: (place: ExitPlace, bytes: Int)] = [:]
-        for (exitName, bytes) in todayByExit where bytes.total > 0 {
-            let place = ExitPlaceInference.infer(from: exitName, locale: locale)
-            if let existing = byDisplay[place.displayName] {
-                let preferredPlace = existing.place.coordinate != nil ? existing.place : place
-                byDisplay[place.displayName] = (preferredPlace, existing.bytes + bytes.total)
-            } else {
-                byDisplay[place.displayName] = (place, bytes.total)
-            }
-        }
-        return byDisplay.values
-            .map { HeroPlaceSegment(place: $0.place, share: Double($0.bytes) / Double(totalBytes)) }
-            .sorted { $0.share > $1.share }
     }
 }

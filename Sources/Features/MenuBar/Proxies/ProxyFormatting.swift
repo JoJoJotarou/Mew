@@ -105,3 +105,19 @@ enum ProxyGroupKind: String, Hashable, Sendable {
         self == .urlTest || self == .fallback
     }
 }
+
+extension ProxyNode {
+    /// Non-empty pinned member name (`fixed`), normalizing `""` to `nil`.
+    var pinnedMember: String? {
+        guard let fixed, !fixed.isEmpty else { return nil }
+        return fixed
+    }
+
+    /// Effective selected member: prefers `pinnedMember` over `now` so a pinned timed-out
+    /// node remains highlighted even when mihomo reports an empty or stale `now`.
+    var activeMember: String? {
+        if let pinnedMember { return pinnedMember }
+        guard let now, !now.isEmpty else { return nil }
+        return now
+    }
+}

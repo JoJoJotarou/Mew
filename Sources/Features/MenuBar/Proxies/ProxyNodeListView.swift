@@ -24,7 +24,7 @@ struct ProxyNodeListView: View {
                 model: model,
                 groupName: groupName,
                 kind: kind,
-                isPinned: kind?.canPin == true && group?.fixed != nil,
+                isPinned: kind?.canPin == true && group?.pinnedMember != nil,
                 memberCount: showsSearch ? nil : totalCount,
                 canTestAll: testableCount > 0
             )
@@ -104,8 +104,8 @@ struct ProxyMemberScrollList: View {
         let isBuiltIn = ProxyName.builtInPolicies.contains(member)
         let isSubGroup = model.isGroup(member)
         let canTest = !isBuiltIn && !isSubGroup
-        let isSelected = isSelectable && group?.now == member
-        let isPinnedSelection = isSelectable && group?.fixed == member
+        let isSelected = isSelectable && group?.activeMember == member
+        let isPinnedSelection = isSelectable && group?.pinnedMember == member
         let isFocused =
             model.keyboard.isFlyoutOpen
             && model.keyboard.flyoutFocusedRowID == PanelRowID.node(member)
@@ -413,6 +413,7 @@ struct ProxyNodeRow: View, Equatable {
         .accessibilityLabel(ProxyName.text(name))
         .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .optionalPinnedHint(isPinnedSelection)
         .optionalTestDelayAction(enabled: canTest, action: onTest)
         .help(Text(verbatim: tooltipText))
     }
@@ -501,6 +502,15 @@ private struct NodeRowButtonStyle: ButtonStyle {
 }
 
 extension View {
+    @ViewBuilder
+    fileprivate func optionalPinnedHint(_ isPinned: Bool) -> some View {
+        if isPinned {
+            accessibilityHint(Text("Click to resume automatic selection", bundle: .module))
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder
     fileprivate func optionalTestDelayAction(enabled: Bool, action: @escaping () -> Void) -> some View {
         if enabled {

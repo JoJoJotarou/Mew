@@ -589,22 +589,12 @@ struct MenuBarControllerTests {
 
     @Test func keyboardOnlyOpensNavigatesAndDismissesIssuesFlyoutFromMainPanel() async throws {
         var openedSettings = 0
-        var retriedIDs: [String] = []
-        var failedSub = Subscription(
-            id: "sub-1",
-            name: "Tokyo",
-            url: try #require(URL(string: "https://example.com/sub-1"))
-        )
-        failedSub.lastFailure = SubscriptionFailure(
-            date: Date(timeIntervalSince1970: 1_799_999_900),
-            reason: .timedOut
-        )
+        var openedMain = 0
         let model = MenuBarModel(
             coreState: { .failed(.process(.portInUse(port: 7890, use: .mixed))) },
-            subscriptions: { [failedSub] },
-            activeSubscriptionID: { failedSub.id },
+            subscriptionsLoadError: { "Could not read subscriptions.json" },
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
-            onUpdateSubscription: { id in retriedIDs.append(id) },
+            onOpenMainWindow: { openedMain += 1 },
             onOpenSettings: { openedSettings += 1 }
         )
         let (controller, _) = openController(model)
@@ -617,16 +607,17 @@ struct MenuBarControllerTests {
         #expect(model.activeFlyout == .issues)
         #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.issue("core.portInUse.7890"))
 
-        // ↓ moves to second issue, Return retries and closes flyout.
+        // ↓ moves to second issue (store load failure), Return opens subscriptions and closes panel.
         #expect(controller.handleKey(try keyDown(keyCode: 125), in: flyout))  // ↓
-        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.issue("subscription.updateFailed.sub-1"))
+        #expect(model.keyboard.flyoutFocusedRowID == PanelRowID.issue("subscription.loadFailed"))
         #expect(controller.handleKey(try keyDown(keyCode: 36), in: flyout))  // Return
-        await Task.yield()
-        #expect(retriedIDs == ["sub-1"])
-        #expect(model.activeFlyout == nil)
-        #expect(controller.isPanelOpen)
+        #expect(openedMain == 1)
+        #expect(!controller.isPanelOpen)
 
-        // → reopens, ← returns focus to main panel issues row, Return opens flyout, Return activates first issue.
+        // Reopen, → opens flyout, ← returns focus to main panel issues row, Return opens flyout, Return opens Settings.
+        controller.open(at: makePlacement())
+        settle(controller.window)
+        #expect(controller.handleKey(try keyDown(keyCode: 125), in: controller.window))  // ↓
         #expect(controller.handleKey(try keyDown(keyCode: 124), in: controller.window))  // →
         let flyout2 = try #require(controller.flyoutWindow)
         #expect(controller.handleKey(try keyDown(keyCode: 123), in: flyout2))  // ←

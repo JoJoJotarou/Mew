@@ -153,16 +153,16 @@ public final class MenuBarController: NSObject {
     }
 
     /// Opens the panel when closed, or closes it when open.
-    func togglePanel() {
+    func togglePanel(fromShortcut: Bool = false) {
         if isOpen {
             closePanel()
         } else {
-            openPanel()
+            openPanel(fromShortcut: fromShortcut)
         }
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
-        togglePanel()
+        togglePanel(fromShortcut: false)
     }
 
     var hasActiveShortcutListener: Bool {
@@ -187,7 +187,7 @@ public final class MenuBarController: NSObject {
         let task = Task { [weak self] in
             for await _ in stream {
                 guard !Task.isCancelled else { break }
-                self?.togglePanel()
+                self?.togglePanel(fromShortcut: true)
             }
         }
         shortcutTask.withLock { $0 = task }
@@ -204,8 +204,8 @@ public final class MenuBarController: NSObject {
 
     // MARK: Open & close
 
-    func openPanel() {
-        guard let placement = panelPlacement?() ?? statusItemPlacement() else {
+    func openPanel(fromShortcut: Bool = false) {
+        guard let placement = panelPlacement?() ?? statusItemPlacement(fromShortcut: fromShortcut) else {
             return
         }
         open(at: placement)
@@ -215,21 +215,49 @@ public final class MenuBarController: NSObject {
         statusItem?.button?.highlight(true)
     }
 
-    private func statusItemPlacement() -> PanelPlacement? {
-        guard let button = statusItem?.button, let buttonWindow = button.window else {
-            Log.app.error("cannot open the panel: the status item has no window")
+    private func statusItemPlacement(fromShortcut: Bool) -> PanelPlacement? {
+        guard let button = statusItem?.button else {
+            Log.app.error("cannot open the panel: the status item is not installed")
             return nil
         }
-        guard let screen = buttonWindow.screen ?? NSScreen.main else {
+        let buttonWindow = button.window
+        let targetScreen: NSScreen? =
+            if fromShortcut {
+                screenContainingMouse() ?? buttonWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first
+            } else {
+                buttonWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first
+            }
+        guard let screen = targetScreen else {
             Log.app.error("cannot open the panel: no screen")
             return nil
         }
-        return PanelPlacement(
-            statusItemFrame: buttonWindow.convertToScreen(button.convert(button.bounds, to: nil)),
+
+        let statusItemFrame: NSRect? =
+            if let buttonWindow {
+                buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+            } else {
+                nil
+            }
+        // Direct status-item clicks only happen on a visible icon; for global shortcuts,
+        // require the status item's window to be ordered on screen and inside the visible bar.
+        let isVisible = !fromShortcut || (buttonWindow?.isVisible ?? false)
+        let matchesScreen = buttonWindow?.screen?.frame == screen.frame
+
+        return PanelPlacement.resolve(
+            statusItemFrame: statusItemFrame,
+            isStatusItemVisible: isVisible,
+            statusItemMatchesScreen: matchesScreen,
             visibleFrame: screen.visibleFrame,
+            screenFrame: screen.frame,
+            auxiliaryTopRightArea: screen.auxiliaryTopRightArea,
             panelWidth: Metrics.panelWidth,
             shadowInsets: PanelMetrics.shadowInsets
         )
+    }
+
+    private func screenContainingMouse() -> NSScreen? {
+        let location = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(location) }
     }
 
     func open(at placement: PanelPlacement) {

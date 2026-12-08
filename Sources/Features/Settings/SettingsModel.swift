@@ -38,13 +38,6 @@ public final class SettingsModel {
         set { preferences[.heroChartStyle] = newValue.rawValue }
     }
 
-    #if DEBUG
-        public var heroLayout: HeroTodayLayout {
-            get { HeroTodayLayout(rawValue: preferences[.heroLayout]) ?? .sideBySide }
-            set { preferences[.heroLayout] = newValue.rawValue }
-        }
-    #endif
-
     public var mixedPortText: String {
         get {
             let saved = preferences[.mixedPort]

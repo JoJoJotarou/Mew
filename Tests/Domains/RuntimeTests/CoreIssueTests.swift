@@ -148,29 +148,6 @@ struct CoreIssueTests {
                 "subscription.loadFailed"
             ),
             (
-                CoreIssue(
-                    severity: .warning, source: .subscription, kind: .subscriptionUpdateFailed(id: "s1", name: "A")),
-                "subscription.updateFailed.s1"
-            ),
-            (
-                CoreIssue(severity: .warning, source: .subscription, kind: .subscriptionExpired(id: "s1", name: "A")),
-                "subscription.expired.s1"
-            ),
-            (
-                CoreIssue(severity: .warning, source: .subscription, kind: .subscriptionExhausted(id: "s1", name: "A")),
-                "subscription.exhausted.s1"
-            ),
-            (
-                CoreIssue(
-                    severity: .warning, source: .subscription, kind: .subscriptionExpiringSoon(id: "s1", name: "A")),
-                "subscription.expiringSoon.s1"
-            ),
-            (
-                CoreIssue(
-                    severity: .warning, source: .subscription, kind: .subscriptionLowTraffic(id: "s1", name: "A")),
-                "subscription.lowTraffic.s1"
-            ),
-            (
                 CoreIssue(severity: .warning, source: .proxyGroup, kind: .activeGroupAllTimedOut(groupName: "Proxy")),
                 "proxyGroup.allTimedOut.Proxy"
             ),

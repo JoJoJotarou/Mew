@@ -241,16 +241,6 @@
         }
       }
     },
-    "Hero Layout (Debug)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hero 布局（调试）"
-          }
-        }
-      }
-    },
     "Language" : {
       "localizations" : {
         "zh-Hans" : {
@@ -551,16 +541,6 @@
         }
       }
     },
-    "Side-by-Side ①" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "并排 ①"
-          }
-        }
-      }
-    },
     "Standby" : {
       "localizations" : {
         "zh-Hans" : {
@@ -627,26 +607,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "应用中缺少内置的 mihomo 内核。"
-          }
-        }
-      }
-    },
-    "Today + Exit Bar ③" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "今日 + 去向条 ③"
-          }
-        }
-      }
-    },
-    "Today Primary ②" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "今日为主 ②"
           }
         }
       }

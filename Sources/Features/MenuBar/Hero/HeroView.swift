@@ -347,22 +347,6 @@ public struct HeroView: View {
 
     @ViewBuilder
     private func runningHeadlineContent(_ running: HeroHeadline.Running) -> some View {
-        #if DEBUG
-            switch model.heroLayout {
-            case .sideBySide:
-                sideBySideContent(running)
-            case .todayPrimary:
-                todayPrimaryContent(running, showsBar: false)
-            case .todayWithBar:
-                todayPrimaryContent(running, showsBar: running.showsSegmentedBar)
-            }
-        #else
-            sideBySideContent(running)
-        #endif
-    }
-
-    @ViewBuilder
-    private func sideBySideContent(_ running: HeroHeadline.Running) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HeroTitle(title: running.title)
                 .trackObstacle(.title, in: $measuredRects)
@@ -381,53 +365,9 @@ public struct HeroView: View {
         Spacer(minLength: 0)
 
         speedsWithToday(model.currentTraffic, todayUpload: running.todayUpload, todayDownload: running.todayDownload)
-            .padding(.top, 2)
+            .padding(.top, 4)
             .trackObstacle(.trailing, in: $measuredRects)
     }
-
-    #if DEBUG
-        @ViewBuilder
-        private func todayPrimaryContent(_ running: HeroHeadline.Running, showsBar: Bool) -> some View {
-            let todayTip = "↑ \(running.todayUpload) · ↓ \(running.todayDownload)"
-            let fullTooltip =
-                if let extra = running.tooltip, !extra.isEmpty {
-                    "\(todayTip)\n\(extra)"
-                } else {
-                    todayTip
-                }
-
-            VStack(alignment: .leading, spacing: 3) {
-                HeroTitle(title: running.todayTotal)
-                    .trackObstacle(.title, in: $measuredRects)
-                if showsBar {
-                    HStack(spacing: 6) {
-                        Text("Today", bundle: .module)
-                            .font(Typography.detail)
-                            .foregroundStyle(Color(nsColor: Palette.heroSecondary))
-                            .fixedSize()
-                        ExitSegmentedBar(segments: running.barSegments)
-                    }
-                    .help(Text(verbatim: running.barTooltip ?? fullTooltip))
-                    .trackObstacle(.subtitle, in: $measuredRects)
-                } else {
-                    Text(verbatim: running.todayPlacesLine)
-                        .font(Typography.detail)
-                        .foregroundStyle(Color(nsColor: Palette.heroSecondary))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .trackObstacle(.subtitle, in: $measuredRects)
-                }
-            }
-            .help(Text(verbatim: fullTooltip))
-            .layoutPriority(1)
-
-            Spacer(minLength: 0)
-
-            speedsOnly(model.currentTraffic)
-                .padding(.top, 4)
-                .trackObstacle(.trailing, in: $measuredRects)
-        }
-    #endif
 
     private func speedsOnly(_ sample: TrafficSample) -> some View {
         VStack(alignment: .trailing, spacing: 3) {
@@ -452,45 +392,45 @@ public struct HeroView: View {
         todayUpload: String,
         todayDownload: String
     ) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            VStack(alignment: .trailing, spacing: 1) {
-                speedRow(
-                    sample.up,
-                    systemImage: "arrow.up",
-                    color: Color(nsColor: Palette.upload),
-                    directionLabel: Text("Upload", bundle: .module)
-                )
-                todayCaption(todayUpload)
-            }
-            VStack(alignment: .trailing, spacing: 1) {
-                speedRow(
-                    sample.down,
-                    systemImage: "arrow.down",
-                    color: Color(nsColor: Palette.download),
-                    directionLabel: Text("Download", bundle: .module)
-                )
-                todayCaption(todayDownload)
-            }
+        VStack(alignment: .trailing, spacing: 3) {
+            speedRow(
+                sample.up,
+                systemImage: "arrow.up",
+                color: Color(nsColor: Palette.upload),
+                directionLabel: Text("Upload", bundle: .module),
+                todayBytes: todayUpload,
+                todayReferenceWidths: [todayUpload, todayDownload]
+            )
+            speedRow(
+                sample.down,
+                systemImage: "arrow.down",
+                color: Color(nsColor: Palette.download),
+                directionLabel: Text("Download", bundle: .module),
+                todayBytes: todayDownload,
+                todayReferenceWidths: [todayUpload, todayDownload]
+            )
         }
         .fixedSize()
-    }
-
-    private func todayCaption(_ formattedBytes: String) -> some View {
-        Text("Today \(formattedBytes)", bundle: .module)
-            .font(Typography.caption.monospacedDigit())
-            .foregroundStyle(Color(nsColor: Palette.heroSecondary))
-            .lineLimit(1)
+        .help(Text("Today: ↑ \(todayUpload) · ↓ \(todayDownload)", bundle: .module))
     }
 
     private func speedRow(
         _ bytesPerSecond: Int,
         systemImage: String,
         color: Color,
-        directionLabel: Text
+        directionLabel: Text,
+        todayBytes: String? = nil,
+        todayReferenceWidths: [String] = []
     ) -> some View {
         let style = ByteCountStyle(locale: ExitPlaceInference.defaultLocale)
         let parts = style.speedParts(bytesPerSecond)
         let formatted = style.formatSpeed(bytesPerSecond)
+        let accessibilityText: String =
+            if let todayBytes {
+                "\(formatted), \(String(localized: "Today \(todayBytes)", bundle: .module))"
+            } else {
+                formatted
+            }
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
             Image(systemName: systemImage)
                 .font(Typography.heroSpeedArrow)
@@ -512,10 +452,24 @@ public struct HeroView: View {
             }
             .font(Typography.heroSpeedUnit)
             .foregroundStyle(Color(nsColor: Palette.heroSecondary))
+            if let todayBytes {
+                Text(verbatim: " · ")
+                    .font(Typography.heroSpeedUnit)
+                    .foregroundStyle(Color(nsColor: Palette.heroSecondary))
+                    .fixedSize()
+                ZStack(alignment: .trailing) {
+                    ForEach(Array(todayReferenceWidths.enumerated()), id: \.offset) { _, sampleText in
+                        Text(verbatim: sampleText).fixedSize().hidden()
+                    }
+                    Text(verbatim: todayBytes).fixedSize()
+                }
+                .font(Typography.heroSpeedUnit.monospacedDigit())
+                .foregroundStyle(Color(nsColor: Palette.heroSecondary))
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(directionLabel)
-        .accessibilityValue(Text(verbatim: formatted))
+        .accessibilityValue(Text(verbatim: accessibilityText))
     }
 
     private static let arrowSpacing: CGFloat = 4
@@ -618,19 +572,24 @@ public struct HeroView: View {
             trailingRect = CGRect(x: width - gutter - btnW, y: headlineTop + 8, width: btnW, height: 24)
         } else {
             let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+            let todayFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             let unitW = ByteCountStyle.speedUnits.map { textWidth($0, size: 11, weight: .regular) }.max() ?? 0
             let speedW = 10 + arrowSpacing + textWidth(widestSpeedNumber, font: numberFont) + unitSpacing + unitW
-            #if DEBUG
-                let trailingHeight: CGFloat =
-                    (headline.isStoppedOrStarting || model.heroLayout != .sideBySide) ? 35 : 58
-            #else
-                let trailingHeight: CGFloat = headline.isStoppedOrStarting ? 35 : 58
-            #endif
+            let trailingWidth: CGFloat
+            if case .running(let running) = headline {
+                let todayW =
+                    [running.todayUpload, running.todayDownload]
+                    .map { textWidth($0, font: todayFont) }
+                    .max() ?? 0
+                trailingWidth = speedW + textWidth(" · ", size: 11, weight: .regular) + todayW
+            } else {
+                trailingWidth = speedW
+            }
             trailingRect = CGRect(
-                x: width - gutter - speedW,
-                y: headlineTop + 2,
-                width: speedW,
-                height: trailingHeight
+                x: width - gutter - trailingWidth,
+                y: headlineTop + 4,
+                width: trailingWidth,
+                height: 36
             )
         }
         rects[.trailing] = trailingRect
@@ -840,40 +799,6 @@ private struct InlineIssueActionButton: View {
         .help(Text(verbatim: tooltip))
     }
 }
-
-#if DEBUG
-    private struct ExitSegmentedBar: View {
-        let segments: [HeroPlaceSegment]
-
-        var body: some View {
-            let total = max(segments.reduce(0) { $0 + max($1.share, 0) }, 0.001)
-            let shades: [Double] = [0.72, 0.42, 0.22]
-            let accessibilitySummary =
-                segments
-                .map { "\($0.place.displayName) \(Int(($0.share * 100).rounded()))%" }
-                .joined(separator: ", ")
-
-            GeometryReader { proxy in
-                let gap: CGFloat = 1.5
-                let totalGap = CGFloat(max(segments.count - 1, 0)) * gap
-                let usableWidth = max(proxy.size.width - totalGap, 0)
-                HStack(spacing: gap) {
-                    ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
-                        let fraction = max(segment.share, 0) / total
-                        Rectangle()
-                            .fill(Color.primary.opacity(shades[min(index, shades.count - 1)]))
-                            .frame(width: max(usableWidth * fraction, 2))
-                    }
-                }
-                .clipShape(Capsule(style: .continuous))
-            }
-            .frame(width: 112, height: 6)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("Exit distribution", bundle: .module))
-            .accessibilityValue(Text(verbatim: accessibilitySummary))
-        }
-    }
-#endif
 
 extension View {
     @ViewBuilder

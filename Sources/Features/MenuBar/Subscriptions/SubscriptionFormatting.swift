@@ -168,7 +168,8 @@ enum SubscriptionFormatting {
     static func accessibilityValue(for subscription: Subscription, isUpdating: Bool, now: Date) -> String {
         var parts: [String] = []
         if let usage = subscription.usage {
-            if let quota = quotaText(usage) {
+            let quota = quotaText(usage)
+            if let quota {
                 parts.append(quota)
             }
             if trafficAlert(usage) != nil, let remaining = remainingFraction(usage) {
@@ -182,6 +183,8 @@ enum SubscriptionFormatting {
                 } else {
                     parts.append(String(localized: "Expires \(date)", bundle: .module))
                 }
+            } else if quota != nil {
+                parts.append(String(localized: "No expiry", bundle: .module))
             }
         }
         if parts.isEmpty {

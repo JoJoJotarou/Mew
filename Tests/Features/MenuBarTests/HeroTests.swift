@@ -171,10 +171,8 @@ struct HeroTests {
         }
         #expect(idleRunning.title == "Hong Kong")
         #expect(idleRunning.subtitle == "Guessed from node name")
-        #expect(idleRunning.todayTotal == "2.5 GB")
         #expect(idleRunning.todayUpload == "120 MB")
         #expect(idleRunning.todayDownload == "2.4 GB")
-        #expect(!idleRunning.showsSegmentedBar)
 
         // Feed active connections across HK-01 + HK-02 (merged into Hong Kong), US West, and DIRECT.
         streams.sendConnections(
@@ -213,13 +211,9 @@ struct HeroTests {
         #expect(activeRunning.title == "Hong Kong")
         #expect(activeRunning.subtitle == "Guessed · United States · Direct")
         #expect(activeRunning.tooltip?.contains("Guessed from node name") == true)
-        #expect(activeRunning.todayPlacesLine == "Today · Hong Kong · United States · Direct")
-        #expect(activeRunning.showsSegmentedBar)
-        #expect(activeRunning.barSegments.count == 3)
-        #expect(activeRunning.barSegments.map(\.place.displayName) == ["Hong Kong", "United States", "Direct"])
         // Visible subtitle omits percentages; tooltip carries them.
         #expect(!activeRunning.subtitle.contains("%"))
-        #expect(activeRunning.barTooltip?.contains("%") == true)
+        #expect(activeRunning.tooltip?.contains("%") == true)
 
         // Direct mode ignores proxy exits and shows Direct.
         modeBox.mode = .direct
@@ -230,7 +224,6 @@ struct HeroTests {
         }
         #expect(directRunning.title == "Direct")
         #expect(directRunning.subtitle == "Traffic goes direct")
-        #expect(!directRunning.showsSegmentedBar)
 
         // Global mode shows GLOBAL pick ("Tokyo-02" -> "Tokyo") when idle.
         modeBox.mode = .global
