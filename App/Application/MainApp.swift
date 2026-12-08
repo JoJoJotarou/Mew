@@ -67,7 +67,8 @@ private func makeServices() -> AppServices {
             launchAtLogin: LiveLaunchAtLoginService(),
             notifications: LiveNotificationService(),
             clock: LiveClock(),
-            now: LiveClock.currentDate
+            now: LiveClock.currentDate,
+            networkDetector: LiveNetworkInterfaceDetector()
         ),
         subscriptionStore: profileStore,
         subscriptionUpdater: SubscriptionUpdater(store: profileStore, userAgent: "Mew/\(appVersion) clash.meta"),

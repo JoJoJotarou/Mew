@@ -10,6 +10,7 @@ public struct PlatformServices {
     public let notifications: any NotificationService
     public let clock: any Clock<Duration>
     public let now: @Sendable () -> Date
+    public let networkDetector: any NetworkInterfaceDetector
 
     public init(
         updater: any UpdaterService,
@@ -18,7 +19,8 @@ public struct PlatformServices {
         launchAtLogin: any LaunchAtLoginService,
         notifications: any NotificationService,
         clock: any Clock<Duration>,
-        now: @escaping @Sendable () -> Date
+        now: @escaping @Sendable () -> Date,
+        networkDetector: any NetworkInterfaceDetector
     ) {
         self.updater = updater
         self.preferences = preferences
@@ -27,6 +29,7 @@ public struct PlatformServices {
         self.notifications = notifications
         self.clock = clock
         self.now = now
+        self.networkDetector = networkDetector
     }
 
     #if DEBUG
@@ -37,7 +40,8 @@ public struct PlatformServices {
             launchAtLogin: any LaunchAtLoginService = MockLaunchAtLoginService(),
             notifications: any NotificationService = MockNotificationService(),
             clock: any Clock<Duration> = MockClock(),
-            now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) }
+            now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
+            networkDetector: any NetworkInterfaceDetector = MockNetworkInterfaceDetector()
         ) -> Self {
             Self(
                 updater: updater,
@@ -46,7 +50,8 @@ public struct PlatformServices {
                 launchAtLogin: launchAtLogin,
                 notifications: notifications,
                 clock: clock,
-                now: now
+                now: now,
+                networkDetector: networkDetector
             )
         }
     #endif

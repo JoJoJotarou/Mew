@@ -10,6 +10,7 @@ import Runtime
 public final class SettingsModel {
     public let updater: any UpdaterService
     public let launchAtLogin: LaunchAtLoginModel
+    public let bypassNetworks: BypassNetworksModel
     public let languageIdentifier: String
 
     @ObservationIgnored private let preferences: any PreferencesStore
@@ -88,6 +89,10 @@ public final class SettingsModel {
     ) {
         updater = platform.updater
         launchAtLogin = LaunchAtLoginModel(service: platform.launchAtLogin)
+        bypassNetworks = BypassNetworksModel(
+            preferences: platform.preferences,
+            networkDetector: platform.networkDetector
+        )
         preferences = platform.preferences
         appearanceService = platform.appearance
         self.languageIdentifier = languageIdentifier
