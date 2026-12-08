@@ -70,6 +70,55 @@ enum CoreStatusText {
         }
     }
 
+    /// Concise relative timestamp for the last GEO database update, or `"Unknown"` when unavailable.
+    static func geoUpdatedAt(_ date: Date?, now: Date, languageIdentifier: String) -> String {
+        guard let date else {
+            return String(localized: "Unknown", bundle: .module)
+        }
+        if now.timeIntervalSince(date) < 60 {
+            return String(localized: "Just now", bundle: .module)
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        formatter.locale = Locale(identifier: languageIdentifier)
+        return formatter.localizedString(for: date, relativeTo: now)
+    }
+
+    /// Localized absolute date/time tooltip for a GEO database timestamp.
+    static func geoUpdatedAtExact(_ date: Date, languageIdentifier: String) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.locale = Locale(identifier: languageIdentifier)
+        return formatter.string(from: date)
+    }
+
+    /// Sentence-case explanation of a `GeoUpdateError`.
+    static func geoUpdateFailure(_ error: GeoUpdateError) -> String {
+        switch error {
+        case .unreachable(let detail):
+            return detail.isEmpty
+                ? String(localized: "Core is unreachable.", bundle: .module)
+                : detail
+        case .timedOut:
+            return String(localized: "Request timed out.", bundle: .module)
+        case .cancelled:
+            return String(localized: "Request was cancelled.", bundle: .module)
+        case .unauthorized:
+            return String(localized: "Controller authorization failed.", bundle: .module)
+        case .rejected(let status, let message):
+            let code = String(status)
+            if let message, !message.isEmpty {
+                return String(localized: "HTTP \(code): \(message)", bundle: .module)
+            }
+            return String(localized: "HTTP error \(code).", bundle: .module)
+        case .malformed(let problem):
+            return problem.isEmpty
+                ? String(localized: "Invalid response from core.", bundle: .module)
+                : problem
+        }
+    }
+
     private static func processFailure(_ error: CoreProcessError) -> String {
         switch error {
         case .portInUse(let port, let use):

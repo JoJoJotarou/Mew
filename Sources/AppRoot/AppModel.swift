@@ -28,10 +28,12 @@ public final class AppModel {
     public var updater: any UpdaterService { services.platform.updater }
 
     @ObservationIgnored private let services: AppServices
+    @ObservationIgnored private let callbacks = CallbackBox()
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var isStopping = false
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
+    @ObservationIgnored private var geoUpdateTask: Task<Result<Void, MihomoError>, Never>?
     @ObservationIgnored private weak var attachedClientObject: AnyObject?
 
     public init(
@@ -41,7 +43,7 @@ public final class AppModel {
         let core = CoreController(process: services.coreProcess)
         let session = CoreSession(clock: services.platform.clock)
         let trafficLedger = TrafficLedger(store: services.trafficLedgerStore, now: services.platform.now)
-        let callbacks = CallbackBox()
+        let callbacks = self.callbacks
         self.services = services
         self.core = core
         self.session = session
@@ -55,9 +57,17 @@ public final class AppModel {
         self.settings = SettingsModel(
             platform: services.platform,
             coreState: { [weak core] in core?.state ?? .stopped },
+            geoUpdatedAt: {
+                [services.geoUpdatedAt(), callbacks.lastManualGeoUpdatedAt, callbacks.menuBarGeoUpdatedAt?()]
+                    .compactMap { $0 }
+                    .max()
+            },
             onApplyPorts: { _, _ in callbacks.reload?() },
             onRestartCore: { callbacks.reload?() },
-            onOpenLogsFolder: services.openLogsFolder
+            onOpenLogsFolder: services.openLogsFolder,
+            onUpdateGeoData: {
+                await callbacks.updateGeoData?() ?? .failure(.unreachable(""))
+            }
         )
         let subscriptionsModel = SubscriptionsModel(
             store: services.subscriptionStore,
@@ -108,7 +118,11 @@ public final class AppModel {
             canCheckForUpdates: { [weak updater] in
                 updater?.canCheckForUpdates ?? false
             },
-            geoUpdatedAt: services.geoUpdatedAt,
+            geoUpdatedAt: {
+                [services.geoUpdatedAt(), callbacks.lastManualGeoUpdatedAt]
+                    .compactMap { $0 }
+                    .max()
+            },
             copyToPasteboard: services.copyToPasteboard,
             clock: services.platform.clock,
             now: services.platform.now,
@@ -161,13 +175,30 @@ public final class AppModel {
             },
             isPanelOpen: { [weak menuBar] in menuBar?.isPanelOpen ?? false }
         )
+        let menuBarModel = self.menuBar
         callbacks.reload = { [weak self] in
             self?.scheduleCoreReload()
         }
         callbacks.selectMode = { [weak self] mode in
             await self?.setOutboundMode(mode)
         }
+        callbacks.menuBarGeoUpdatedAt = { [weak menuBarModel] in
+            menuBarModel?.geoUpdatedAt
+        }
+        callbacks.updateGeoData = { [weak self] in
+            await self?.updateGeoData() ?? .failure(.unreachable(""))
+        }
+        menuBarModel.onUpdateGeoData = { [weak self] () async throws(MihomoError) in
+            guard let self else { throw .cancelled }
+            switch await self.runCoalescedGeoUpdate() {
+            case .success:
+                return
+            case .failure(let error):
+                throw error
+            }
+        }
         observeCoreSession()
+        observeGeoUpdates()
     }
 
     /// Registers window-opening actions from the SwiftUI `App` scene before any window or panel appears.
@@ -260,7 +291,48 @@ public final class AppModel {
         }
     }
 
-    /// Cancels any scheduled core reload, detaches `CoreSession`, and stops the running core cleanly.
+    /// Updates GEO databases via the running core client, coalescing concurrent requests
+    /// across Settings and the menu bar flyout and sharing the resulting timestamp.
+    public func updateGeoData() async -> Result<Void, GeoUpdateError> {
+        switch await runCoalescedGeoUpdate() {
+        case .success:
+            return .success(())
+        case .failure(let error):
+            return .failure(Self.geoUpdateError(from: error))
+        }
+    }
+
+    private func runCoalescedGeoUpdate() async -> Result<Void, MihomoError> {
+        if let existing = geoUpdateTask {
+            return await existing.value
+        }
+        guard !isStopping, case .running = core.state, let client = core.client else {
+            return .failure(.unreachable(""))
+        }
+        let task = Task<Result<Void, MihomoError>, Never> { @MainActor [weak self] in
+            guard let self else { return .failure(.cancelled) }
+            defer { self.geoUpdateTask = nil }
+            do throws(MihomoError) {
+                try await client.updateGeoData()
+            } catch .cancelled {
+                return .failure(.cancelled)
+            } catch {
+                Log.app.error("updating GEO database failed: \(String(describing: error), privacy: .private)")
+                return .failure(error)
+            }
+            guard !self.isStopping, !Task.isCancelled else {
+                return .failure(.cancelled)
+            }
+            self.callbacks.lastManualGeoUpdatedAt = self.services.platform.now()
+            self.settings.refreshGeoUpdatedAt()
+            self.menuBar.refreshGeoUpdatedAt()
+            return .success(())
+        }
+        geoUpdateTask = task
+        return await task.value
+    }
+
+    /// Cancels any scheduled core reload or GEO update, detaches `CoreSession`, and stops the running core cleanly.
     public func stop() async {
         isStopping = true
         notifications.stop()
@@ -269,6 +341,12 @@ public final class AppModel {
         reloadTask = nil
         task?.cancel()
         await task?.value
+        let geoTask = geoUpdateTask
+        geoUpdateTask = nil
+        geoTask?.cancel()
+        _ = await geoTask?.value
+        settings.cancelGeoUpdate()
+        menuBar.cancelGeoUpdate()
         attachedClientObject = nil
         session.clearDemands(for: Self.trafficLedgerStreamConsumerID)
         session.clearDemands(for: MenuBarModel.heroStreamConsumerID)
@@ -284,6 +362,19 @@ public final class AppModel {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.observeCoreSession()
+            }
+        }
+    }
+
+    private func observeGeoUpdates() {
+        withObservationTracking {
+            _ = menuBar.geoUpdatedAt
+            _ = core.state
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopping else { return }
+                self.settings.refreshGeoUpdatedAt()
+                self.observeGeoUpdates()
             }
         }
     }
@@ -316,10 +407,24 @@ public final class AppModel {
     private static func savedOutboundMode(from preferences: any PreferencesStore) -> ProxyMode {
         ProxyMode(rawValue: preferences[.outboundMode].lowercased()) ?? .rule
     }
+
+    private static func geoUpdateError(from error: MihomoError) -> GeoUpdateError {
+        switch error {
+        case .unreachable(let detail): .unreachable(detail)
+        case .timedOut: .timedOut
+        case .cancelled: .cancelled
+        case .unauthorized: .unauthorized
+        case .rejected(let status, let message): .rejected(status: status, message: message)
+        case .malformed(_, let problem): .malformed(problem)
+        }
+    }
 }
 
 @MainActor
 private final class CallbackBox {
     var reload: (@MainActor () -> Void)?
     var selectMode: (@MainActor (ProxyMode) async -> Void)?
+    var updateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)?
+    var lastManualGeoUpdatedAt: Date?
+    var menuBarGeoUpdatedAt: (@MainActor () -> Date?)?
 }

@@ -1,10 +1,11 @@
+import AppKit
 import DesignSystem
 import Foundation
 import Platform
 import Runtime
 import SwiftUI
 
-/// The Core tab: runtime status, active profile, listener/controller ports, and logs.
+/// The Core tab: runtime status, active profile, listener/controller ports, GEO data, and logs.
 struct CoreSettingsView: View {
     @Bindable var model: SettingsModel
 
@@ -44,15 +45,7 @@ struct CoreSettingsView: View {
                 }
 
                 if case .failed(let failure) = model.coreState {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .accessibilityHidden(true)
-                        Text(verbatim: CoreStatusText.failure(failure))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.callout)
-                    .foregroundStyle(Color(nsColor: Palette.critical))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    errorRow(CoreStatusText.failure(failure))
                 }
             }
 
@@ -85,6 +78,39 @@ struct CoreSettingsView: View {
 
             Section {
                 LabeledContent {
+                    HStack(spacing: 8) {
+                        if model.isUpdatingGeo {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityHidden(true)
+                            Text("Updating…", bundle: .module)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: true, vertical: false)
+                        } else {
+                            TimelineView(.periodic(from: model.currentDate, by: 60)) { _ in
+                                geoTimestampText
+                            }
+                        }
+                        updateGeoButton
+                    }
+                } label: {
+                    Text("Last Updated", bundle: .module)
+                }
+
+                if let geoUpdateError = model.geoUpdateError {
+                    errorRow(geoUpdateError)
+                }
+            } header: {
+                Text("GEO Data", bundle: .module)
+            } footer: {
+                Text("Automatically updated every week while the core is running.", bundle: .module)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section {
+                LabeledContent {
                     Button {
                         model.openLogsFolder()
                     } label: {
@@ -99,6 +125,68 @@ struct CoreSettingsView: View {
         .scrollDisabled(true)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            model.refreshGeoUpdatedAt()
+        }
+        .onChange(of: model.coreState) { _, _ in
+            model.clearGeoUpdateError()
+            model.refreshGeoUpdatedAt()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshGeoUpdatedAt()
+        }
+    }
+
+    private func errorRow(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityHidden(true)
+            Text(verbatim: message)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
+        .foregroundStyle(Color(nsColor: Palette.critical))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var geoTimestampText: some View {
+        let label = Text(
+            verbatim: CoreStatusText.geoUpdatedAt(
+                model.geoUpdatedAt,
+                now: model.currentDate,
+                languageIdentifier: model.languageIdentifier
+            )
+        )
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: true, vertical: false)
+
+        if let date = model.geoUpdatedAt {
+            label.help(
+                Text(
+                    verbatim: CoreStatusText.geoUpdatedAtExact(
+                        date,
+                        languageIdentifier: model.languageIdentifier
+                    )
+                )
+            )
+        } else {
+            label
+        }
+    }
+
+    private var updateGeoButton: some View {
+        Button {
+            model.updateGeoData()
+        } label: {
+            Text("Update Now", bundle: .module)
+        }
+        .disabled(!isRunning || model.isUpdatingGeo)
+        .help(
+            isRunning
+                ? Text("Download the latest GEO databases.", bundle: .module)
+                : Text("Start the core to update GEO data.", bundle: .module)
+        )
     }
 
     @ViewBuilder private var coreStatusIndicator: some View {
@@ -163,6 +251,10 @@ struct CoreSettingsView: View {
         case .starting(let profile, _): profile
         case .stopped, .failed: nil
         }
+    }
+
+    private var isRunning: Bool {
+        if case .running = model.coreState { true } else { false }
     }
 
     private var isStarting: Bool {

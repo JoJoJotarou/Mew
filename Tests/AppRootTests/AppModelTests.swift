@@ -884,6 +884,139 @@ struct AppModelTests {
         #expect(process.startCalls.count == 2)
     }
 
+    @Test func settingsGeoUpdatePropagatesThroughAppModelAndSharesTimestampWithMenuBar() async {
+        let initialGeoDate = Date(timeIntervalSince1970: 1_799_900_000)
+        let firstNow = Date(timeIntervalSince1970: 1_800_000_000)
+        let currentNow = OSAllocatedUnfairLock(initialState: firstNow)
+        let client = MockMihomoClient()
+        let process = MockCoreProcess(defaultClient: client)
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(now: { currentNow.withLock { $0 } }),
+                coreProcess: process,
+                geoUpdatedAt: { initialGeoDate }
+            )
+        )
+
+        #expect(model.settings.geoUpdatedAt == initialGeoDate)
+
+        // Core stopped: settings manual update is ignored.
+        model.settings.updateGeoData()
+        await Task.yield()
+        #expect(client.updateGeoDataCallCount == 0)
+
+        await model.reloadCore()
+        #expect(model.settings.coreState == model.core.state)
+
+        // Failure from MihomoClient propagates as localized error and keeps initial timestamp.
+        client.updateGeoDataHandler = { .failure(.timedOut) }
+        model.settings.updateGeoData()
+        let failedSettled = await waitCondition {
+            !model.settings.isUpdatingGeo && model.settings.geoUpdateError != nil
+        }
+        #expect(failedSettled)
+        #expect(client.updateGeoDataCallCount == 1)
+        #expect(model.settings.geoUpdateError != nil)
+        #expect(model.settings.geoUpdatedAt == initialGeoDate)
+
+        // Success from Settings clears error, updates timestamp, and shares it with MenuBar.
+        client.updateGeoDataHandler = { .success(()) }
+        model.settings.updateGeoData()
+        let succeededSettled = await waitCondition {
+            !model.settings.isUpdatingGeo && model.settings.geoUpdatedAt == firstNow
+        }
+        #expect(succeededSettled)
+        #expect(client.updateGeoDataCallCount == 2)
+        #expect(model.settings.geoUpdateError == nil)
+
+        model.menuBar.panelDidOpen()
+        model.menuBar.openFlyout(.core, anchorOffset: 240)
+        #expect(model.menuBar.geoUpdatedAt == firstNow)
+
+        // Updating GEO from MenuBar propagates back to Settings.
+        let laterNow = Date(timeIntervalSince1970: 1_800_001_000)
+        currentNow.withLock { $0 = laterNow }
+        model.menuBar.updateGeoData()
+        let menuBarUpdated = await waitCondition {
+            model.menuBar.geoUpdateStatus == .idle && model.settings.geoUpdatedAt == laterNow
+        }
+        #expect(menuBarUpdated)
+        #expect(client.updateGeoDataCallCount == 3)
+        #expect(model.menuBar.geoUpdatedAt == laterNow)
+        #expect(model.settings.geoUpdatedAt == laterNow)
+    }
+
+    @Test func concurrentGeoUpdatesAcrossSettingsAndMenuBarCoalesceAndCancelOnStop() async {
+        let initialGeoDate = Date(timeIntervalSince1970: 1_799_900_000)
+        let firstNow = Date(timeIntervalSince1970: 1_800_000_000)
+        let client = MockMihomoClient()
+        let process = MockCoreProcess(defaultClient: client)
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(now: { firstNow }),
+                coreProcess: process,
+                geoUpdatedAt: { initialGeoDate }
+            )
+        )
+
+        await model.reloadCore()
+        model.menuBar.panelDidOpen()
+        model.menuBar.openFlyout(.core, anchorOffset: 240)
+
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<Void, MihomoError>, Never>?>(initialState: nil)
+        client.updateGeoDataHandler = {
+            await withCheckedContinuation { continuation in
+                gate.withLock { $0 = continuation }
+            }
+        }
+
+        // Trigger both Settings and MenuBar simultaneously -> must coalesce to ONE client call.
+        model.settings.updateGeoData()
+        model.menuBar.updateGeoData()
+        let entered = await waitCondition { gate.withLock { $0 != nil } }
+        #expect(entered)
+        #expect(client.updateGeoDataCallCount == 1)
+
+        let resumeFirst = gate.withLock { current -> CheckedContinuation<Result<Void, MihomoError>, Never>? in
+            let next = current
+            current = nil
+            return next
+        }
+        resumeFirst?.resume(returning: .success(()))
+
+        let bothDone = await waitCondition {
+            !model.settings.isUpdatingGeo && model.menuBar.geoUpdateStatus == .idle
+        }
+        #expect(bothDone)
+        #expect(client.updateGeoDataCallCount == 1)
+        #expect(model.settings.geoUpdatedAt == firstNow)
+        #expect(model.menuBar.geoUpdatedAt == firstNow)
+
+        // Start another update and call stop() mid-flight -> cancels cleanly without updating timestamp.
+        let stopGate = OSAllocatedUnfairLock<CheckedContinuation<Result<Void, MihomoError>, Never>?>(initialState: nil)
+        client.updateGeoDataHandler = {
+            await withCheckedContinuation { continuation in
+                stopGate.withLock { $0 = continuation }
+            }
+        }
+        model.settings.updateGeoData()
+        let secondEntered = await waitCondition { stopGate.withLock { $0 != nil } }
+        #expect(secondEntered)
+
+        let stopTask = Task { await model.stop() }
+        await Task.yield()
+        let resumeStop = stopGate.withLock { current -> CheckedContinuation<Result<Void, MihomoError>, Never>? in
+            let next = current
+            current = nil
+            return next
+        }
+        resumeStop?.resume(returning: .failure(.cancelled))
+        await stopTask.value
+
+        #expect(!model.settings.isUpdatingGeo)
+        #expect(model.menuBar.geoUpdateStatus == .idle)
+    }
+
     private func makeConnection(id: String, chains: [String], upload: Int, download: Int) -> Connection {
         Connection(
             id: id,
