@@ -22,8 +22,21 @@ check_swift "store a preference through PreferencesStore with a PreferenceKey, n
     '@AppStorage\b' "${SWIFT_PATHS[@]}"
 check_swift "pass a service in through an initializer, not a static shared instance: a test cannot swap a singleton" \
     '\bstatic\s+(?:let|var)\s+shared\b' "${SWIFT_PATHS[@]}"
+# Benchmarks in Tests/Benchmarks/ legitimately measure real elapsed wall-clock time via
+# ContinuousClock.Instant.now when run explicitly with `make bench`.
+WALL_CLOCK_PATHS=()
+for path in "${NON_LIVE_PATHS[@]}"; do
+    if [[ $path == Tests ]]; then
+        for entry in Tests/*; do
+            [[ -e $entry && $entry != Tests/Benchmarks ]] && WALL_CLOCK_PATHS+=("$entry")
+        done
+    else
+        WALL_CLOCK_PATHS+=("$path")
+    fi
+done
 check_swift "take the time from an injected Clock; only Live reads the system clock" \
-    '\bDate\(\)|\bDate\.now\b|\bDate\.init\(|\bDate\(timeIntervalSinceNow:|\bContinuousClock\(\)|=\s*\.now\b' "${NON_LIVE_PATHS[@]}"
+    '\bDate\(\)|\bDate\.now\b|\bDate\.init\(|\bDate\(timeIntervalSinceNow:|\bContinuousClock\(\)|\bContinuousClock\.(?:Instant\.)?now\b|=\s*\.now\b' \
+    ${WALL_CLOCK_PATHS[@]+"${WALL_CLOCK_PATHS[@]}"}
 check_swift "wait on what the test checks (await, confirmation, a mock clock), not Task.sleep: a sleep is slow and flaky" \
     '\bTask\.sleep\b' "${TEST_PATHS[@]}"
 check_swift "log with the module's Logger (Log.swift), not print: print reaches no log and ships in release builds" \

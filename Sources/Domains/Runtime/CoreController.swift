@@ -77,6 +77,8 @@ public enum CoreState: Equatable, Sendable {
 public final class CoreController {
     public private(set) var state: CoreState = .stopped
     public private(set) var client: (any MihomoClient)?
+    /// Wiring seam for `CoreSession`: exposes WebSocket streams when the active `client` conforms to `MihomoStreams`.
+    public var streams: (any MihomoStreams)? { client as? any MihomoStreams }
     public private(set) var lastSettings: CoreSettings?
     public private(set) var lastProfile: CoreProfile?
 

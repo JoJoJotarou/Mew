@@ -628,6 +628,53 @@ struct CoreControllerTests {
         await controller.fail(with: .profileReadFailed(corruptError))
         #expect(controller.state == .failed(.profileReadFailed(corruptError)))
         #expect(controller.client == nil)
+        #expect(controller.streams == nil)
         #expect(process.stopCount == 1)
     }
+
+    @Test func exposesStreamsWhenClientConformsToMihomoStreams() async {
+        let streamingClient = StreamingMockClient()
+        let process = MockCoreProcess { _, _ in .success(streamingClient) }
+        let controller = CoreController(process: process)
+
+        #expect(controller.streams == nil)
+
+        await controller.apply(profile: .standby, settings: CoreSettings())
+        #expect(controller.streams != nil)
+
+        await controller.stop()
+        #expect(controller.streams == nil)
+    }
+}
+
+private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
+    private let base = MockMihomoClient()
+    private let mockStreams = MockMihomoStreams()
+
+    func version() async throws(MihomoError) -> CoreVersion { try await base.version() }
+    func select(_ proxy: String, in group: String) async throws(MihomoError) { try await base.select(proxy, in: group) }
+    func configs() async throws(MihomoError) -> CoreConfigs { try await base.configs() }
+    func proxies() async throws(MihomoError) -> ProxySnapshot { try await base.proxies() }
+    func proxy(named name: String) async throws(MihomoError) -> ProxyNode { try await base.proxy(named: name) }
+    func rules() async throws(MihomoError) -> RuleList { try await base.rules() }
+    func connections() async throws(MihomoError) -> ConnectionSnapshot { try await base.connections() }
+    func proxyProviders() async throws(MihomoError) -> ProxyProviderList { try await base.proxyProviders() }
+    func ruleProviders() async throws(MihomoError) -> RuleProviderList { try await base.ruleProviders() }
+    func delay(of proxy: String, url: String, timeout: Duration) async throws(MihomoError) -> ProxyDelay {
+        try await base.delay(of: proxy, url: url, timeout: timeout)
+    }
+    func groupDelay(of group: String, url: String, timeout: Duration) async throws(MihomoError) -> GroupDelays {
+        try await base.groupDelay(of: group, url: url, timeout: timeout)
+    }
+    func loadConfiguration(_ yaml: String, timeout: Duration) async throws(MihomoError) {
+        try await base.loadConfiguration(yaml, timeout: timeout)
+    }
+    func closeAllConnections() async throws(MihomoError) { try await base.closeAllConnections() }
+
+    func traffic() -> MihomoStream<TrafficSample> { mockStreams.traffic() }
+    func memory() -> MihomoStream<MemorySample> { mockStreams.memory() }
+    func connections(interval: Duration) -> MihomoStream<ConnectionSnapshot> {
+        mockStreams.connections(interval: interval)
+    }
+    func logs(level: LogMessage.Level) -> MihomoStream<LogMessage> { mockStreams.logs(level: level) }
 }

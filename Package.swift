@@ -190,5 +190,11 @@ let package = Package(
             path: "Tests/Features/SubscriptionsTests",
             swiftSettings: ui
         ),
+        .testTarget(
+            name: "Benchmarks",
+            dependencies: ["Mihomo"],
+            path: "Tests/Benchmarks",
+            swiftSettings: common
+        ),
     ]
 )

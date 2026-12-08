@@ -11,6 +11,7 @@ Swift Testing unit and render tests. Supplements [AGENTS.md](../AGENTS.md).
 | `Tests/Features/<Name>Tests/` | `<Name>ModelTests` and `<Name>ViewRenderTests` |
 | `Tests/RenderSupport/` | `render(_:size:appearance:)` helper writing `.build/renders/<file>/<test>.png` |
 | `Tests/DesignSystemTests/` | DESIGN.md's color rules on the palette |
+| `Tests/Benchmarks/` | `CoreSession`, `ConnectionDeltaMerger`, and `TrafficRingBuffer` benchmarks (`make bench`) |
 | `App/UITests/` | XCUITest for a few critical end-to-end flows (`UI_TESTING=1`, mocks only) |
 
 ## Rules
