@@ -1,6 +1,7 @@
 import AppRoot
 import Foundation
 import MenuBarFeature
+import Mihomo
 import Observation
 import Platform
 import Profiles
@@ -350,6 +351,228 @@ struct AppModelTests {
         #expect(updater.calls.count == 1)
         #expect(!model.subscriptions.activeSubscriptionID.isEmpty)
         #expect(preferences[.activeSubscriptionID] == model.subscriptions.activeSubscriptionID)
+    }
+
+    @Test func reloadCoreUsesSavedOutboundModePreference() async {
+        let preferences = MockPreferencesStore(values: ["outboundMode": "global"])
+        let process = MockCoreProcess()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                coreProcess: process
+            ))
+
+        #expect(model.menuBar.outboundMode == .global)
+
+        await model.reloadCore()
+
+        #expect(process.startCalls.count == 1)
+        #expect(process.startCalls[0].configuration.contains("mode: global"))
+        guard case .running(let info) = model.core.state else {
+            Issue.record("Expected running state, got \(model.core.state)")
+            return
+        }
+        #expect(info.mode == .global)
+        #expect(model.menuBar.outboundMode == .global)
+    }
+
+    @Test func selectingOutboundModePatchesCoreAndPersistsAcrossReload() async throws {
+        let preferences = MockPreferencesStore()
+        let client = MockMihomoClient()
+        let process = MockCoreProcess(defaultClient: client)
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+        #expect(model.menuBar.outboundMode == .rule)
+
+        model.menuBar.selectMode(.direct)
+        await waitUntil(model.core) { state in
+            if case .running(let info) = state {
+                return info.mode == .direct
+            }
+            return false
+        }
+
+        #expect(client.setModeCalls == ["direct"])
+        #expect(preferences[.outboundMode] == "direct")
+        #expect(model.menuBar.outboundMode == .direct)
+
+        // Subsequent reloadCore launches with the persisted mode.
+        process.startHandler = { _, ports in
+            .success(
+                MockMihomoClient(
+                    configs: CoreConfigs(
+                        mixedPort: Int(ports.mixed),
+                        mode: "direct",
+                        logLevel: "warning",
+                        allowLan: false,
+                        bindAddress: "127.0.0.1",
+                        tun: .init(enable: false)
+                    )))
+        }
+        await model.reloadCore()
+        #expect(process.startCalls.count == 2)
+        #expect(process.startCalls[1].configuration.contains("mode: direct"))
+        guard case .running(let reloaded) = model.core.state else {
+            Issue.record("Expected running state after reload, got \(model.core.state)")
+            return
+        }
+        #expect(reloaded.mode == .direct)
+        #expect(model.menuBar.outboundMode == .direct)
+    }
+
+    @Test func failedModeSwitchKeepsUISynchronizedWithCoreState() async {
+        let preferences = MockPreferencesStore()
+        let client = MockMihomoClient(
+            setModeHandler: { _ in .failure(.rejected(status: 500, message: "controller error")) }
+        )
+        let process = MockCoreProcess(defaultClient: client)
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+        #expect(model.menuBar.outboundMode == .rule)
+
+        await model.setOutboundMode(.global)
+
+        #expect(client.setModeCalls == ["global"])
+        #expect(preferences[.outboundMode] == "rule")
+        #expect(model.menuBar.outboundMode == .rule)
+        guard case .running(let info) = model.core.state else {
+            Issue.record("Expected running state, got \(model.core.state)")
+            return
+        }
+        #expect(info.mode == .rule)
+    }
+
+    @Test func rapidMenuBarSelectModeSerializesAndPersistsLatestMode() async {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<Void, MihomoError>, Never>?>(initialState: nil)
+        let entered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let callIndex = OSAllocatedUnfairLock(initialState: 0)
+        let preferences = MockPreferencesStore()
+        let client = MockMihomoClient(
+            setModeHandler: { _ in
+                let index = callIndex.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if index == 1 {
+                    return await withCheckedContinuation { continuation in
+                        gate.withLock { $0 = continuation }
+                        entered.withLock { $0.take() }?.resume()
+                    }
+                }
+                return .success(())
+            }
+        )
+        let process = MockCoreProcess(defaultClient: client)
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+        model.menuBar.selectMode(.global)
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                entered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+
+        model.menuBar.selectMode(.direct)
+        for _ in 0..<5 {
+            await Task.yield()
+        }
+        #expect(client.setModeCalls == ["global"])
+
+        gate.withLock { $0.take() }?.resume(returning: .success(()))
+
+        await waitUntil(model.core) { state in
+            if case .running(let info) = state {
+                return info.mode == .direct
+            }
+            return false
+        }
+        while model.menuBar.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+
+        #expect(client.setModeCalls == ["global", "direct"])
+        #expect(client.configsResult.mode == "direct")
+        #expect(preferences[.outboundMode] == "direct")
+        #expect(model.menuBar.outboundMode == .direct)
+    }
+
+    @Test func supersededLandedModeStaysPersistedWhenNewerModeFails() async {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<Void, MihomoError>, Never>?>(initialState: nil)
+        let entered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let callIndex = OSAllocatedUnfairLock(initialState: 0)
+        let preferences = MockPreferencesStore()
+        let client = MockMihomoClient(
+            setModeHandler: { _ in
+                let index = callIndex.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if index == 1 {
+                    return await withCheckedContinuation { continuation in
+                        gate.withLock { $0 = continuation }
+                        entered.withLock { $0.take() }?.resume()
+                    }
+                }
+                return .failure(.rejected(status: 500, message: "controller error"))
+            }
+        )
+        let process = MockCoreProcess(defaultClient: client)
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences),
+                coreProcess: process
+            ))
+
+        await model.reloadCore()
+        model.menuBar.selectMode(.global)
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                entered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+
+        model.menuBar.selectMode(.direct)
+        for _ in 0..<5 {
+            await Task.yield()
+        }
+        #expect(client.setModeCalls == ["global"])
+
+        gate.withLock { $0.take() }?.resume(returning: .success(()))
+
+        while model.menuBar.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+
+        #expect(client.setModeCalls == ["global", "direct"])
+        #expect(client.configsResult.mode == "global")
+        #expect(preferences[.outboundMode] == "global")
+        #expect(model.menuBar.outboundMode == .global)
+        guard case .running(let info) = model.core.state else {
+            Issue.record("Expected running state, got \(model.core.state)")
+            return
+        }
+        #expect(info.mode == .global)
     }
 
     private func waitUntil(

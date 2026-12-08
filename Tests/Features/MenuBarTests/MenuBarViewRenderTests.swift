@@ -25,6 +25,11 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .aqua)
     }
 
+    @Test func panelStoppedDark() throws {
+        let model = MenuBarModel(coreState: { .stopped })
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
     @Test func panelFocusedRow() throws {
         let model = makeRunningModel()
         model.panelDidOpen()

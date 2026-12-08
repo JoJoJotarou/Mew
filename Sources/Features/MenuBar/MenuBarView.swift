@@ -41,6 +41,8 @@ public struct MenuBarView: View {
         VStack(spacing: 0) {
             statusHeader
             Hairline()
+            ControlsSection(model: model)
+            Hairline()
             navigationSection
             Hairline()
             bottomSection

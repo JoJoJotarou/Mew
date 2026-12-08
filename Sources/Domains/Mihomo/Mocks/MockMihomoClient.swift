@@ -40,6 +40,7 @@
 
         public typealias VersionHandler = @Sendable () async -> Result<CoreVersion, MihomoError>
         public typealias ConfigsHandler = @Sendable () async -> Result<CoreConfigs, MihomoError>
+        public typealias SetModeHandler = @Sendable (_ mode: String) async -> Result<Void, MihomoError>
         public typealias ProxiesHandler = @Sendable () async -> Result<ProxySnapshot, MihomoError>
         public typealias SelectHandler =
             @Sendable (_ proxy: String, _ group: String) async -> Result<Void, MihomoError>
@@ -54,6 +55,8 @@
             var configs: CoreConfigs
             var configsHandler: ConfigsHandler?
             var configsCallCount = 0
+            var setModeHandler: SetModeHandler?
+            var setModeCalls: [String] = []
             var proxies: ProxySnapshot
             var proxiesHandler: ProxiesHandler?
             var proxiesCallCount = 0
@@ -85,6 +88,7 @@
             delayResult: ProxyDelay = ProxyDelay(delay: 0),
             groupDelayResult: GroupDelays = [:],
             configsHandler: ConfigsHandler? = nil,
+            setModeHandler: SetModeHandler? = nil,
             versionHandler: VersionHandler? = nil,
             proxiesHandler: ProxiesHandler? = nil,
             selectHandler: SelectHandler? = nil,
@@ -97,6 +101,7 @@
                     versionHandler: versionHandler,
                     configs: configs,
                     configsHandler: configsHandler,
+                    setModeHandler: setModeHandler,
                     proxies: proxies,
                     proxiesHandler: proxiesHandler,
                     selectHandler: selectHandler,
@@ -109,6 +114,10 @@
 
         public var configsCallCount: Int {
             state.withLock { $0.configsCallCount }
+        }
+
+        public var setModeCalls: [String] {
+            state.withLock { $0.setModeCalls }
         }
 
         public var proxiesCallCount: Int {
@@ -148,6 +157,11 @@
         public var configsHandler: ConfigsHandler? {
             get { state.withLock { $0.configsHandler } }
             set { state.withLock { $0.configsHandler = newValue } }
+        }
+
+        public var setModeHandler: SetModeHandler? {
+            get { state.withLock { $0.setModeHandler } }
+            set { state.withLock { $0.setModeHandler = newValue } }
         }
 
         public var proxiesResult: ProxySnapshot {
@@ -215,6 +229,27 @@
                 return try await handler().get()
             }
             return fallback
+        }
+
+        public func setMode(_ mode: String) async throws(MihomoError) {
+            if Task.isCancelled { throw .cancelled }
+            let handler = state.withLock { state in
+                state.setModeCalls.append(mode)
+                return state.setModeHandler
+            }
+            if let handler {
+                try await handler(mode).get()
+            }
+            state.withLock { state in
+                state.configs = CoreConfigs(
+                    mixedPort: state.configs.mixedPort,
+                    mode: mode,
+                    logLevel: state.configs.logLevel,
+                    allowLan: state.configs.allowLan,
+                    bindAddress: state.configs.bindAddress,
+                    tun: state.configs.tun
+                )
+            }
         }
 
         public func proxies() async throws(MihomoError) -> ProxySnapshot {

@@ -146,4 +146,165 @@ struct MenuBarModelTests {
         #expect(openedSettings == 1)
         #expect(!model.isPanelOpen)
     }
+
+    @Test func outboundModeTracksCoreStateAndFallsBackWhenStopped() {
+        final class Box {
+            var state: CoreState = .stopped
+            var preferredMode: ProxyMode = .global
+        }
+        let box = Box()
+        let model = MenuBarModel(
+            coreState: { box.state },
+            outboundMode: { box.preferredMode }
+        )
+
+        #expect(!model.isCoreRunning)
+        #expect(model.outboundMode == .global)
+
+        box.state = .running(
+            CoreRunningInfo(
+                profile: .standby,
+                ports: CorePorts(mixed: 7890, controller: 9090),
+                mode: .direct,
+                overrides: []
+            )
+        )
+        #expect(model.outboundMode == .direct)
+    }
+
+    @Test func selectModeRequiresRunningCoreAndDistinctMode() async {
+        final class Box {
+            var state: CoreState = .stopped
+            var selected: [ProxyMode] = []
+        }
+        let box = Box()
+        let model = MenuBarModel(
+            coreState: { box.state },
+            onSelectMode: { box.selected.append($0) }
+        )
+
+        model.selectMode(.global)
+        await Task.yield()
+        #expect(box.selected.isEmpty)
+
+        box.state = .running(
+            CoreRunningInfo(
+                profile: .standby,
+                ports: CorePorts(mixed: 7890, controller: 9090),
+                mode: .rule,
+                overrides: []
+            )
+        )
+        model.selectMode(.rule)
+        await Task.yield()
+        #expect(box.selected.isEmpty)
+
+        model.selectMode(.global)
+        while model.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+        #expect(box.selected == [.global])
+    }
+
+    @Test func selectModeShowsOptimisticSelectionAndSnapsBackOnFailure() async {
+        final class Box {
+            var state = CoreState.running(
+                CoreRunningInfo(
+                    profile: .standby,
+                    ports: CorePorts(mixed: 7890, controller: 9090),
+                    mode: .rule,
+                    overrides: []
+                )
+            )
+            var continuations: [CheckedContinuation<Void, Never>] = []
+            var entered: CheckedContinuation<Void, Never>?
+            var shouldCommit = false
+        }
+        let box = Box()
+        let model = MenuBarModel(
+            coreState: { box.state },
+            onSelectMode: { mode in
+                await withCheckedContinuation { continuation in
+                    box.continuations.append(continuation)
+                    box.entered?.resume()
+                    box.entered = nil
+                }
+                if box.shouldCommit {
+                    box.state = .running(
+                        CoreRunningInfo(
+                            profile: .standby,
+                            ports: CorePorts(mixed: 7890, controller: 9090),
+                            mode: mode,
+                            overrides: []
+                        )
+                    )
+                }
+            }
+        )
+
+        // 1. Failure leaves core state on .rule and snaps outboundMode back after settling.
+        model.selectMode(.global)
+        #expect(model.pendingOutboundMode == .global)
+        #expect(model.outboundMode == .global)
+        if box.continuations.isEmpty {
+            await withCheckedContinuation { box.entered = $0 }
+        }
+        box.continuations.removeFirst().resume()
+        while model.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+        #expect(model.outboundMode == .rule)
+
+        // 2. Success keeps outboundMode on .direct once core state updates.
+        box.shouldCommit = true
+        model.selectMode(.direct)
+        #expect(model.pendingOutboundMode == .direct)
+        #expect(model.outboundMode == .direct)
+        if box.continuations.isEmpty {
+            await withCheckedContinuation { box.entered = $0 }
+        }
+        box.continuations.removeFirst().resume()
+        while model.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+        #expect(model.outboundMode == .direct)
+
+        // 3. Rapid superseding click back to live mode stays on the newer selection until latest settles.
+        box.shouldCommit = false
+        model.selectMode(.global)
+        #expect(model.pendingOutboundMode == .global)
+        if box.continuations.isEmpty {
+            await withCheckedContinuation { box.entered = $0 }
+        }
+        model.selectMode(.direct)
+        #expect(model.pendingOutboundMode == .direct)
+        #expect(model.outboundMode == .direct)
+        if box.continuations.count < 2 {
+            await withCheckedContinuation { box.entered = $0 }
+        }
+
+        // Resuming the older .global request must not clear the newer .direct pending mode.
+        box.continuations.removeFirst().resume()
+        await Task.yield()
+        #expect(model.pendingOutboundMode == .direct)
+
+        box.continuations.removeFirst().resume()
+        while model.pendingOutboundMode != nil {
+            await Task.yield()
+        }
+        #expect(model.outboundMode == .direct)
+    }
+
+    @Test func systemProxyAndTunExposeExplicitUnavailableReasonsBeforeM3() {
+        let runningInfo = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: []
+        )
+        let model = MenuBarModel(coreState: { .running(runningInfo) })
+
+        #expect(!model.systemProxyUnavailableReason.isEmpty)
+        #expect(!model.tunUnavailableReason.isEmpty)
+    }
 }

@@ -645,6 +645,340 @@ struct CoreControllerTests {
         await controller.stop()
         #expect(controller.streams == nil)
     }
+
+    @Test func setModeUpdatesRunningStateLastSettingsAndPersistsAcrossRestart() async throws {
+        let client = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 7890,
+                mode: "rule",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ))
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+        await controller.apply(profile: .standby, settings: CoreSettings(mode: .rule))
+
+        try await controller.setMode(.global)
+
+        #expect(client.setModeCalls == ["global"])
+        #expect(controller.lastSettings?.mode == .global)
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running after setMode, got \(controller.state)")
+            return
+        }
+        #expect(info.mode == .global)
+
+        // Restart re-applies lastSettings, which now carries `.global`.
+        process.startHandler = nil
+        await controller.restart()
+        #expect(process.startCalls.count == 2)
+        #expect(process.startCalls[1].configuration.contains("mode: global"))
+        guard case .running(let restarted) = controller.state else {
+            Issue.record("expected .running after restart, got \(controller.state)")
+            return
+        }
+        #expect(restarted.mode == .global)
+    }
+
+    @Test func setModeRejectsWhenCoreIsNotRunning() async {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<any MihomoClient, CoreProcessError>, Never>?>(
+            initialState: nil)
+        let entered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let process = MockCoreProcess { _, _ in
+            await withCheckedContinuation { continuation in
+                gate.withLock { $0 = continuation }
+                entered.withLock { $0.take() }?.resume()
+            }
+        }
+        let controller = CoreController(process: process)
+
+        // Stopped
+        await #expect(throws: MihomoError.unreachable("core is not running")) {
+            try await controller.setMode(.global)
+        }
+
+        // Starting
+        let applyTask = Task {
+            await controller.apply(profile: .standby, settings: CoreSettings())
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                entered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+        await #expect(throws: MihomoError.unreachable("core is not running")) {
+            try await controller.setMode(.global)
+        }
+        gate.withLock { $0.take() }?.resume(returning: .failure(.portInUse(port: 7890, use: .mixed)))
+        await applyTask.value
+
+        // Failed
+        await #expect(throws: MihomoError.unreachable("core is not running")) {
+            try await controller.setMode(.direct)
+        }
+    }
+
+    @Test func setModeErrorPreservesStateAndLastSettings() async {
+        let client = MockMihomoClient(
+            setModeHandler: { _ in .failure(.rejected(status: 400, message: "invalid mode")) }
+        )
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+        await controller.apply(profile: .standby, settings: CoreSettings(mode: .rule))
+
+        await #expect(throws: MihomoError.rejected(status: 400, message: "invalid mode")) {
+            try await controller.setMode(.global)
+        }
+
+        #expect(controller.lastSettings?.mode == .rule)
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running after failed setMode, got \(controller.state)")
+            return
+        }
+        #expect(info.mode == .rule)
+    }
+
+    @Test func setModeGuardsAgainstSupersededGenerationAndConcurrentSetMode() async throws {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<Void, MihomoError>, Never>?>(initialState: nil)
+        let entered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let callIndex = OSAllocatedUnfairLock(initialState: 0)
+        let client = MockMihomoClient(
+            setModeHandler: { _ in
+                let index = callIndex.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if index == 1 || index == 3 {
+                    return await withCheckedContinuation { continuation in
+                        gate.withLock { $0 = continuation }
+                        entered.withLock { $0.take() }?.resume()
+                    }
+                }
+                return .success(())
+            }
+        )
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+        await controller.apply(profile: .standby, settings: CoreSettings(mode: .rule))
+
+        // 1. Concurrent newer setMode waits for in-flight older setMode to settle, then wins.
+        let firstModeTask = Task { @MainActor in
+            try await controller.setMode(.global)
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                entered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+        let secondModeTask = Task { @MainActor in
+            try await controller.setMode(.direct)
+        }
+        for _ in 0..<5 {
+            await Task.yield()
+        }
+        #expect(client.setModeCalls == ["global"])
+        #expect(client.configsResult.mode == "rule")
+
+        gate.withLock { $0.take() }?.resume(returning: .success(()))
+
+        await #expect(throws: MihomoError.cancelled) {
+            try await firstModeTask.value
+        }
+        try await secondModeTask.value
+        #expect(client.setModeCalls == ["global", "direct"])
+        #expect(client.configsResult.mode == "direct")
+        #expect(controller.lastSettings?.mode == .direct)
+        if case .running(let info) = controller.state {
+            #expect(info.mode == .direct)
+        } else {
+            Issue.record("expected .running(.direct), got \(controller.state)")
+        }
+
+        // 2. Lifecycle transition (stop) supersedes an in-flight setMode.
+        let stoppedModeTask = Task { @MainActor in
+            try await controller.setMode(.global)
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                entered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+        let stopTask = Task {
+            await controller.stop()
+        }
+        while controller.state != .stopped {
+            await Task.yield()
+        }
+        gate.withLock { $0.take() }?.resume(returning: .success(()))
+        await stopTask.value
+
+        await #expect(throws: MihomoError.cancelled) {
+            try await stoppedModeTask.value
+        }
+        #expect(controller.state == .stopped)
+    }
+
+    @Test func setModeSupersededByApplyCancelsInFlightPatchAndDoesNotClobberNewStart() async throws {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<Void, MihomoError>, Never>?>(initialState: nil)
+        let entered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let firstClient = MockMihomoClient(
+            setModeHandler: { _ in
+                await withCheckedContinuation { continuation in
+                    gate.withLock { $0 = continuation }
+                    entered.withLock { $0.take() }?.resume()
+                }
+            }
+        )
+        let secondClient = MockMihomoClient(
+            configs: CoreConfigs(
+                mixedPort: 7894,
+                mode: "direct",
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: false)
+            ))
+        let startIndex = OSAllocatedUnfairLock(initialState: 0)
+        let process = MockCoreProcess { _, _ in
+            let index = startIndex.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            return .success(index == 1 ? firstClient : secondClient)
+        }
+        let controller = CoreController(process: process)
+        await controller.apply(profile: .standby, settings: CoreSettings(mode: .rule))
+
+        let modeTask = Task { @MainActor in
+            try await controller.setMode(.global)
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                entered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+
+        let applyTask = Task {
+            await controller.apply(
+                profile: .standby,
+                settings: CoreSettings(mixedPort: 7894, controllerPort: 9094, mode: .direct)
+            )
+        }
+        for _ in 0..<5 {
+            await Task.yield()
+        }
+        #expect(process.startCalls.count == 1)
+
+        gate.withLock { $0.take() }?.resume(returning: .success(()))
+        await applyTask.value
+
+        await #expect(throws: MihomoError.cancelled) {
+            try await modeTask.value
+        }
+        #expect(process.startCalls.count == 2)
+        #expect(controller.lastSettings == CoreSettings(mixedPort: 7894, controllerPort: 9094, mode: .direct))
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+        #expect(info.ports == CorePorts(mixed: 7894, controller: 9094))
+        #expect(info.mode == .direct)
+    }
+
+    @Test func setModeSupersededPatchThatLandedPreservesActualModeWhenNewerPatchFails() async {
+        let gate = OSAllocatedUnfairLock<CheckedContinuation<Result<Void, MihomoError>, Never>?>(initialState: nil)
+        let entered = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let callIndex = OSAllocatedUnfairLock(initialState: 0)
+        let client = MockMihomoClient(
+            setModeHandler: { _ in
+                let index = callIndex.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if index == 1 {
+                    return await withCheckedContinuation { continuation in
+                        gate.withLock { $0 = continuation }
+                        entered.withLock { $0.take() }?.resume()
+                    }
+                }
+                return .failure(.rejected(status: 500, message: "controller busy"))
+            }
+        )
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+        await controller.apply(profile: .standby, settings: CoreSettings(mode: .rule))
+
+        let firstModeTask = Task { @MainActor in
+            try await controller.setMode(.global)
+        }
+        await withCheckedContinuation { continuation in
+            let shouldWait = gate.withLock { $0 == nil }
+            if shouldWait {
+                entered.withLock { $0 = continuation }
+            } else {
+                continuation.resume()
+            }
+        }
+
+        let secondModeTask = Task { @MainActor in
+            try await controller.setMode(.direct)
+        }
+        for _ in 0..<5 {
+            await Task.yield()
+        }
+        #expect(client.setModeCalls == ["global"])
+
+        // Older PATCH lands on the core; newer PATCH then fails.
+        gate.withLock { $0.take() }?.resume(returning: .success(()))
+
+        await #expect(throws: MihomoError.cancelled) {
+            try await firstModeTask.value
+        }
+        await #expect(throws: MihomoError.rejected(status: 500, message: "controller busy")) {
+            try await secondModeTask.value
+        }
+
+        #expect(client.setModeCalls == ["global", "direct"])
+        #expect(client.configsResult.mode == "global")
+        #expect(controller.lastSettings?.mode == .global)
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running(.global), got \(controller.state)")
+            return
+        }
+        #expect(info.mode == .global)
+    }
+
+    @Test func setModePreCancelledCallerDoesNotIssuePatch() async {
+        let client = MockMihomoClient()
+        let process = MockCoreProcess(defaultClient: client)
+        let controller = CoreController(process: process)
+        await controller.apply(profile: .standby, settings: CoreSettings(mode: .rule))
+
+        let task = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await controller.setMode(.global)
+        }
+
+        await #expect(throws: MihomoError.cancelled) {
+            try await task.value
+        }
+        #expect(client.setModeCalls.isEmpty)
+        #expect(controller.lastSettings?.mode == .rule)
+    }
 }
 
 private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
@@ -654,6 +988,7 @@ private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
     func version() async throws(MihomoError) -> CoreVersion { try await base.version() }
     func select(_ proxy: String, in group: String) async throws(MihomoError) { try await base.select(proxy, in: group) }
     func configs() async throws(MihomoError) -> CoreConfigs { try await base.configs() }
+    func setMode(_ mode: String) async throws(MihomoError) { try await base.setMode(mode) }
     func proxies() async throws(MihomoError) -> ProxySnapshot { try await base.proxies() }
     func proxy(named name: String) async throws(MihomoError) -> ProxyNode { try await base.proxy(named: name) }
     func rules() async throws(MihomoError) -> RuleList { try await base.rules() }
