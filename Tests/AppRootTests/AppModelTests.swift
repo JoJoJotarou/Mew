@@ -1,5 +1,6 @@
 import AppRoot
 import Foundation
+import MenuBarFeature
 import Observation
 import Platform
 import Profiles
@@ -28,6 +29,7 @@ struct AppModelTests {
         #expect(updater.startCount == 0)
         #expect(process.startCalls.isEmpty)
         #expect(model.core.state == .stopped)
+        #expect(model.menuBar.coreState == .stopped)
     }
 
     @Test func startAppliesSavedAppearanceStartsUpdaterOnceAndLaunchesStandbyWithSavedPorts() async {
@@ -65,6 +67,7 @@ struct AppModelTests {
         #expect(info.profile == .standby)
         #expect(info.ports == CorePorts(mixed: 7895, controller: 9095))
         #expect(model.settings.coreState == model.core.state)
+        #expect(model.menuBar.coreState == model.core.state)
     }
 
     @Test func startLoadsAndStartsSavedActiveSubscriptionYAML() async throws {

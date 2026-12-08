@@ -13,19 +13,33 @@ import SwiftUI
 @main
 struct MainApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var model: AppModel
+    private let menuBar: MenuBarController
 
     init() {
         let model = AppModel(services: makeServices())
+        let menuBar = MenuBarController(model: model)
         _model = State(initialValue: model)
-        appDelegate.onLaunch = { model.start() }
+        self.menuBar = menuBar
+        appDelegate.onLaunch = {
+            model.start()
+            menuBar.install()
+        }
         appDelegate.onTerminate = { await model.stop() }
     }
 
     var body: some Scene {
-        AppScenes(model: model) { openMainWindow in
-            appDelegate.onReopen = openMainWindow
+        let openMain: @MainActor () -> Void = { [model, openWindow] in
+            model.windows.present { openWindow(id: WindowCoordinator.mainWindowID) }
         }
+        let openSettingsWindow: @MainActor () -> Void = { [model, openSettings] in
+            model.windows.present { openSettings() }
+        }
+        appDelegate.onReopen = openMain
+        model.registerWindowActions(openMainWindow: openMain, openSettings: openSettingsWindow)
+        return AppScenes(model: model)
     }
 }
 

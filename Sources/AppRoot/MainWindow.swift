@@ -5,8 +5,6 @@ import SwiftUI
 /// window titled after that page.
 struct MainWindow: View {
     let model: AppModel
-    let onRegisterOpenMainWindow: ((@escaping @MainActor () -> Void) -> Void)?
-    @Environment(\.openWindow) private var openWindow
     @State private var selection: MainWindowPage? = .subscriptions
 
     var body: some View {
@@ -32,9 +30,6 @@ struct MainWindow: View {
             if newValue == nil {
                 selection = oldValue ?? .subscriptions
             }
-        }
-        .onAppear {
-            onRegisterOpenMainWindow? { openWindow(id: AppScenes.mainWindowID) }
         }
     }
 
