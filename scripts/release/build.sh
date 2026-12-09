@@ -91,9 +91,45 @@ while IFS= read -r -d '' file; do
 done < <(find "$APP" -type f -print0)
 
 log "codesign $APP (identity: $identity)"
-# Inside out, no --deep: nested code keeps its own entitlements. A bundle without the
-# frameworks, XPC services, plug-ins or helpers below just signs the app itself.
+# Inside out, never --deep: nested code keeps its own identifier and entitlements.
+# Signing order:
+#   1) inner runtime binaries (mihomo, core-supervisor)
+#   2) privileged helper executable (network-helper)
+#   3) embedded frameworks / Sparkle XPC services / plugins / login items
+#   4) outer Mew.app bundle last
+runtime_sign_args=("${sign_args[@]}")
+if [[ $identity == "-" ]]; then
+    # Helpers in Contents/Helpers/ (mihomo, core-supervisor, network-helper) load no
+    # third-party frameworks, so hardened runtime stays enabled even on ad-hoc builds.
+    runtime_sign_args+=(--options runtime)
+fi
+
+# 1. Inner runtime binaries
+mihomo_helper="$APP/Contents/Helpers/mihomo"
+[[ -x $mihomo_helper ]] || die "missing executable $mihomo_helper"
+codesign "${runtime_sign_args[@]}" --identifier "$BUNDLE_ID.mihomo" \
+    --entitlements App/Configs/Mihomo.entitlements "$mihomo_helper"
+
+supervisor_helper="$APP/Contents/Helpers/core-supervisor"
+[[ -x $supervisor_helper ]] || die "missing executable $supervisor_helper"
+codesign "${runtime_sign_args[@]}" --identifier "$BUNDLE_ID.core-supervisor" \
+    --entitlements App/Configs/Mihomo.entitlements "$supervisor_helper"
+
+# 2. Privileged helper executable (always hardened runtime, matching NetworkHelper.xcconfig)
+network_helper="$APP/Contents/Helpers/network-helper"
+[[ -x $network_helper ]] || die "missing executable $network_helper"
+codesign "${runtime_sign_args[@]}" --identifier "$BUNDLE_ID.network-helper" \
+    --entitlements App/Configs/Mihomo.entitlements "$network_helper"
+
 shopt -s nullglob
+for nested in "$APP"/Contents/Helpers/*; do
+    case "$(basename "$nested")" in
+        mihomo | core-supervisor | network-helper) continue ;;
+    esac
+    codesign "${runtime_sign_args[@]}" --preserve-metadata=identifier,entitlements "$nested"
+done
+
+# 3. Embedded frameworks / Sparkle XPC services / plugins / login items
 for framework in "$APP"/Contents/Frameworks/*.framework; do
     for nested in "$framework"/Versions/Current/XPCServices/*.xpc \
         "$framework"/Versions/Current/Helpers/* "$framework"/Versions/Current/*.app \
@@ -114,19 +150,22 @@ for nested in "$APP"/Contents/PlugIns/*.appex "$APP"/Contents/Library/LoginItems
         codesign "${sign_args[@]}" --preserve-metadata=entitlements "$nested"
     fi
 done
-# Helpers (the mihomo core) run hardened even ad-hoc: they load no framework that library
-# validation would refuse.
-for nested in "$APP"/Contents/Helpers/*; do
-    codesign "${sign_args[@]}" --options runtime --preserve-metadata=identifier,entitlements "$nested"
-done
 shopt -u nullglob
+
+# 4. Outer .app bundle last (NEVER --deep: signing with --deep corrupts per-binary entitlements)
 # An app without entitlements gets an empty file, and codesign crashes on one.
 if [[ -s $entitlements ]]; then
     codesign "${sign_args[@]}" --entitlements "$entitlements" "$APP"
 else
     codesign "${sign_args[@]}" "$APP"
 fi
-codesign --verify --deep --strict "$APP"
+
+# Verify network-helper, its LaunchDaemon plist, and the full bundle (--deep is verify-only).
+codesign --verify --strict "$network_helper"
+launch_daemon_plist="$APP/Contents/Library/LaunchDaemons/$BUNDLE_ID.network-helper.plist"
+[[ -f $launch_daemon_plist ]] || die "missing LaunchDaemon plist $launch_daemon_plist"
+plutil -lint -s "$launch_daemon_plist"
+codesign --verify --deep --strict --verbose=2 "$APP" >&2
 
 scripts/dev/smoke-test-app.sh "$APP"
 notarize "$APP"

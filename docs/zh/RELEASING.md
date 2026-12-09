@@ -93,11 +93,23 @@ Releases 页面就是 changelog：每个 Release 的说明就是它那一节，�
 
 ### Ad-hoc 还是 Developer ID
 
-Ad-hoc 构建免费，也是默认：第一次启动时 macOS 会拒绝这个应用，发版说明会告诉用户在系统设置
-→ 隐私与安全性里点 **Open Anyway**；更新之后，某些权限可能还要再授权一次。
+Ad-hoc 构建免费，也是默认路径（`App/Configs/Identity.xcconfig` 中 `TEAM_ID` 为空）：
 
-有 Apple Developer Program 会员的话，在 `App/Configs/Identity.xcconfig` 里设 `TEAM_ID`，并
-把这五个 secret 存进 `release` 环境；构建矩阵会用 Developer ID 签名，并对两个 DMG 公证。
+- `scripts/release/build.sh` 使用 `-` 签名，跳过 Apple 公证/装订（notarize/staple）以及
+  `spctl --assess`。
+- `Contents/Helpers/` 下的全部可执行文件（`mihomo`、`core-supervisor`、`network-helper` 及其他
+  辅助程序）均保持启用 `--options runtime`（不加载任何第三方框架）；而 `Sparkle.framework` 与
+  `Mew.app` 使用不带 `--options runtime` 的 ad-hoc `-` 签名，避免在缺少 Team ID 时库验证拒绝
+  加载 `Sparkle.framework`。
+- 第一次启动时 macOS 会拦截应用，发版说明会指引用户在系统设置 → 隐私与安全性中点击
+  **Open Anyway**；使用系统代理或 TUN 模式时，还需在系统设置 → 通用 → 登录项（macOS 14）或
+  登录项与扩展（macOS 15+）中批准特权助手。更新之后，部分权限仍可能需要再次确认。
+
+有 Apple Developer Program 会员的话，在 `App/Configs/Identity.xcconfig` 里设置 `TEAM_ID`，
+并把以下五个 secret 存进 `release` 环境；构建矩阵会使用 Developer ID（`--options runtime
+--timestamp`）逐层签名二进制、助手、框架与外层 `Mew.app`，使用 Developer ID（`--timestamp`）
+签名 DMG，通过 `xcrun notarytool` + `xcrun stapler` 对 `Mew.app` 与 DMG 进行公证并装订票据，
+最后用 `spctl --assess` 校验 Gatekeeper 放行结果。
 
 | Secret | 装什么 |
 | --- | --- |
@@ -106,6 +118,27 @@ Ad-hoc 构建免费，也是默认：第一次启动时 macOS 会拒绝这个应
 | `NOTARY_API_KEY_P8_BASE64` | 你的 App Store Connect API key，base64 编码的 `.p8` |
 | `NOTARY_API_KEY_ID` | 那个 key 的 ID |
 | `NOTARY_API_ISSUER_ID` | 你的 App Store Connect issuer ID |
+
+### 由内向外的签名顺序与校验
+
+`scripts/release/build.sh <arch>` 严格按照**由内向外**的顺序签名，绝不对 `codesign` 传入
+`--deep`（防止覆盖内层二进制各自独立的 entitlements）：
+
+1. **内层运行时二进制：** `Contents/Helpers/mihomo` 与 `Contents/Helpers/core-supervisor`
+   （保留 `App/Configs/Mihomo.entitlements`、显式 identifier 与 `--options runtime`）。
+2. **特权助手可执行文件：** `Contents/Helpers/network-helper`（校验存在且可执行；无论 ad-hoc
+   还是 Developer ID 构建均启用 `--options runtime`，Developer ID 下附加 `--timestamp`，与
+   `App/Configs/NetworkHelper.xcconfig` 一致），随后签 `Contents/Helpers/` 下其余辅助程序。
+3. **内嵌框架与嵌套包：** `Contents/Frameworks/Sparkle.framework`（先签 `XPCServices/*.xpc`、
+   `Helpers/*`、`*.app`、`Autoupdate`，再签 framework 本体）、`*.dylib`、插件与登录项。
+4. **外层应用包：** 最后签名 `Mew.app`（若应用存在非空 entitlements 则一并保留）。
+
+签名完成后（以及挂载 DMG 后通过 `scripts/dev/smoke-test-app.sh`），脚本会校验：
+
+- `Contents/Helpers/network-helper` 存在、可执行并通过 `codesign --verify --strict`
+- `Contents/Library/LaunchDaemons/io.github.jojojotarou.mew.network-helper.plist` 存在并通过
+  `plutil -lint`
+- `Mew.app` 通过 `codesign --verify --deep --strict --verbose=2`（`--deep` 仅用于校验，绝不用于签名）
 
 ## 验收草稿
 
@@ -117,11 +150,16 @@ Ad-hoc 构建免费，也是默认：第一次启动时 macOS 会拒绝这个应
    更慢，而且收到的是 Intel 的更新；`arm64` 在 Intel 上则启动不了。
 2. 对每个应用，把它拷到一个干净的地方，`/Applications` 或者一个新文件夹，再启动它。ad-hoc
    构建第一次需要点 **Open Anyway**（系统设置 → 隐私与安全性）。
-3. 打开每个应用的 Settings：窗口打开，里面的 **Check for Updates…** 有回应。
-4. 逐条走一遍发版说明：每处改动都像它说的那样工作，Refactoring 那行碰过的地方也还是照旧
+3. 检查拷贝后应用包的签名与助手文件完整性：
+   `codesign --verify --deep --strict --verbose=2 /Applications/Mew.app`、
+   `codesign --verify --strict /Applications/Mew.app/Contents/Helpers/network-helper` 以及
+   `plutil -lint /Applications/Mew.app/Contents/Library/LaunchDaemons/io.github.jojojotarou.mew.network-helper.plist`。
+4. 打开每个应用的 Settings：窗口打开，里面的 **Check for Updates…** 有回应。如测试系统代理或
+   TUN 模式，请在系统设置 → 通用 → 登录项（macOS 14）或登录项与扩展（macOS 15+）中批准 Mew 的后台助手。
+5. 逐条走一遍发版说明：每处改动都像它说的那样工作，Refactoring 那行碰过的地方也还是照旧
    能用。
-5. 把每个应用都退出，再启动一次；没有东西被第二次询问。
-6. 点 **Publish release**：它在构建时的那个 commit 上创建 tag `vX.Y.Z`，这个 Release 成为
+6. 把每个应用都退出，再启动一次；没有东西被第二次询问。
+7. 点 **Publish release**：它在构建时的那个 commit 上创建 tag `vX.Y.Z`，这个 Release 成为
    最新的一个。
 
 然后按每种架构测更新本身：装上上一个版本，打开它，Settings 里的 **Check for
