@@ -189,9 +189,10 @@ struct TakeoverCoordinatorTests {
 
         // 2. Updating bypass networks reloads TUN core with the new route-exclude-address.
         model.settings.bypassNetworks.togglePreset(.tailscale)
-        while process.startCalls.count < 3 {
+        while process.startCalls.count < 3 || model.takeover.isTUNBusy || order.withLock({ $0.count }) < 4 {
             await Task.yield()
         }
+        await waitUntilRunning(model.core)
         #expect(process.startCalls.last?.configuration.contains("100.64.0.0/10") == true)
         #expect(model.takeover.isTUNActive)
 
