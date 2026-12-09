@@ -832,8 +832,14 @@ private let tunComposeCases: [TUNComposeCase] = [
         "['any:53', 'tcp://any:53']",
         changed(["tun", "dns-hijack"], nil, "['any:53', 'tcp://any:53']", .tunDefaults)),
     TUNComposeCase(
-        "tun.dns-hijack respects subscription value",
-        "tun: {dns-hijack: ['8.8.8.8:53']}", ["tun", "dns-hijack"], "['8.8.8.8:53']", nil),
+        "tun.dns-hijack unions required port-53 hijack entries with subscription values",
+        "tun: {dns-hijack: ['8.8.8.8:53']}", ["tun", "dns-hijack"],
+        "['8.8.8.8:53', 'any:53', 'tcp://any:53']",
+        changed(["tun", "dns-hijack"], "- '8.8.8.8:53'", "['8.8.8.8:53', 'any:53', 'tcp://any:53']", .tunDefaults)),
+    TUNComposeCase(
+        "tun.dns-hijack already containing required entries causes no override",
+        "tun: {dns-hijack: ['8.8.8.8:53', 'any:53', 'tcp://any:53']}", ["tun", "dns-hijack"],
+        "['8.8.8.8:53', 'any:53', 'tcp://any:53']", nil),
     TUNComposeCase(
         "foreign interface-name is cleared when TUN is on",
         "interface-name: eth0", ["interface-name"], "''",

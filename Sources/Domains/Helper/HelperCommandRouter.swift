@@ -87,7 +87,14 @@ public final class HelperCommandRouter: HelperCommandHandler, Sendable {
         guard !isShuttingDown else {
             return .failure(code: .coreFailed, message: "Helper is shutting down")
         }
-        return await coreExecutor.startCore(request, resolvedBinaryPath: resolvedBinaryPath)
+        let reply = await coreExecutor.startCore(request, resolvedBinaryPath: resolvedBinaryPath)
+        if isShuttingDown {
+            if reply.isSuccess {
+                _ = await coreExecutor.stopCore()
+            }
+            return .failure(code: .coreFailed, message: "Helper is shutting down")
+        }
+        return reply
     }
 
     public func stopCore() async -> HelperResponse<HelperAck> {
@@ -165,6 +172,7 @@ public final class HelperCommandRouter: HelperCommandHandler, Sendable {
     }
 
     private func runStartupRecovery() async {
+        await coreExecutor.recoverOnStartup()
         let response = await systemProxyExecutor.recoverIfNeeded()
         if let error = response.error {
             Log.helper.warning(
