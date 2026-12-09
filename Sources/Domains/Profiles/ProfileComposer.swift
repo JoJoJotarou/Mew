@@ -130,10 +130,23 @@ private struct Composition {
         }
         try writeCaseInsensitive("auto-route", in: "tun", "true", .tunOn)
         try writeCaseInsensitive("auto-detect-interface", in: "tun", "true", .tunOn)
-        if let tun = root["tun"], Self.isEmptyStringSequence(Self.mergedCaseInsensitive("dns-hijack", in: tun)) {
-            try writeCaseInsensitive(
-                "dns-hijack", in: "tun", .flowSequence(["any:53", "tcp://any:53"]), .tunDefaults
-            )
+        if let tun = root["tun"] {
+            let existingHijackNode = Self.mergedCaseInsensitive("dns-hijack", in: tun)
+            let existingHijack = Self.extractStringList(existingHijackNode)
+            var seenHijack = Set(existingHijack.map { $0.lowercased() })
+            var mergedHijack = existingHijack
+            var needsHijackWrite = Self.isEmptyStringSequence(existingHijackNode)
+            for required in ["any:53", "tcp://any:53"] {
+                if seenHijack.insert(required).inserted {
+                    mergedHijack.append(required)
+                    needsHijackWrite = true
+                }
+            }
+            if needsHijackWrite {
+                try writeCaseInsensitive(
+                    "dns-hijack", in: "tun", .flowSequence(mergedHijack), .tunDefaults
+                )
+            }
         }
         if !tunSettings.routeExcludeAddresses.isEmpty, let tun = root["tun"] {
             let existingNode = Self.mergedCaseInsensitive("route-exclude-address", in: tun)

@@ -231,6 +231,15 @@ public actor RootCoreExecutor {
         return running.pid
     }
 
+    /// Terminates any verified orphaned root core process and removes leftover staged binaries
+    /// left behind by a prior helper crash before client commands are accepted.
+    public func recoverOnStartup() async {
+        await takeTurn()
+        defer { endTurn() }
+        await cleanupOrphanedCore()
+        cleanupStagedBinaries()
+    }
+
     public func startCore(
         _ request: StartCoreRequest,
         resolvedBinaryPath: String

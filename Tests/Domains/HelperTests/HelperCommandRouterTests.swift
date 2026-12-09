@@ -655,6 +655,99 @@ final class HelperCommandRouterTests {
         #expect(trace.events == ["setSystemProxy", "publishDNS", "clearDNS", "restoreSystemProxy"])
     }
 
+    @Test func startupRecoveryCleansUpLeftoverStagedBinariesAndProxyJournal() async throws {
+        try FileManager.default.createDirectory(at: layout.runtimeDirectory, withIntermediateDirectories: true)
+        let staleStaged = layout.runtimeDirectory.appendingPathComponent(
+            "\(BinaryIntegrityVerifier.stagedBinaryPrefix)\(UUID().uuidString)")
+        try Data("stale".utf8).write(to: staleStaged)
+        #expect(FileManager.default.fileExists(atPath: staleStaged.path))
+
+        let trace = EventTrace()
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false }
+        )
+        let journalStore = SystemProxyJournalStore(
+            journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+        let applied = ServiceProxyState(
+            http: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            https: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            socks: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
+            bypassDomains: ["localhost"],
+            excludeSimpleHostnames: true
+        )
+        try journalStore.write(
+            SystemProxyJournal(entries: [
+                ServiceProxyJournalEntry(serviceID: "wifi", original: ServiceProxyState(), applied: applied)
+            ])
+        )
+        let proxyBackend = RecordingSystemProxyBackend(services: ["wifi": applied], trace: trace)
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(backend: proxyBackend, journalStore: journalStore),
+            dnsExecutor: EphemeralDNSExecutor(backend: RecordingEphemeralDNSBackend(trace: trace))
+        )
+
+        router.beginStartupRecovery()
+        await router.recoverOnStartup()
+
+        #expect(!FileManager.default.fileExists(atPath: staleStaged.path))
+        #expect(proxyBackend.proxyState(for: "wifi") == ServiceProxyState())
+        #expect(try journalStore.read() == nil)
+    }
+
+    @Test func startCoreRacingWithShutdownStopsCoreInsteadOfOrphaningIt() async throws {
+        let trace = EventTrace()
+        let script = helpersDir.appendingPathComponent("mihomo-shutdown-race")
+        let scriptBody = """
+            #!/bin/sh
+            cat >/dev/null
+            while true; do /bin/sleep 1; done
+            """
+        try Data(scriptBody.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let sha = try BinaryIntegrityVerifier.computeSHA256(atPath: script.path).get()
+
+        let coreExecutor = RootCoreExecutor(
+            layout: layout,
+            verifier: BinaryIntegrityVerifier(requireValidCodeSignature: false),
+            portInUseProbe: { _ in false },
+            gracefulStopTimeout: .seconds(2)
+        )
+        let router = HelperCommandRouter(
+            coreExecutor: coreExecutor,
+            systemProxyExecutor: SystemProxyExecutor(
+                backend: RecordingSystemProxyBackend(services: [:], trace: trace),
+                journalStore: SystemProxyJournalStore(
+                    journalURL: layout.systemProxyJournalURL, requireRootOwnership: false)
+            ),
+            dnsExecutor: EphemeralDNSExecutor(backend: RecordingEphemeralDNSBackend(trace: trace))
+        )
+
+        let secret = validSecret
+        let startTask = Task {
+            await router.startCore(
+                StartCoreRequest(
+                    coreBinaryPath: script.path,
+                    coreBinarySHA256: sha,
+                    configData: Data("mixed-port: 27894\n".utf8),
+                    mixedPort: 27894,
+                    controllerPort: 29094,
+                    controllerSecret: secret
+                ),
+                resolvedBinaryPath: script.path
+            )
+        }
+
+        await router.shutdown()
+        let startReply = await startTask.value
+
+        #expect(!startReply.isSuccess)
+        #expect(startReply.error?.code == .coreFailed)
+        #expect(await coreExecutor.currentPID == nil)
+    }
+
     private static func callXPC(
         on connection: NSXPCConnection,
         invoke: @escaping @Sendable (any HelperXPCProtocol, @escaping @Sendable (Data) -> Void) -> Void

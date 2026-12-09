@@ -134,14 +134,16 @@ public final class HelperXPCServer {
         }
         if shouldInvalidate {
             listener.invalidate()
+            delegate.invalidateAllConnections()
         }
     }
 }
 
 private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable {
-    private struct ConnectionState: Sendable {
+    private struct ConnectionState {
         var activeCount = 0
         var epoch: UInt64 = 0
+        var activeConnections: [UUID: NSXPCConnection] = [:]
     }
 
     let authorizer: any ConnectionAuthorizing
@@ -150,7 +152,8 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     let resolveBinarySymlinks: Bool
     let onConnectionAccepted: (@Sendable () -> Void)?
     let onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)?
-    private let connectionState = OSAllocatedUnfairLock(initialState: ConnectionState())
+    // `NSXPCConnection` is not `Sendable`; every access to `ConnectionState` is serialized by this lock.
+    private let connectionState = OSAllocatedUnfairLock<ConnectionState>(uncheckedState: ConnectionState())
 
     init(
         authorizer: any ConnectionAuthorizing,
@@ -169,11 +172,22 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     }
 
     var hasActiveConnections: Bool {
-        connectionState.withLock { $0.activeCount > 0 }
+        connectionState.withLockUnchecked { $0.activeCount > 0 }
     }
 
     func connectionEpoch() -> UInt64 {
-        connectionState.withLock { $0.epoch }
+        connectionState.withLockUnchecked { $0.epoch }
+    }
+
+    func invalidateAllConnections() {
+        let connections = connectionState.withLockUnchecked { state -> [NSXPCConnection] in
+            let active = Array(state.activeConnections.values)
+            state.activeConnections.removeAll()
+            return active
+        }
+        for connection in connections {
+            connection.invalidate()
+        }
     }
 
     func listener(
@@ -182,9 +196,11 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     ) -> Bool {
         switch authorizer.authorize(newConnection) {
         case .success:
-            connectionState.withLock { state in
+            let connectionID = UUID()
+            connectionState.withLockUnchecked { state in
                 state.activeCount += 1
                 state.epoch &+= 1
+                state.activeConnections[connectionID] = newConnection
             }
             onConnectionAccepted?()
             newConnection.exportedInterface = HelperXPCInterface.make()
@@ -206,7 +222,8 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
                     return true
                 }
                 guard shouldProcess else { return }
-                let (remaining, invalidatedEpoch) = stateLock.withLock { state -> (Int, UInt64) in
+                let (remaining, invalidatedEpoch) = stateLock.withLockUnchecked { state -> (Int, UInt64) in
+                    state.activeConnections.removeValue(forKey: connectionID)
                     state.activeCount = max(0, state.activeCount - 1)
                     state.epoch &+= 1
                     return (state.activeCount, state.epoch)
@@ -216,7 +233,7 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
                 )
                 if remaining == 0 {
                     let shouldContinue: @Sendable () -> Bool = {
-                        stateLock.withLock { $0.activeCount == 0 && $0.epoch == invalidatedEpoch }
+                        stateLock.withLockUnchecked { $0.activeCount == 0 && $0.epoch == invalidatedEpoch }
                     }
                     onInvalidated?(shouldContinue)
                 }
