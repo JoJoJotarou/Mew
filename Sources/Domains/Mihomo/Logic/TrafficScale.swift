@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shared log-scale throughput normalization for M2 Hero traffic charts and activity meters:
-/// 2 KB/s maps to `0` and 8 MB/s maps to `1`.
+/// 2,000 B/s maps to `0` and 8,000,000 B/s maps to `1`.
 public enum TrafficScale {
     public static let floor = log10(2_000.0)
     public static let ceiling = log10(8_000_000.0)

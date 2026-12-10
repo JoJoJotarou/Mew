@@ -10,11 +10,11 @@ struct PanelSegmentedControl<Value: Hashable>: View {
     var isKeyboardFocused: Bool = false
     let label: (Value) -> Text
 
-    @Namespace private var thumb
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        let selectedIndex = options.firstIndex(of: selection)
         HStack(spacing: 0) {
             ForEach(options, id: \.self) { option in
                 let isSelected = selection == option
@@ -26,19 +26,25 @@ struct PanelSegmentedControl<Value: Hashable>: View {
                         .foregroundStyle(isSelected ? Color(nsColor: Palette.onAccent) : .secondary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: Radius.control - 2, style: .continuous)
-                                    .fill(Color.accentColor)
-                                    .shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5)
-                                    .matchedGeometryEffect(id: "thumb", in: thumb)
-                            }
-                        }
                         .contentShape(.rect)
                 }
                 .buttonStyle(SegmentButtonStyle())
                 // PanelKeyboardNavigator owns panel keyboard focus; VoiceOver uses accessibilityRepresentation.
                 .focusable(false)
+            }
+        }
+        .background {
+            GeometryReader { proxy in
+                let count = max(options.count, 1)
+                let segmentWidth = proxy.size.width / CGFloat(count)
+                let indexOffset = CGFloat(selectedIndex ?? 0) * segmentWidth
+                RoundedRectangle(cornerRadius: Radius.control - 2, style: .continuous)
+                    .fill(Color.accentColor)
+                    .shadow(color: .black.opacity(0.12), radius: 1.5, y: 0.5)
+                    .frame(width: segmentWidth, height: proxy.size.height)
+                    .offset(x: indexOffset)
+                    .opacity(selectedIndex == nil ? 0 : 1)
+                    .animation(reduceMotion ? nil : Motion.expand, value: selectedIndex)
             }
         }
         .padding(2)
@@ -53,9 +59,7 @@ struct PanelSegmentedControl<Value: Hashable>: View {
                 isFocused: isKeyboardFocused
             )
         }
-        .compositingGroup()
         .opacity(isEnabled ? 1 : 0.5)
-        .animation(reduceMotion ? nil : Motion.expand, value: selection)
         .accessibilityRepresentation {
             Picker(selection: $selection) {
                 ForEach(options, id: \.self) { option in
