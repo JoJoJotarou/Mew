@@ -23,6 +23,8 @@ public enum HelperErrorCode: String, Codable, Sendable, Equatable {
     case unauthorized
     case notImplemented
     case coreFailed
+    case mixedPortInUse
+    case controllerPortInUse
     case proxyFailed
     case dnsFailed
     case internalError

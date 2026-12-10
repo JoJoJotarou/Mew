@@ -101,6 +101,16 @@
         }
       }
     },
+    "Auto" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动"
+          }
+        }
+      }
+    },
     "Automatically check for updates" : {
       "localizations" : {
         "zh-Hans" : {

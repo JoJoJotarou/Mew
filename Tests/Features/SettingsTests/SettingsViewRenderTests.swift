@@ -105,6 +105,16 @@ struct SettingsViewRenderTests {
         try render(CoreSettingsView(model: model))
     }
 
+    @Test func coreExplicitControllerPort() throws {
+        let preferences = MockPreferencesStore(values: ["controllerPort": 9095])
+        let model = SettingsModel(
+            platform: .mock(preferences: preferences, now: { Self.now }),
+            coreState: { Self.runningState },
+            geoUpdatedAt: { Self.defaultGeoDate }
+        )
+        try render(CoreSettingsView(model: model))
+    }
+
     @Test func coreGeoUpdating() async throws {
         var gate: CheckedContinuation<Result<Void, GeoUpdateError>, Never>?
         let model = SettingsModel(

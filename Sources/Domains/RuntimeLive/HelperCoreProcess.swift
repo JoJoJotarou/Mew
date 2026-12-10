@@ -23,6 +23,7 @@ public actor HelperCoreProcess: CoreProcess {
     }
 
     public typealias PortTakenCheck = @Sendable (_ port: UInt16) async -> Bool
+    public typealias ControllerPortReadyCheck = @Sendable (_ port: UInt16) async -> Bool
     public typealias SOCKS5HandshakeCheck =
         @Sendable (_ port: UInt16, _ deadline: ContinuousClock.Instant) async -> Bool
     public typealias SecretGenerator = @Sendable () -> String
@@ -34,6 +35,7 @@ public actor HelperCoreProcess: CoreProcess {
     private let readyTimeout: Duration
     private let makeClient: LiveCoreProcess.MakeClient
     private let portTakenCheck: PortTakenCheck
+    private let controllerPortReadyCheck: ControllerPortReadyCheck
     private let socks5HandshakeCheck: SOCKS5HandshakeCheck
     private let secretGenerator: SecretGenerator
 
@@ -50,7 +52,8 @@ public actor HelperCoreProcess: CoreProcess {
         makeClient: @escaping LiveCoreProcess.MakeClient,
         portTakenCheck: PortTakenCheck? = nil,
         socks5HandshakeCheck: SOCKS5HandshakeCheck? = nil,
-        secretGenerator: SecretGenerator? = nil
+        secretGenerator: SecretGenerator? = nil,
+        controllerPortReadyCheck: ControllerPortReadyCheck? = nil
     ) {
         self.helperClient = helperClient
         self.fallback = fallback
@@ -59,11 +62,17 @@ public actor HelperCoreProcess: CoreProcess {
         self.readyTimeout = readyTimeout
         self.makeClient = makeClient
         self.portTakenCheck = portTakenCheck ?? { port in await Self.defaultPortTaken(port) }
+        self.controllerPortReadyCheck =
+            controllerPortReadyCheck ?? { port in await Self.defaultControllerPortReady(port) }
         self.socks5HandshakeCheck =
             socks5HandshakeCheck ?? { port, deadline in
                 await Self.defaultHandshakes(port, until: deadline)
             }
         self.secretGenerator = secretGenerator ?? Self.generateSecret
+    }
+
+    public nonisolated func allocateAvailablePort(excluding port: UInt16) async -> UInt16? {
+        await Self.allocatePort(excluding: port)
     }
 
     public func start(configuration: String, ports: CorePorts) async throws(CoreProcessError) -> any MihomoClient {
@@ -177,7 +186,15 @@ public actor HelperCoreProcess: CoreProcess {
                 ports: ports,
                 secret: secret
             )
-        } catch {
+        } catch let error {
+            if case .remoteError(let code, _) = error {
+                if code == HelperErrorCode.mixedPortInUse.rawValue {
+                    throw .portInUse(port: ports.mixed, use: .mixed)
+                }
+                if code == HelperErrorCode.controllerPortInUse.rawValue {
+                    throw .portInUse(port: ports.controller, use: .controller)
+                }
+            }
             // Best-effort cleanup in case the helper started the core right around a timeout or interruption.
             try? await helperClient.stopCore()
             throw .launchFailed("helper startCore failed: \(error)")
@@ -187,7 +204,7 @@ public actor HelperCoreProcess: CoreProcess {
         let client = makeClient(ports.controller, secret)
         try await waitUntilReady(
             client: client,
-            mixedPort: ports.mixed,
+            ports: ports,
             forwardingMarkerPath: startInfo.forwardingMarkerPath
         )
         return client
@@ -214,7 +231,7 @@ public actor HelperCoreProcess: CoreProcess {
 
     private func waitUntilReady(
         client: any MihomoClient,
-        mixedPort: UInt16,
+        ports: CorePorts,
         forwardingMarkerPath: String?
     ) async throws(CoreProcessError) {
         let deadline = ContinuousClock.now + readyTimeout
@@ -222,7 +239,7 @@ public actor HelperCoreProcess: CoreProcess {
         while true {
             let result = await runReadinessRound(
                 client: client,
-                mixedPort: mixedPort,
+                ports: ports,
                 forwardingMarkerPath: forwardingMarkerPath,
                 until: deadline
             )
@@ -254,14 +271,19 @@ public actor HelperCoreProcess: CoreProcess {
 
     private func runReadinessRound(
         client: any MihomoClient,
-        mixedPort: UInt16,
+        ports: CorePorts,
         forwardingMarkerPath: String?,
         until deadline: ContinuousClock.Instant
     ) async -> Readiness {
         let expectedVersion = self.expectedVersion
+        let portReadyCheck = self.controllerPortReadyCheck
         let handshakeCheck = self.socks5HandshakeCheck
         return await withTaskGroup(of: Readiness.self) { group in
             group.addTask {
+                guard await portReadyCheck(ports.controller) else {
+                    return .notReady(
+                        "the controller does not answer (port \(ports.controller) is not accepting connections)")
+                }
                 do {
                     let reported = try await client.version().version
                     guard reported == expectedVersion else {
@@ -271,8 +293,8 @@ public actor HelperCoreProcess: CoreProcess {
                 } catch {
                     return .notReady("the controller does not answer: \(error)")
                 }
-                guard await handshakeCheck(mixedPort, deadline) else {
-                    return .notReady("the mixed port \(mixedPort) does not complete a SOCKS5 handshake")
+                guard await handshakeCheck(ports.mixed, deadline) else {
+                    return .notReady("the mixed port \(ports.mixed) does not complete a SOCKS5 handshake")
                 }
                 if let forwardingMarkerPath, !FileManager.default.fileExists(atPath: forwardingMarkerPath) {
                     return .notReady("the core has not run its post-up command, so it does not forward traffic yet")
@@ -318,6 +340,16 @@ public actor HelperCoreProcess: CoreProcess {
     @concurrent
     public static func defaultPortTaken(_ port: UInt16) async -> Bool {
         Loopback.isTaken(port)
+    }
+
+    @concurrent
+    public static func defaultControllerPortReady(_ port: UInt16) async -> Bool {
+        Loopback.isAccepting(port)
+    }
+
+    @concurrent
+    private static func allocatePort(excluding port: UInt16) async -> UInt16? {
+        Loopback.allocateAvailablePort(excluding: port)
     }
 
     @concurrent

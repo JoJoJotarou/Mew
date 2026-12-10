@@ -12,6 +12,15 @@ public protocol CoreProcess: Sendable {
 
     /// Ends the running core, if any, and returns once it has exited.
     func stop() async
+
+    /// Allocates an available ephemeral TCP port on 127.0.0.1 other than `excluding`.
+    func allocateAvailablePort(excluding: UInt16) async -> UInt16?
+}
+
+extension CoreProcess {
+    public func allocateAvailablePort(excluding: UInt16) async -> UInt16? {
+        nil
+    }
 }
 
 /// The ports a configuration makes the core listen on, all on 127.0.0.1.

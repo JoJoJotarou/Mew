@@ -26,13 +26,14 @@ public enum CoreProfileSummary: Equatable, Sendable {
 /// Mew-controlled core listener and routing settings.
 public struct CoreSettings: Equatable, Sendable {
     public var mixedPort: UInt16
-    public var controllerPort: UInt16
+    /// Explicit controller port, or `nil` to auto-allocate an ephemeral loopback port.
+    public var controllerPort: UInt16?
     public var mode: ProxyMode
     public var tun: TUNSettings?
 
     public init(
         mixedPort: UInt16 = 7890,
-        controllerPort: UInt16 = 9090,
+        controllerPort: UInt16? = nil,
         mode: ProxyMode = .rule,
         tun: TUNSettings? = nil
     ) {
@@ -347,30 +348,51 @@ public final class CoreController {
             await failBeforeStart(.invalidPort(0, use: .mixed), generation: myGeneration, wasActive: wasActive)
             return
         }
-        if settings.controllerPort == 0 {
-            await failBeforeStart(.invalidPort(0, use: .controller), generation: myGeneration, wasActive: wasActive)
-            return
-        }
-        if settings.mixedPort == settings.controllerPort {
-            await failBeforeStart(.samePort(settings.mixedPort), generation: myGeneration, wasActive: wasActive)
-            return
+        if let fixedControllerPort = settings.controllerPort {
+            if fixedControllerPort == 0 {
+                await failBeforeStart(.invalidPort(0, use: .controller), generation: myGeneration, wasActive: wasActive)
+                return
+            }
+            if settings.mixedPort == fixedControllerPort {
+                await failBeforeStart(.samePort(settings.mixedPort), generation: myGeneration, wasActive: wasActive)
+                return
+            }
         }
 
-        let runtimeConfig: RuntimeConfig
-        do {
-            let composerSettings = ComposerSettings(
-                mixedPort: Int(settings.mixedPort),
-                controllerPort: Int(settings.controllerPort),
-                mode: settings.mode,
-                tun: settings.tun
+        let isAutoControllerPort = settings.controllerPort == nil
+        var resolvedControllerPort: UInt16
+        if let fixedControllerPort = settings.controllerPort {
+            resolvedControllerPort = fixedControllerPort
+        } else if case .running(let running) = state,
+            running.ports.controller != 0,
+            running.ports.controller != settings.mixedPort
+        {
+            resolvedControllerPort = running.ports.controller
+        } else {
+            let allocated = await process.allocateAvailablePort(excluding: settings.mixedPort)
+            guard generation == myGeneration else { return }
+            if Task.isCancelled {
+                await cancelLatest(generation: myGeneration, stopProcess: wasActive)
+                return
+            }
+            guard let allocated, allocated != 0, allocated != settings.mixedPort else {
+                await failBeforeStart(
+                    .process(.launchFailed("cannot allocate an available controller port")),
+                    generation: myGeneration,
+                    wasActive: wasActive
+                )
+                return
+            }
+            resolvedControllerPort = allocated
+        }
+
+        var runtimeConfig: RuntimeConfig
+        do throws(ProfileComposerError) {
+            runtimeConfig = try Self.composeConfig(
+                profile: profile,
+                settings: settings,
+                controllerPort: resolvedControllerPort
             )
-            runtimeConfig =
-                switch profile {
-                case .standby:
-                    try ProfileComposer.standby(settings: composerSettings)
-                case .subscription(let id, _, let rawYAML):
-                    try ProfileComposer.compose(subscription: rawYAML, profileID: id, settings: composerSettings)
-                }
         } catch {
             await failBeforeStart(.compositionFailed(error), generation: myGeneration, wasActive: wasActive)
             return
@@ -382,7 +404,7 @@ public final class CoreController {
             return
         }
 
-        let ports = CorePorts(mixed: settings.mixedPort, controller: settings.controllerPort)
+        var ports = CorePorts(mixed: settings.mixedPort, controller: resolvedControllerPort)
         let summary = profile.summary
         client = nil
         state = .starting(profile: summary, ports: ports)
@@ -395,6 +417,55 @@ public final class CoreController {
             guard generation == myGeneration else { return }
             await cancelLatest(generation: myGeneration, stopProcess: true)
             return
+        } catch .portInUse(port: _, use: .controller) where isAutoControllerPort {
+            guard generation == myGeneration else { return }
+            if Task.isCancelled {
+                await cancelLatest(generation: myGeneration, stopProcess: true)
+                return
+            }
+            guard let retryPort = await process.allocateAvailablePort(excluding: settings.mixedPort),
+                retryPort != 0,
+                retryPort != settings.mixedPort
+            else {
+                guard generation == myGeneration else { return }
+                if Task.isCancelled {
+                    await cancelLatest(generation: myGeneration, stopProcess: true)
+                    return
+                }
+                client = nil
+                state = .failed(.process(.launchFailed("cannot allocate an available controller port")))
+                return
+            }
+            guard generation == myGeneration else { return }
+            if Task.isCancelled {
+                await cancelLatest(generation: myGeneration, stopProcess: true)
+                return
+            }
+            do throws(ProfileComposerError) {
+                runtimeConfig = try Self.composeConfig(
+                    profile: profile,
+                    settings: settings,
+                    controllerPort: retryPort
+                )
+            } catch {
+                await failBeforeStart(.compositionFailed(error), generation: myGeneration, wasActive: true)
+                return
+            }
+            ports = CorePorts(mixed: settings.mixedPort, controller: retryPort)
+            state = .starting(profile: summary, ports: ports)
+            do {
+                let retryYAML = String(decoding: runtimeConfig.yaml, as: UTF8.self)
+                startedClient = try await process.start(configuration: retryYAML, ports: ports)
+            } catch .cancelled {
+                guard generation == myGeneration else { return }
+                await cancelLatest(generation: myGeneration, stopProcess: true)
+                return
+            } catch {
+                guard generation == myGeneration else { return }
+                client = nil
+                state = .failed(.process(error))
+                return
+            }
         } catch {
             guard generation == myGeneration else { return }
             client = nil
@@ -452,6 +523,25 @@ public final class CoreController {
                 usesFakeIP: runtimeConfig.usesFakeIP,
                 tunEnabled: settings.tun?.enabled ?? false
             ))
+    }
+
+    private static func composeConfig(
+        profile: CoreProfile,
+        settings: CoreSettings,
+        controllerPort: UInt16
+    ) throws(ProfileComposerError) -> RuntimeConfig {
+        let composerSettings = ComposerSettings(
+            mixedPort: Int(settings.mixedPort),
+            controllerPort: Int(controllerPort),
+            mode: settings.mode,
+            tun: settings.tun
+        )
+        return switch profile {
+        case .standby:
+            try ProfileComposer.standby(settings: composerSettings)
+        case .subscription(let id, _, let rawYAML):
+            try ProfileComposer.compose(subscription: rawYAML, profileID: id, settings: composerSettings)
+        }
     }
 
     private static func verificationMismatch(configs: CoreConfigs, expected settings: CoreSettings) -> String? {

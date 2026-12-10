@@ -5,9 +5,10 @@ import MihomoLive
 import Network
 import Profiles
 import Runtime
-import RuntimeLive
 import Testing
 import os
+
+@testable import RuntimeLive
 
 /// `LiveCoreProcess` with the pinned core and GEO data that `make test-core` names in
 /// MEW_CORE, MEW_CORE_VERSION and MEW_GEO. Everything the configuration reaches is on
@@ -143,10 +144,12 @@ final class PinnedCoreProcessTests {
         let ports = try CorePorts(mixed: Support.freePort(), controller: Support.freePort())
         let process = LiveCoreProcess(
             core: pinned.core, supervisor: supervisor, geoData: pinned.geo, version: pinned.version, home: home,
-            readyTimeout: .seconds(10)
-        ) { port, secret in
-            GatedClient(LiveMihomoClient(port: port, secret: secret), go: go, marker: marker)
-        }
+            readyTimeout: .seconds(10),
+            makeClient: { port, secret in
+                GatedClient(LiveMihomoClient(port: port, secret: secret), go: go, marker: marker)
+            },
+            controllerPortReadyCheck: { _ in true }
+        )
 
         _ = try await process.start(configuration: Self.configuration(ports), ports: ports)
         let core = try Self.pid(in: home, "core.pid")
@@ -171,9 +174,10 @@ final class PinnedCoreProcessTests {
         let controller = await CoreController(process: process)
         let targetServer = try await LoopbackHTTPTarget()
 
+        let standbyControllerPort = try Support.freePort()
         let standbySettings = CoreSettings(
             mixedPort: try Support.freePort(),
-            controllerPort: try Support.freePort(),
+            controllerPort: standbyControllerPort,
             mode: .rule
         )
         await controller.apply(profile: .standby, settings: standbySettings)
@@ -186,7 +190,7 @@ final class PinnedCoreProcessTests {
         }
         #expect(standbyInfo.profile == .standby)
         #expect(
-            standbyInfo.ports == CorePorts(mixed: standbySettings.mixedPort, controller: standbySettings.controllerPort)
+            standbyInfo.ports == CorePorts(mixed: standbySettings.mixedPort, controller: standbyControllerPort)
         )
         #expect(standbyInfo.mode == .rule)
         let standbyClient = try #require(await controller.client)
@@ -239,6 +243,43 @@ final class PinnedCoreProcessTests {
             return lower.contains("geo") && (lower.contains("level=error") || lower.contains("err="))
         }
         #expect(geoErrorLines.isEmpty, "unexpected GEO auto-update errors in core.log: \(geoErrorLines)")
+    }
+
+    @Test func coreControllerAutoAllocatesEphemeralControllerPortWithPinnedCore() async throws {
+        let pinned = try #require(PinnedCore.current)
+        let bundle = RuntimeBundle(
+            core: pinned.core,
+            supervisor: Support.supervisor,
+            geoData: pinned.geo,
+            version: pinned.version,
+            home: home
+        )
+        let process = bundle.makeProcess { port, secret in LiveMihomoClient(port: port, secret: secret) }
+        let controller = await CoreController(process: process)
+        let targetServer = try await LoopbackHTTPTarget()
+
+        let mixedPort = try Support.freePort()
+        await controller.apply(
+            profile: .standby,
+            settings: CoreSettings(mixedPort: mixedPort, controllerPort: nil, mode: .rule)
+        )
+
+        let runningState = await controller.state
+        guard case .running(let info) = runningState else {
+            Issue.record("expected .running with auto controller port, got \(runningState)")
+            await controller.stop()
+            return
+        }
+        #expect(info.ports.mixed == mixedPort)
+        #expect(info.ports.controller > 0)
+        #expect(info.ports.controller != mixedPort)
+        try await HTTPConnectProbe.verify(mixedPort: mixedPort, targetPort: targetServer.port)
+
+        let client = try #require(await controller.client)
+        #expect(try await client.version().version == pinned.version)
+
+        await controller.stop()
+        #expect(await controller.state == .stopped)
     }
 
     private static func process(_ pinned: PinnedCore, home: URL, readyTimeout: Duration = .seconds(10))

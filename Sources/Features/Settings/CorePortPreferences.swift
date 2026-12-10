@@ -4,8 +4,8 @@ import Platform
 extension PreferenceKey where Value == Int {
     /// Port for the core's combined HTTP/SOCKS5 listener on loopback.
     public static var mixedPort: Self { Self("mixedPort", default: 7890) }
-    /// Port for the core's local REST/WebSocket controller API on loopback.
-    public static var controllerPort: Self { Self("controllerPort", default: 9090) }
+    /// Port for the core's local REST/WebSocket controller API on loopback (`0` = auto-assign).
+    public static var controllerPort: Self { Self("controllerPort", default: 0) }
 }
 
 /// Validation failure when editing core ports in Settings.
@@ -15,12 +15,12 @@ public enum PortValidationError: Error, Equatable, Sendable {
     case samePort(UInt16)
 }
 
-/// A validated pair of distinct mixed and controller ports.
+/// A validated pair of mixed port and optional explicit controller port (`nil` = auto-assign).
 public struct CorePortPair: Equatable, Sendable {
     public let mixed: UInt16
-    public let controller: UInt16
+    public let controller: UInt16?
 
-    public init(mixed: UInt16, controller: UInt16) {
+    public init(mixed: UInt16, controller: UInt16?) {
         self.mixed = mixed
         self.controller = controller
     }
@@ -41,26 +41,35 @@ public enum CorePortSettings {
         return UInt16(value)
     }
 
-    /// Validates port strings from text fields, ensuring both are `1...65535` and distinct.
+    /// Validates port strings from text fields (`mixedText` in `1...65535`; empty `controllerText`
+    /// means auto-assign, otherwise `1...65535` and distinct from `mixedText`).
     public static func validate(mixedText: String, controllerText: String) throws(PortValidationError) -> CorePortPair {
         guard let mixed = parsePort(mixedText) else {
             throw .invalidMixedPort
         }
-        guard let controller = parsePort(controllerText) else {
+        let trimmedController = controllerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedController.isEmpty {
+            return try validate(mixed: Int(mixed), controller: 0)
+        }
+        guard let controller = parsePort(trimmedController) else {
             throw .invalidControllerPort
         }
         return try validate(mixed: Int(mixed), controller: Int(controller))
     }
 
-    /// Validates integer port values, ensuring both are `1...65535` and distinct.
+    /// Validates integer port values (`mixed` in `1...65535`; `controller == 0` means auto-assign,
+    /// otherwise `1...65535` and distinct from `mixed`).
     public static func validate(mixed: Int, controller: Int) throws(PortValidationError) -> CorePortPair {
         guard validRange.contains(mixed) else {
             throw .invalidMixedPort
         }
+        let mixedPort = UInt16(mixed)
+        if controller == 0 {
+            return CorePortPair(mixed: mixedPort, controller: nil)
+        }
         guard validRange.contains(controller) else {
             throw .invalidControllerPort
         }
-        let mixedPort = UInt16(mixed)
         let controllerPort = UInt16(controller)
         guard mixedPort != controllerPort else {
             throw .samePort(mixedPort)

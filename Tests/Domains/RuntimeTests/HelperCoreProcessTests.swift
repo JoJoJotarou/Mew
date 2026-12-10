@@ -195,7 +195,8 @@ final class HelperCoreProcessTests {
                 return MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true))
             },
             portTakenCheck: { _ in false },
-            socks5HandshakeCheck: { _, _ in true }
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
         )
 
         let ports = CorePorts(mixed: 27890, controller: 29090)
@@ -238,7 +239,8 @@ final class HelperCoreProcessTests {
             readyTimeout: .seconds(2),
             makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
             portTakenCheck: { _ in false },
-            socks5HandshakeCheck: { _, _ in true }
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
         )
 
         let error = await #expect(throws: CoreProcessError.self) {
@@ -272,7 +274,8 @@ final class HelperCoreProcessTests {
             readyTimeout: .milliseconds(150),
             makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
             portTakenCheck: { _ in false },
-            socks5HandshakeCheck: { _, _ in true }
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
         )
         let missingError = await #expect(throws: CoreProcessError.self) {
             try await missingMarkerProcess.start(
@@ -308,7 +311,8 @@ final class HelperCoreProcessTests {
                     try? Data().write(to: markerURL)
                 }
                 return true
-            }
+            },
+            controllerPortReadyCheck: { _ in true }
         )
         _ = try await delayedMarkerProcess.start(
             configuration: "mode: rule\n",
@@ -337,7 +341,8 @@ final class HelperCoreProcessTests {
             expectedVersion: "v1.19.34",
             makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
             portTakenCheck: { _ in false },
-            socks5HandshakeCheck: { _, _ in true }
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
         )
 
         let ports = CorePorts(mixed: 27891, controller: 29091)
@@ -368,7 +373,8 @@ final class HelperCoreProcessTests {
             expectedVersion: "v1.19.34",
             makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
             portTakenCheck: { _ in false },
-            socks5HandshakeCheck: { _, _ in true }
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
         )
 
         let ports = CorePorts(mixed: 27892, controller: 29092)
@@ -398,7 +404,8 @@ final class HelperCoreProcessTests {
                 MockMihomoClient(versionHandler: { .failure(.unreachable("connection refused")) })
             },
             portTakenCheck: { _ in false },
-            socks5HandshakeCheck: { _, _ in true }
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
         )
 
         let ports = CorePorts(mixed: 27893, controller: 29093)
@@ -421,7 +428,8 @@ final class HelperCoreProcessTests {
             readyTimeout: .seconds(2),
             makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
             portTakenCheck: { _ in false },
-            socks5HandshakeCheck: { _, _ in true }
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
         )
 
         _ = try await switchingProcess.start(configuration: "mode: rule\n", ports: ports)
@@ -435,6 +443,135 @@ final class HelperCoreProcessTests {
 
         await switchingProcess.stop()
         #expect(fallback.stopCount == 1)
+    }
+
+    @Test func controllerPortReadyCheckGatesVersionCallsAndAllocatesEphemeralPort() async throws {
+        let helper = MockHelperClient(status: .enabled)
+        let fallback = MockCoreProcess()
+        let probeCalls = OSAllocatedUnfairLock(initialState: 0)
+        let versionCalls = OSAllocatedUnfairLock(initialState: 0)
+
+        let blockedProcess = HelperCoreProcess(
+            helperClient: helper,
+            fallback: fallback,
+            coreBinaryURL: coreBinary,
+            expectedVersion: "v1.19.34",
+            readyTimeout: .milliseconds(120),
+            makeClient: { _, _ in
+                MockMihomoClient(versionHandler: {
+                    versionCalls.withLock { $0 += 1 }
+                    return .success(CoreVersion(version: "v1.19.34", meta: true))
+                })
+            },
+            portTakenCheck: { _ in false },
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in
+                probeCalls.withLock { $0 += 1 }
+                return false
+            }
+        )
+
+        let blockedError = await #expect(throws: CoreProcessError.self) {
+            try await blockedProcess.start(
+                configuration: "mode: rule\n",
+                ports: CorePorts(mixed: 27896, controller: 29096)
+            )
+        }
+        guard case .notReady = blockedError else {
+            Issue.record("Expected .notReady, got \(String(describing: blockedError))")
+            return
+        }
+        #expect(probeCalls.withLock { $0 } >= 1)
+        #expect(versionCalls.withLock { $0 } == 0)
+
+        let delayedProbeCalls = OSAllocatedUnfairLock(initialState: 0)
+        let delayedVersionCalls = OSAllocatedUnfairLock(initialState: 0)
+        let delayedProcess = HelperCoreProcess(
+            helperClient: helper,
+            fallback: fallback,
+            coreBinaryURL: coreBinary,
+            expectedVersion: "v1.19.34",
+            readyTimeout: .seconds(2),
+            makeClient: { _, _ in
+                MockMihomoClient(versionHandler: {
+                    delayedVersionCalls.withLock { $0 += 1 }
+                    return .success(CoreVersion(version: "v1.19.34", meta: true))
+                })
+            },
+            portTakenCheck: { _ in false },
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in
+                let count = delayedProbeCalls.withLock { current -> Int in
+                    current += 1
+                    return current
+                }
+                return count >= 2
+            }
+        )
+
+        _ = try await delayedProcess.start(
+            configuration: "mode: rule\n",
+            ports: CorePorts(mixed: 27896, controller: 29096)
+        )
+        #expect(delayedProbeCalls.withLock { $0 } >= 2)
+        #expect(delayedVersionCalls.withLock { $0 } == 1)
+
+        let allocated = await delayedProcess.allocateAvailablePort(excluding: 27896)
+        #expect(allocated != nil)
+        #expect(allocated != 0)
+        #expect(allocated != 27896)
+
+        await delayedProcess.stop()
+    }
+
+    @Test func helperPortInUseRemoteErrorsMapToTypedCoreProcessPortInUse() async {
+        let controllerConflictHelper = MockHelperClient(
+            status: .enabled,
+            startCoreHandler: { _, _, _, _, _ in
+                .failure(.remoteError(code: HelperErrorCode.controllerPortInUse.rawValue, message: "busy"))
+            }
+        )
+        let controllerProcess = HelperCoreProcess(
+            helperClient: controllerConflictHelper,
+            fallback: MockCoreProcess(),
+            coreBinaryURL: coreBinary,
+            expectedVersion: "v1.19.34",
+            makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
+            portTakenCheck: { _ in false },
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
+        )
+        await #expect(throws: CoreProcessError.portInUse(port: 29097, use: .controller)) {
+            try await controllerProcess.start(
+                configuration: "mode: rule\n",
+                ports: CorePorts(mixed: 27897, controller: 29097)
+            )
+        }
+        #expect(controllerConflictHelper.stopCoreCount == 0)
+
+        let mixedConflictHelper = MockHelperClient(
+            status: .enabled,
+            startCoreHandler: { _, _, _, _, _ in
+                .failure(.remoteError(code: HelperErrorCode.mixedPortInUse.rawValue, message: "busy"))
+            }
+        )
+        let mixedProcess = HelperCoreProcess(
+            helperClient: mixedConflictHelper,
+            fallback: MockCoreProcess(),
+            coreBinaryURL: coreBinary,
+            expectedVersion: "v1.19.34",
+            makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
+            portTakenCheck: { _ in false },
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
+        )
+        await #expect(throws: CoreProcessError.portInUse(port: 27897, use: .mixed)) {
+            try await mixedProcess.start(
+                configuration: "mode: rule\n",
+                ports: CorePorts(mixed: 27897, controller: 29097)
+            )
+        }
+        #expect(mixedConflictHelper.stopCoreCount == 0)
     }
 
     @Test func liveHelperClientDaemonManagerStatusAndRegistrationErrors() async throws {
