@@ -147,6 +147,14 @@ private struct TakeoverNoticeRow: View {
     let onDismiss: () -> Void
     @State private var isActionHovered = false
 
+    private var showsLoginItemsButton: Bool {
+        notice == .requiresHelperApproval || notice == .helperUnavailable
+    }
+
+    private var showsDismissButton: Bool {
+        notice != .requiresHelperApproval
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: Metrics.columnSpacing) {
             Image(systemName: notice.symbolName)
@@ -158,36 +166,45 @@ private struct TakeoverNoticeRow: View {
             Text(verbatim: notice.localizedMessage)
                 .font(Typography.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(Text(verbatim: notice.localizedMessage))
 
-            if notice == .requiresHelperApproval {
-                Button(action: onOpenLoginItems) {
-                    Text("Login Items…", bundle: .module)
-                        .font(Typography.inlineButton)
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background {
-                            if isActionHovered {
-                                RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
-                                    .fill(Color(nsColor: .secondarySystemFill))
-                            }
+            if showsLoginItemsButton || showsDismissButton {
+                HStack(spacing: 0) {
+                    if showsLoginItemsButton {
+                        Button(action: onOpenLoginItems) {
+                            Text("Login Items…", bundle: .module)
+                                .font(Typography.inlineButton)
+                                .foregroundStyle(Color.accentColor)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background {
+                                    if isActionHovered {
+                                        RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
+                                            .fill(Color(nsColor: .secondarySystemFill))
+                                    }
+                                }
                         }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, showsDismissButton ? -2 : -6)
+                        .onHover { isActionHovered = $0 }
+                        .help(Text("Open Login Items in System Settings to approve Mew's helper.", bundle: .module))
+                    }
+
+                    if showsDismissButton {
+                        PanelIconButton(
+                            systemName: "xmark",
+                            label: Text("Dismiss notice", bundle: .module),
+                            tooltip: Text("Dismiss this message.", bundle: .module),
+                            action: onDismiss
+                        )
+                        .padding(.trailing, -4)
+                    }
                 }
-                .buttonStyle(.plain)
-                .padding(.trailing, -6)
-                .onHover { isActionHovered = $0 }
-                .help(Text("Open Login Items in System Settings to approve Mew's helper.", bundle: .module))
-            } else {
-                PanelIconButton(
-                    systemName: "xmark",
-                    label: Text("Dismiss notice", bundle: .module),
-                    tooltip: Text("Dismiss this message.", bundle: .module),
-                    action: onDismiss
-                )
             }
         }
         .padding(.horizontal, Metrics.gutter)

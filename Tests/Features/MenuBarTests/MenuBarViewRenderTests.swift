@@ -44,6 +44,16 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
+    @Test func panelHelperUnavailableNotice() async throws {
+        let model = await makeSessionModel(takeoverNotice: .helperUnavailable)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelHelperUnavailableNoticeDark() async throws {
+        let model = await makeSessionModel(takeoverNotice: .helperUnavailable)
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
     @Test func panelDirectMode() throws {
         let model = makeRunningModel(mode: .direct)
         try renderPanel(model, appearance: .aqua)
