@@ -66,9 +66,9 @@ area on top: status, where traffic exits, speeds and a traffic chart.
 
 ## Colors
 
-- Use the system accent (`Color.accentColor`) for selection and the primary action. Don't set a
-  brand color or `.tint`, because the HIG says the app's accent applies only while the person's
-  accent is Multicolor; keep the `AccentColor` asset empty.
+- Use the system accent (`Color.accentColor`) for selection, primary actions, and the normal
+  subscription quota ring. Don't set a brand color or `.tint`, because the HIG says the app's
+  accent applies only while the person's accent is Multicolor; keep the `AccentColor` asset empty.
 - Use system colors wherever one fits the role (table below), because they are vibrant on the
   material and adapt to Increase Contrast by themselves.
 - Use Mew's palette only for the roles it names. Define each color once, as a dynamic `NSColor`
@@ -220,7 +220,7 @@ Use the terms mihomo and its established clients use.
   Label a place guessed from a node name as a guess, and say when nothing was measured.
 - Put upload before download everywhere: ↑ over ↓ in the hero, ↑ then ↓ in table columns.
 - Format bytes and speeds with one shared formatter, so the hero and the tables never disagree:
-  decimal units B, KB, MB, GB, TB and "/s", one decimal below 10 ("0 B/s", "13 KB", "1.2 MB/s").
+  binary (1024) units B, KB, MB, GB, TB and "/s", one decimal below 10 ("0 B/s", "13 KB", "1.2 MB/s").
   Keep units in English in every language; never "字节" or "/秒", because the symbols are shorter
   and every Mac user reads them.
 - Use title case for buttons and row titles and sentence case for status text and tooltips, in
@@ -248,7 +248,7 @@ Use the terms mihomo and its established clients use.
 | Global node list header | One row: search, sort order, test all; no back and no title, because it is the top level |
 | Node row | One line: name, delay. The current pick (or pinned node in an automatic group, even if timed out) has a 3 × 14 pt accent bar inside the row's highlight, centered between the highlight's edge and the name. Clicking the already-pinned node in a URLTest/Fallback group unpins it to resume Auto (the header unpin button remains available too). Protocol and UDP show in the tooltip |
 | Node order | Referenced groups and DIRECT/REJECT first, a hairline, then nodes; sorting applies below the hairline only |
-| Subscription flyout row | Line 1: name … a thin accent check when current, ↻ on hover. Line 2: 16 pt usage ring in a 22 pt rail, quota, expiry (or "No expiry" when a plan carries quota without an expiration date) … last update. A plan near or past its end colors its date and labels it explicitly ("Expires" / "Expired") without adding a triangle icon; little traffic left colors the ring and says so in its tooltip and accessibility value |
+| Subscription flyout row | Line 1: name … a thin accent check when current, ↻ on hover. Line 2: 16 pt usage ring in a 22 pt rail (system accent color normally; warning/critical colors when traffic is low), quota, expiry (or "No expiry" when a plan carries quota without an expiration date) … last update. A plan near or past its end colors its date and labels it explicitly ("Expires" / "Expired") without adding a triangle icon; little traffic left overrides the ring with warning or critical and says so in its tooltip and accessibility value |
 | Bottom menu | Copy Terminal Proxy Command, Core ›, then Check for Updates… (version badge when one is out), Settings… ⌘,, then Quit Mew ⌘Q |
 | Divider | A hairline inset to the gutters |
 | Scroll area | The scroll knob without a track and without edge fades, in whichever scroller style the person chose in System Settings |
@@ -278,7 +278,7 @@ Use the terms mihomo and its established clients use.
 | --- | --- | --- |
 | Opens a custom panel from the status item | "Display a menu — not a popover — when people click your menu bar extra. Unless the app functionality you want to expose is too complex for a menu, avoid presenting it in a popover." ([The menu bar](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar)) | A live chart, segmented control, search and per-row actions are more than a menu holds; the panel keeps a menu's rows, shortcuts and keyboard behavior |
 | Opens flyouts beside the panel, and pushes a group's nodes inside its flyout | "Never show a cascade or hierarchy of popovers, in which one emerges from another." ([Popovers](https://developer.apple.com/design/human-interface-guidelines/popovers)); submenus: "it’s generally best to restrict them to a single level" ([Menus](https://developer.apple.com/design/human-interface-guidelines/menus)) | Flyouts are the panel's submenus and behave like them: one at a time, beside their row, right first. The node list replaces the group list inside the same flyout, so only one flyout is ever open |
-| Draws its own palette on the material, with upload in the orange family of warning and download near the blue accent | "Regardless of the material you choose, use vibrant colors on top of it." ([Materials](https://developer.apple.com/design/human-interface-guidelines/materials)); "Avoid using the same color to mean different things." ([Color](https://developer.apple.com/design/human-interface-guidelines/color)) | In light mode systemGreen, systemYellow and systemOrange sit below 2:1 on the material, too faint for text or thin marks. Upload and download color only arrows and chart marks, warning only delays and alerts, and the accent only selection, so no element mixes them; blue down and orange up is the common traffic pairing |
+| Draws its own palette on the material, with upload in the orange family of warning and download near the blue accent | "Regardless of the material you choose, use vibrant colors on top of it." ([Materials](https://developer.apple.com/design/human-interface-guidelines/materials)); "Avoid using the same color to mean different things." ([Color](https://developer.apple.com/design/human-interface-guidelines/color)) | In light mode systemGreen, systemYellow and systemOrange sit below 2:1 on the material, too faint for text or thin marks. Upload and download color only arrows and chart marks, warning only delays and alerts (including low-quota usage rings), and the accent only selection and normal usage rings, so no element mixes them; blue down and orange up is the common traffic pairing |
 | Offers its own Appearance setting (System, Light, Dark) | "Avoid offering an app-specific appearance setting. An app-specific appearance mode option creates more work for people because they have to adjust more than one setting to get the appearance they want." ([Dark Mode](https://developer.apple.com/design/human-interface-guidelines/dark-mode)) | People expect the choice in a utility they keep open beside other apps. It defaults to System, so nobody has to set it twice |
 
 Add a row here, with the maintainer's approval, before departing anywhere else.
