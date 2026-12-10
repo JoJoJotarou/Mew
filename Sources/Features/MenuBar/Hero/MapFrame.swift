@@ -133,6 +133,8 @@ struct FlightArcMap: View {
     let routes: [HeroMapRoute]
     let legibility: HeroLegibility
     let isStopped: Bool
+    var hasDownloadTraffic: Bool = true
+    var hasUploadTraffic: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let panZoomDuration = 0.6
@@ -150,6 +152,15 @@ struct FlightArcMap: View {
         return MapFrame.fitting(points, in: plotRect(in: size), padding: plotPadding)
     }
 
+    static func showsPackets(
+        isStopped: Bool,
+        routes: [HeroMapRoute],
+        hasDownloadTraffic: Bool,
+        hasUploadTraffic: Bool
+    ) -> Bool {
+        !isStopped && (hasDownloadTraffic || hasUploadTraffic) && routes.contains(where: { !$0.isStandby })
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let target = Self.targetFrame(home: home, routes: routes, in: proxy.size)
@@ -159,6 +170,8 @@ struct FlightArcMap: View {
                 routes: routes,
                 legibility: legibility,
                 isStopped: isStopped,
+                hasDownloadTraffic: hasDownloadTraffic,
+                hasUploadTraffic: hasUploadTraffic,
                 isAnimated: !reduceMotion
             )
             .animation(reduceMotion ? nil : .smooth(duration: Self.panZoomDuration), value: target)
@@ -174,6 +187,8 @@ private struct AnimatedFlightMap: View, Animatable {
     let routes: [HeroMapRoute]
     let legibility: HeroLegibility
     let isStopped: Bool
+    let hasDownloadTraffic: Bool
+    let hasUploadTraffic: Bool
     let isAnimated: Bool
 
     private static let packetPeriod = 2.4
@@ -192,7 +207,12 @@ private struct AnimatedFlightMap: View, Animatable {
                 legibility: legibility,
                 isStopped: isStopped
             )
-            if !isStopped, routes.contains(where: { !$0.isStandby }) {
+            if FlightArcMap.showsPackets(
+                isStopped: isStopped,
+                routes: routes,
+                hasDownloadTraffic: hasDownloadTraffic,
+                hasUploadTraffic: hasUploadTraffic
+            ) {
                 TimelineView(.animation(minimumInterval: 1 / 30, paused: !isAnimated)) { timeline in
                     let phase =
                         isAnimated
@@ -204,7 +224,13 @@ private struct AnimatedFlightMap: View, Animatable {
                         RouteGeometry(
                             plot: plot, frame: frame, home: home, routes: routes, legibility: legibility
                         )
-                        .drawPackets(&context, phase: phase, legibility: legibility)
+                        .drawPackets(
+                            &context,
+                            phase: phase,
+                            legibility: legibility,
+                            hasDownloadTraffic: hasDownloadTraffic,
+                            hasUploadTraffic: hasUploadTraffic
+                        )
                     }
                 }
             }
@@ -249,7 +275,18 @@ private struct StaticFlightMapLayer: View, Equatable {
     }
 }
 
-private struct RouteGeometry {
+struct RouteGeometry {
+    enum PacketDirection: Equatable {
+        case download
+        case upload
+    }
+
+    struct Packet: Equatable {
+        let direction: PacketDirection
+        let point: CGPoint
+        let radius: CGFloat
+        let opacity: Double
+    }
     struct Arc {
         let start: CGPoint
         let control: CGPoint
@@ -394,57 +431,84 @@ private struct RouteGeometry {
         }
     }
 
-    func drawPackets(_ context: inout GraphicsContext, phase: Double, legibility: HeroLegibility) {
-        let downloadColor = Color(nsColor: Palette.download)
-        let uploadColor = Color(nsColor: Palette.upload)
+    func packets(
+        phase: Double,
+        legibility: HeroLegibility,
+        hasDownloadTraffic: Bool = true,
+        hasUploadTraffic: Bool = true
+    ) -> [Packet] {
+        guard hasDownloadTraffic || hasUploadTraffic else { return [] }
+        var result: [Packet] = []
         for (index, route) in projectedRoutes.enumerated() where !route.isStandby {
             let offset = Double(index) * 0.23
             let routePhase = (phase + offset).truncatingRemainder(dividingBy: 1)
             let scale = 0.7 + 0.3 * CGFloat(route.share)
-            drawPacket(
-                &context,
-                arc: route.arc,
-                progress: 1 - routePhase,
-                color: downloadColor,
-                radius: 3.2 * scale,
-                opacity: 0.55 + 0.45 * route.share,
-                legibility: legibility
-            )
-            drawPacket(
-                &context,
-                arc: route.arc,
-                progress: (routePhase + 0.5).truncatingRemainder(dividingBy: 1),
-                color: uploadColor,
-                radius: 2.3 * scale,
-                opacity: 0.50 + 0.50 * route.share,
-                legibility: legibility
-            )
+            if hasDownloadTraffic {
+                let point = route.arc.point(at: 1 - routePhase)
+                let fade = legibility.factor(at: point)
+                result.append(
+                    Packet(
+                        direction: .download,
+                        point: point,
+                        radius: 3.2 * scale,
+                        opacity: (0.55 + 0.45 * route.share) * fade
+                    )
+                )
+            }
+            if hasUploadTraffic {
+                let point = route.arc.point(at: (routePhase + 0.5).truncatingRemainder(dividingBy: 1))
+                let fade = legibility.factor(at: point)
+                result.append(
+                    Packet(
+                        direction: .upload,
+                        point: point,
+                        radius: 2.3 * scale,
+                        opacity: (0.50 + 0.50 * route.share) * fade
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    func drawPackets(
+        _ context: inout GraphicsContext,
+        phase: Double,
+        legibility: HeroLegibility,
+        hasDownloadTraffic: Bool = true,
+        hasUploadTraffic: Bool = true
+    ) {
+        let downloadColor = Color(nsColor: Palette.download)
+        let uploadColor = Color(nsColor: Palette.upload)
+        for packet in packets(
+            phase: phase,
+            legibility: legibility,
+            hasDownloadTraffic: hasDownloadTraffic,
+            hasUploadTraffic: hasUploadTraffic
+        ) {
+            let color = packet.direction == .download ? downloadColor : uploadColor
+            drawPacket(&context, point: packet.point, color: color, radius: packet.radius, opacity: packet.opacity)
         }
     }
 
     private func drawPacket(
         _ context: inout GraphicsContext,
-        arc: Arc,
-        progress: Double,
+        point: CGPoint,
         color: Color,
         radius: CGFloat,
-        opacity: Double,
-        legibility: HeroLegibility
+        opacity: Double
     ) {
-        let point = arc.point(at: progress)
-        let fade = legibility.factor(at: point)
-        let finalOpacity = opacity * fade
         context.fill(
             Path(
                 ellipseIn: CGRect(
                     x: point.x - radius * 2, y: point.y - radius * 2, width: radius * 4, height: radius * 4)),
-            with: .color(color.opacity(0.22 * finalOpacity))
+            with: .color(color.opacity(0.22 * opacity))
         )
         context.fill(
             Path(
                 ellipseIn: CGRect(
                     x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)),
-            with: .color(color.opacity(finalOpacity))
+            with: .color(color.opacity(opacity))
         )
     }
 

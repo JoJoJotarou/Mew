@@ -92,7 +92,9 @@ struct TrafficChart: View {
                     home: home,
                     routes: routes,
                     legibility: legibility,
-                    isStopped: isStopped || isStarting
+                    isStopped: isStopped || isStarting,
+                    hasDownloadTraffic: currentTraffic.down > 0,
+                    hasUploadTraffic: currentTraffic.up > 0
                 )
             }
         }
