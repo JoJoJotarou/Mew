@@ -116,6 +116,9 @@ public final class TakeoverCoordinator {
             }
 
             let status = await self.helperClient.registrationStatus()
+            Log.app.info(
+                "startup helper registrationStatus: \(String(describing: status), privacy: .public)"
+            )
             guard !Task.isCancelled, !self.isStopping else { return }
             guard status == .enabled else {
                 switch status {
@@ -231,8 +234,19 @@ public final class TakeoverCoordinator {
                     self.notice = .coreNotRunning
                     return
                 }
-                guard await self.ensureHelperReadyForUserToggle() else { return }
-                guard !self.isStopping, case .running(let info) = self.coreStateProvider() else {
+                let readiness = await self.ensureHelperReadyForUserToggle()
+                guard readiness != .unavailable, !self.isStopping, !Task.isCancelled else { return }
+                if readiness == .recovered {
+                    // Re-registering or replacing the helper can stop its root core and clear
+                    // ephemeral DNS; reconcile the core and republish TUN DNS before applying proxy.
+                    await self.reloadCoreWithTUN(self.activeTUNSettings)
+                    guard !self.isStopping, !Task.isCancelled else { return }
+                    await self.reconcileAfterCoreReload()
+                    guard !self.isStopping, !Task.isCancelled else { return }
+                    await self.republishTUNDNSAfterRecoveryIfNeeded()
+                    guard !self.isStopping, !Task.isCancelled else { return }
+                }
+                guard case .running(let info) = self.coreStateProvider() else {
                     self.notice = .coreNotRunning
                     return
                 }
@@ -296,12 +310,12 @@ public final class TakeoverCoordinator {
                 self.isTUNBusy = true
                 defer { self.isTUNBusy = false }
 
-                guard await self.ensureHelperReadyForUserToggle() else { return }
-                guard !self.isStopping else { return }
+                let readiness = await self.ensureHelperReadyForUserToggle()
+                guard readiness != .unavailable, !self.isStopping, !Task.isCancelled else { return }
 
                 let tunSettings = self.currentTUNSettings(enabled: true)
                 await self.reloadCoreWithTUN(tunSettings)
-                guard !self.isStopping else { return }
+                guard !self.isStopping, !Task.isCancelled else { return }
 
                 guard case .running(let info) = self.coreStateProvider(), info.tunEnabled else {
                     Log.app.error("core failed to start with TUN enabled; rolling back to TUN off")
@@ -310,8 +324,19 @@ public final class TakeoverCoordinator {
                     self.isDNSPublished = false
                     await self.reloadCoreWithTUN(nil)
                     self.isTUNActive = false
+                    if readiness == .recovered, self.isSystemProxyActive {
+                        self.activeSystemProxyPort = nil
+                        await self.reconcileAfterCoreReload()
+                    }
                     self.notice = .tunFailed(failureSummary)
                     return
+                }
+
+                if readiness == .recovered, self.isSystemProxyActive {
+                    // The replaced helper may have restored System Proxy on disconnect; re-apply it.
+                    self.activeSystemProxyPort = nil
+                    await self.reconcileAfterCoreReload()
+                    guard !self.isStopping, !Task.isCancelled else { return }
                 }
 
                 self.dnsMutatedInSession = true
@@ -329,6 +354,10 @@ public final class TakeoverCoordinator {
                     self.isDNSPublished = false
                     await self.reloadCoreWithTUN(nil)
                     self.isTUNActive = false
+                    if readiness == .recovered, self.isSystemProxyActive {
+                        self.activeSystemProxyPort = nil
+                        await self.reconcileAfterCoreReload()
+                    }
                     self.notice = .tunFailed(Self.errorSummary(error))
                 }
             } else {
@@ -669,55 +698,148 @@ public final class TakeoverCoordinator {
         }
     }
 
-    private func ensureHelperReadyForUserToggle() async -> Bool {
+    private enum HelperReadiness {
+        case ready
+        case recovered
+        case unavailable
+    }
+
+    private func ensureHelperReadyForUserToggle() async -> HelperReadiness {
+        guard !isStopping, !Task.isCancelled else { return .unavailable }
         let status = await helperClient.registrationStatus()
+        guard !isStopping, !Task.isCancelled else { return .unavailable }
+        Log.app.info(
+            "helper registrationStatus for user toggle: \(String(describing: status), privacy: .public)"
+        )
         switch status {
         case .enabled:
-            return await verifyHelperPing()
-        case .notRegistered:
+            if await verifyHelperPing() {
+                return .ready
+            }
+            guard !isStopping, !Task.isCancelled else { return .unavailable }
+            Log.app.warning(
+                "helper ping failed with status=enabled; attempting unregister and re-register recovery"
+            )
             do throws(HelperClientError) {
-                try await helperClient.register()
-            } catch .notApproved {
-                notice = .requiresHelperApproval
-                await helperClient.openLoginItemsSettings()
-                return false
+                try await helperClient.unregister()
             } catch {
-                Log.app.error(
-                    "helper registration failed: \(Self.logDescription(error), privacy: .public)"
+                Log.app.warning(
+                    "helper unregister during recovery failed (continuing to register): \(Self.logDescription(error), privacy: .public)"
                 )
-                notice = .helperUnavailable
-                return false
             }
-            let updatedStatus = await helperClient.registrationStatus()
-            switch updatedStatus {
-            case .enabled:
-                return await verifyHelperPing()
-            case .requiresApproval:
-                notice = .requiresHelperApproval
-                await helperClient.openLoginItemsSettings()
-                return false
-            case .notRegistered, .notFound:
-                notice = .helperUnavailable
-                return false
+            guard !isStopping, !Task.isCancelled else { return .unavailable }
+            if await registerAndVerifyHelper() {
+                return .recovered
             }
+            reconcileTakeoverStateAfterFailedHelperRecovery()
+            return .unavailable
+        case .notRegistered, .notFound:
+            return await registerAndVerifyHelper() ? .recovered : .unavailable
+        case .requiresApproval:
+            notice = .requiresHelperApproval
+            await helperClient.openLoginItemsSettings()
+            return .unavailable
+        }
+    }
+
+    private func registerAndVerifyHelper() async -> Bool {
+        guard !isStopping, !Task.isCancelled else { return false }
+        do throws(HelperClientError) {
+            try await helperClient.register()
+        } catch .notApproved {
+            guard !isStopping, !Task.isCancelled else { return false }
+            notice = .requiresHelperApproval
+            await helperClient.openLoginItemsSettings()
+            return false
+        } catch {
+            guard !isStopping, !Task.isCancelled else { return false }
+            Log.app.error(
+                "helper registration failed: \(Self.logDescription(error), privacy: .public)"
+            )
+            notice = .helperUnavailable
+            return false
+        }
+        guard !isStopping, !Task.isCancelled else { return false }
+        let updatedStatus = await helperClient.registrationStatus()
+        guard !isStopping, !Task.isCancelled else { return false }
+        Log.app.info(
+            "helper registrationStatus after register(): \(String(describing: updatedStatus), privacy: .public)"
+        )
+        switch updatedStatus {
+        case .enabled:
+            return await verifyHelperPing()
         case .requiresApproval:
             notice = .requiresHelperApproval
             await helperClient.openLoginItemsSettings()
             return false
-        case .notFound:
+        case .notRegistered, .notFound:
+            Log.app.warning(
+                "helper registration finished with unexpected status: \(String(describing: updatedStatus), privacy: .public)"
+            )
             notice = .helperUnavailable
             return false
         }
     }
 
     private func verifyHelperPing() async -> Bool {
+        guard !isStopping, !Task.isCancelled else { return false }
         do throws(HelperClientError) {
             _ = try await helperClient.ping()
+            guard !isStopping, !Task.isCancelled else { return false }
+            if notice == .helperUnavailable || notice == .requiresHelperApproval {
+                notice = nil
+            }
             return true
         } catch {
+            guard !isStopping, !Task.isCancelled else { return false }
             Log.app.error("helper ping failed: \(Self.logDescription(error), privacy: .public)")
             notice = .helperUnavailable
             return false
+        }
+    }
+
+    /// Republishes ephemeral TUN DNS after helper recovery if TUN remained active on the reloaded core.
+    /// Must be called inside `performSerialized`.
+    private func republishTUNDNSAfterRecoveryIfNeeded() async {
+        guard !isStopping, !Task.isCancelled, isTUNActive else { return }
+        guard case .running(let info) = coreStateProvider(), info.tunEnabled else { return }
+        dnsMutatedInSession = true
+        do throws(HelperClientError) {
+            try await helperClient.publishDNS(serverAddresses: [Self.tunDNSServerAddress])
+            isDNSPublished = true
+        } catch {
+            Log.app.error(
+                "republishing TUN DNS after helper recovery failed: \(Self.logDescription(error), privacy: .public); rolling back TUN"
+            )
+            await clearDNSBestEffort(context: "TUN recovery publishDNS rollback")
+            isDNSPublished = false
+            isTUNActive = false
+            preferences[.tunEnabled] = false
+            await reloadCoreWithTUN(nil)
+            notice = .tunFailed(Self.errorSummary(error))
+        }
+    }
+
+    /// Reconciles local takeover flags after an unregister + re-register recovery failed or awaits
+    /// approval, because shutting down the previous helper may have cleared DNS and System Proxy.
+    private func reconcileTakeoverStateAfterFailedHelperRecovery() {
+        if isTUNActive || isDNSPublished || dnsMutatedInSession {
+            isTUNActive = false
+            isDNSPublished = false
+            dnsMutatedInSession = false
+        }
+        if isSystemProxyActive {
+            let matchesLiveProxy =
+                if let port = activeSystemProxyPort, let snapshot = systemProxyMonitor.currentSnapshot() {
+                    snapshot.matchesApplied(host: Self.loopbackHost, port: port)
+                } else {
+                    false
+                }
+            if !matchesLiveProxy {
+                isSystemProxyActive = false
+                activeSystemProxyPort = nil
+                systemProxyMutatedInSession = false
+            }
         }
     }
 

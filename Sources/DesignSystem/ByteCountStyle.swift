@@ -1,7 +1,7 @@
 import Foundation
 
 /// Bytes as DESIGN.md writes them everywhere, so the panel and the tables never disagree:
-/// decimal units B, KB, MB, GB, TB, one decimal below 10 ("0 B", "13 KB", "1.2 MB").
+/// binary (1024) units B, KB, MB, GB, TB, one decimal below 10 ("0 B", "13 KB", "1.2 MB").
 ///
 /// The number follows the locale ("1,2 MB" in German); the unit stays English in every
 /// language, which the system's `ByteCountFormatStyle` cannot do: it writes "512字节" and
@@ -51,8 +51,8 @@ public struct ByteCountStyle: FormatStyle {
     private static func scaled(_ rawValue: Double) -> (value: Double, unitIndex: Int, hasDecimal: Bool) {
         var value = rawValue
         var unit = 0
-        while value.rounded() >= 1000, unit < units.count - 1 {
-            value /= 1000
+        while value.rounded() >= 1024, unit < units.count - 1 {
+            value /= 1024
             unit += 1
         }
         let hasDecimal = unit > 0 && (value * 10).rounded() < 100

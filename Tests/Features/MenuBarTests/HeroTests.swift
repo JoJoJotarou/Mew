@@ -171,8 +171,8 @@ struct HeroTests {
         }
         #expect(idleRunning.title == "Hong Kong")
         #expect(idleRunning.subtitle == "Guessed from node name")
-        #expect(idleRunning.todayUpload == "120 MB")
-        #expect(idleRunning.todayDownload == "2.4 GB")
+        #expect(idleRunning.todayUpload == "114 MB")
+        #expect(idleRunning.todayDownload == "2.2 GB")
 
         // Feed active connections across HK-01 + HK-02 (merged into Hong Kong), US West, and DIRECT.
         streams.sendConnections(
@@ -258,6 +258,108 @@ struct HeroTests {
         // Open ocean must read as sea.
         #expect(!WorldMap.isLand(GeoCoordinate(longitude: -150.0, latitude: 10.0)))  // Mid-Pacific
         #expect(!WorldMap.isLand(GeoCoordinate(longitude: -35.0, latitude: 25.0)))  // Mid-Atlantic
+    }
+
+    // MARK: - FlightArcMap Packets
+
+    @Test func flightArcPacketsReflectPerDirectionTrafficAndStandbyGating() {
+        let home = GeoCoordinate(longitude: 121.47, latitude: 31.23)
+        let activeRoute = HeroMapRoute(
+            place: ExitPlaceInference.infer(from: "Tokyo-02", locale: en),
+            coordinate: GeoCoordinate(longitude: 139.69, latitude: 35.69),
+            share: 1.0,
+            isStandby: false
+        )
+        let standbyRoute = HeroMapRoute(
+            place: ExitPlaceInference.infer(from: "HK-01", locale: en),
+            coordinate: GeoCoordinate(longitude: 114.17, latitude: 22.32),
+            share: 1.0,
+            isStandby: true
+        )
+        let size = CGSize(width: 360, height: 164)
+        let plot = FlightArcMap.plotRect(in: size)
+        let legibility = HeroLegibility(textRects: [])
+
+        let activeFrame = FlightArcMap.targetFrame(home: home, routes: [activeRoute], in: size)
+        let activeGeometry = RouteGeometry(
+            plot: plot,
+            frame: activeFrame,
+            home: home,
+            routes: [activeRoute],
+            legibility: legibility
+        )
+
+        // Download-only (down > 0, up == 0): blue download packets only.
+        let downloadOnly = activeGeometry.packets(
+            phase: 0.25,
+            legibility: legibility,
+            hasDownloadTraffic: true,
+            hasUploadTraffic: false
+        )
+        #expect(downloadOnly.map(\.direction) == [.download])
+        #expect(
+            FlightArcMap.showsPackets(
+                isStopped: false, routes: [activeRoute], hasDownloadTraffic: true, hasUploadTraffic: false))
+
+        // Upload-only (down == 0, up > 0): orange upload packets only.
+        let uploadOnly = activeGeometry.packets(
+            phase: 0.25,
+            legibility: legibility,
+            hasDownloadTraffic: false,
+            hasUploadTraffic: true
+        )
+        #expect(uploadOnly.map(\.direction) == [.upload])
+        #expect(
+            FlightArcMap.showsPackets(
+                isStopped: false, routes: [activeRoute], hasDownloadTraffic: false, hasUploadTraffic: true))
+
+        // Both directions active: both download and upload packets.
+        let both = activeGeometry.packets(
+            phase: 0.25,
+            legibility: legibility,
+            hasDownloadTraffic: true,
+            hasUploadTraffic: true
+        )
+        #expect(both.map(\.direction) == [.download, .upload])
+        #expect(
+            FlightArcMap.showsPackets(
+                isStopped: false, routes: [activeRoute], hasDownloadTraffic: true, hasUploadTraffic: true))
+
+        // Neither direction active (0, 0): no packets and timeline gated off.
+        let neither = activeGeometry.packets(
+            phase: 0.25,
+            legibility: legibility,
+            hasDownloadTraffic: false,
+            hasUploadTraffic: false
+        )
+        #expect(neither.isEmpty)
+        #expect(
+            !FlightArcMap.showsPackets(
+                isStopped: false, routes: [activeRoute], hasDownloadTraffic: false, hasUploadTraffic: false))
+
+        // Standby-only route or stopped state never emits packets or runs timeline.
+        let standbyFrame = FlightArcMap.targetFrame(home: home, routes: [standbyRoute], in: size)
+        let standbyGeometry = RouteGeometry(
+            plot: plot,
+            frame: standbyFrame,
+            home: home,
+            routes: [standbyRoute],
+            legibility: legibility
+        )
+        #expect(
+            standbyGeometry.packets(
+                phase: 0.25,
+                legibility: legibility,
+                hasDownloadTraffic: true,
+                hasUploadTraffic: true
+            ).isEmpty
+        )
+        #expect(
+            !FlightArcMap.showsPackets(
+                isStopped: false, routes: [standbyRoute], hasDownloadTraffic: true, hasUploadTraffic: true))
+        #expect(
+            !FlightArcMap.showsPackets(
+                isStopped: true, routes: [activeRoute], hasDownloadTraffic: true, hasUploadTraffic: true))
     }
 
     private func makeConnection(id: String, chains: [String], upload: Int, download: Int) -> Connection {

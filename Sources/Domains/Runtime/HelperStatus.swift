@@ -52,6 +52,7 @@ public enum HelperClientError: Error, Sendable, Equatable {
 public protocol HelperClient: Sendable {
     func registrationStatus() async -> HelperRegistrationStatus
     func register() async throws(HelperClientError)
+    func unregister() async throws(HelperClientError)
     func ping() async throws(HelperClientError) -> HelperPingInfo
     func startCore(
         binaryPath: String,

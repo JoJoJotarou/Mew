@@ -4,10 +4,23 @@ import Runtime
 import ServiceManagement
 import os
 
+private func isServiceManagementError(_ nsError: NSError, code: Int) -> Bool {
+    guard nsError.code == code else { return false }
+    if #available(macOS 15.0, *), nsError.domain == SMAppServiceErrorDomain {
+        return true
+    }
+    return nsError.domain == NSOSStatusErrorDomain
+        || nsError.domain == "SMAppServiceErrorDomain"
+        || nsError.domain == "kSMErrorDomainFramework"
+        || nsError.domain == "kSMErrorDomainLaunchd"
+        || nsError.domain == "kSMErrorDomainIPC"
+}
+
 /// Injectable seam over `SMAppService.daemon(plistName:)` so unit tests never touch real launchd registration.
 public protocol DaemonServiceManaging: Sendable {
     var status: HelperRegistrationStatus { get }
     func register() throws
+    func unregister() async throws
     func openSystemSettingsLoginItems()
 }
 
@@ -38,6 +51,22 @@ public struct SMAppServiceDaemonManager: DaemonServiceManaging {
     public func register() throws {
         let service = SMAppService.daemon(plistName: plistName)
         try service.register()
+    }
+
+    public func unregister() async throws {
+        let service = SMAppService.daemon(plistName: plistName)
+        do {
+            try await service.unregister()
+        } catch {
+            let nsError = error as NSError
+            if isServiceManagementError(nsError, code: kSMErrorJobNotFound) {
+                Log.runtime.info(
+                    "SMAppService.unregister() job not found (already unregistered): domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)"
+                )
+                return
+            }
+            throw error
+        }
     }
 
     public func openSystemSettingsLoginItems() {
@@ -80,6 +109,7 @@ public actor LiveHelperClient: HelperClient {
         var activeConnection: ConnectionHandle?
         var generation: UInt64 = 0
         var pendingInvalidators: [UUID: @Sendable () -> Void] = [:]
+        var unregisteringCount = 0
     }
 
     private let target: ConnectionTarget
@@ -114,15 +144,61 @@ public actor LiveHelperClient: HelperClient {
     }
 
     public func register() async throws(HelperClientError) {
+        let preStatus = daemonManager.status
+        Log.runtime.info("SMAppService.register() starting (status=\(String(describing: preStatus), privacy: .public))")
         do {
             try daemonManager.register()
+            let postStatus = daemonManager.status
+            Log.runtime.info(
+                "SMAppService.register() finished (before=\(String(describing: preStatus), privacy: .public), after=\(String(describing: postStatus), privacy: .public))"
+            )
         } catch let error as HelperClientError {
             throw error
         } catch {
-            if daemonManager.status == .requiresApproval {
+            let nsError = error as NSError
+            let postStatus = daemonManager.status
+            Log.runtime.warning(
+                "SMAppService.register() failed (before=\(String(describing: preStatus), privacy: .public), after=\(String(describing: postStatus), privacy: .public)): domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) description=\(nsError.localizedDescription, privacy: .private)"
+            )
+            if postStatus == .requiresApproval {
                 throw .notApproved
             }
-            Log.runtime.warning("SMAppService.register() failed: \(error, privacy: .public)")
+            if isServiceManagementError(nsError, code: kSMErrorAlreadyRegistered), postStatus == .enabled {
+                Log.runtime.info(
+                    "SMAppService.register() reported already registered with status=enabled; proceeding"
+                )
+                return
+            }
+            throw .unavailable
+        }
+    }
+
+    public func unregister() async throws(HelperClientError) {
+        beginUnregisteringAndInvalidate()
+        defer { finishUnregistering() }
+        let beforeStatus = daemonManager.status
+        Log.runtime.info(
+            "SMAppService.unregister() starting (status=\(String(describing: beforeStatus), privacy: .public))"
+        )
+        do {
+            try await daemonManager.unregister()
+            let afterStatus = daemonManager.status
+            Log.runtime.info(
+                "SMAppService.unregister() finished (before=\(String(describing: beforeStatus), privacy: .public), after=\(String(describing: afterStatus), privacy: .public))"
+            )
+        } catch let error as HelperClientError {
+            throw error
+        } catch {
+            let nsError = error as NSError
+            if isServiceManagementError(nsError, code: kSMErrorJobNotFound) {
+                Log.runtime.info(
+                    "SMAppService.unregister() job not found (before=\(String(describing: beforeStatus), privacy: .public)): domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) description=\(nsError.localizedDescription, privacy: .private)"
+                )
+                return
+            }
+            Log.runtime.warning(
+                "SMAppService.unregister() failed (before=\(String(describing: beforeStatus), privacy: .public)): domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) description=\(nsError.localizedDescription, privacy: .private)"
+            )
             throw .unavailable
         }
     }
@@ -256,10 +332,34 @@ public actor LiveHelperClient: HelperClient {
         dropped?.invalidate()
     }
 
+    private func beginUnregisteringAndInvalidate() {
+        let (dropped, invalidators) = connectionState.withLockUnchecked {
+            state -> (ConnectionHandle?, [@Sendable () -> Void]) in
+            state.unregisteringCount += 1
+            state.generation &+= 1
+            let connection = state.activeConnection
+            state.activeConnection = nil
+            let pending = Array(state.pendingInvalidators.values)
+            state.pendingInvalidators.removeAll()
+            return (connection, pending)
+        }
+        for notify in invalidators {
+            notify()
+        }
+        dropped?.invalidate()
+    }
+
+    private func finishUnregistering() {
+        connectionState.withLock { state in
+            state.unregisteringCount = max(0, state.unregisteringCount - 1)
+        }
+    }
+
     // MARK: - XPC Transport
 
-    private func getOrCreateConnection() -> (connection: NSXPCConnection, generation: UInt64) {
-        connectionState.withLockUnchecked { state -> (NSXPCConnection, UInt64) in
+    private func getOrCreateConnection() -> (connection: NSXPCConnection, generation: UInt64)? {
+        connectionState.withLockUnchecked { state -> (NSXPCConnection, UInt64)? in
+            guard state.unregisteringCount == 0 else { return nil }
             if let existing = state.activeConnection {
                 return (existing.connection, state.generation)
             }
@@ -324,7 +424,9 @@ public actor LiveHelperClient: HelperClient {
     private func performXPC(
         invoke: @escaping @Sendable (any HelperXPCProtocol, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws(HelperClientError) -> Data {
-        let (connection, generation) = getOrCreateConnection()
+        guard let (connection, generation) = getOrCreateConnection() else {
+            throw .connectionInterrupted
+        }
         let callID = UUID()
         let timeout = requestTimeout
 

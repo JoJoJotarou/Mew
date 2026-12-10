@@ -278,18 +278,408 @@ struct TakeoverCoordinatorTests {
         #expect(modelB.takeover.notice == .requiresHelperApproval)
         await modelB.stop()
 
-        // Case C: .notFound -> keeps switch OFF, surfaces error without opening Login Items.
-        let helperC = MockHelperClient(status: .notFound)
+        // Case C: .notFound attempts register(); if registration fails with .unavailable, keeps switch OFF without opening Login Items.
+        let helperC = MockHelperClient(
+            status: .notFound,
+            registerHandler: { .failure(.unavailable) }
+        )
         let modelC = AppModel(services: .mock(helperClient: helperC))
         modelC.start()
         await waitUntilRunning(modelC.core)
 
         await modelC.takeover.setSystemProxyEnabled(true)
-        #expect(helperC.registerCount == 0)
+        #expect(helperC.registerCount == 1)
         #expect(helperC.openLoginItemsSettingsCount == 0)
         #expect(!modelC.takeover.isSystemProxyActive)
         #expect(modelC.takeover.notice == .helperUnavailable)
         await modelC.stop()
+
+        // Case D: .notFound attempts register(); transitioning to .requiresApproval opens Login Items.
+        let helperD = MockHelperClient(status: .notFound)
+        helperD.registerHandler = { [weak helperD] in
+            helperD?.status = .requiresApproval
+            return .success(())
+        }
+        let modelD = AppModel(services: .mock(helperClient: helperD))
+        modelD.start()
+        await waitUntilRunning(modelD.core)
+
+        await modelD.takeover.setSystemProxyEnabled(true)
+        #expect(helperD.registerCount == 1)
+        #expect(helperD.openLoginItemsSettingsCount == 1)
+        #expect(!modelD.takeover.isSystemProxyActive)
+        #expect(modelD.takeover.notice == .requiresHelperApproval)
+        await modelD.stop()
+
+        // Case E: .notFound attempts register(); transitioning to .enabled + ping() succeeds enables System Proxy.
+        let helperE = MockHelperClient(status: .notFound)
+        let modelE = AppModel(services: .mock(helperClient: helperE))
+        modelE.start()
+        await waitUntilRunning(modelE.core)
+
+        await modelE.takeover.setSystemProxyEnabled(true)
+        #expect(helperE.registerCount == 1)
+        #expect(helperE.pingCount == 1)
+        #expect(helperE.openLoginItemsSettingsCount == 0)
+        #expect(modelE.takeover.isSystemProxyActive)
+        #expect(modelE.takeover.notice == nil)
+        await modelE.stop()
+    }
+
+    @Test func enabledHelperWithFailedPingAttemptsUnregisterAndReRegisterRecoveryOnce() async {
+        // Case 1: Initial ping fails -> unregister() + register() -> second ping succeeds -> System Proxy enabled.
+        let pingCalls1 = OSAllocatedUnfairLock(initialState: 0)
+        let helper1 = MockHelperClient(
+            status: .enabled,
+            pingHandler: {
+                let attempt = pingCalls1.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                if attempt == 1 {
+                    return .failure(.connectionInterrupted)
+                }
+                return .success(
+                    HelperPingInfo(
+                        protocolVersion: 1,
+                        helperPID: 4242,
+                        bundleIdentifier: "io.github.jojojotarou.mew",
+                        hostAppBundlePath: "/Applications/Mew.app"
+                    )
+                )
+            }
+        )
+        let model1 = AppModel(services: .mock(helperClient: helper1))
+        model1.start()
+        await waitUntilRunning(model1.core)
+
+        await model1.takeover.setSystemProxyEnabled(true)
+        #expect(helper1.unregisterCount == 1)
+        #expect(helper1.registerCount == 1)
+        #expect(helper1.pingCount == 2)
+        #expect(helper1.openLoginItemsSettingsCount == 0)
+        #expect(model1.takeover.isSystemProxyActive)
+        #expect(model1.takeover.notice == nil)
+        await model1.stop()
+
+        // Case 2: Initial ping fails -> unregister() + register() transitions to .requiresApproval -> opens Login Items.
+        let helper2 = MockHelperClient(
+            status: .enabled,
+            pingHandler: { .failure(.connectionInterrupted) }
+        )
+        helper2.registerHandler = { [weak helper2] in
+            helper2?.status = .requiresApproval
+            return .failure(.notApproved)
+        }
+        let model2 = AppModel(services: .mock(helperClient: helper2))
+        model2.start()
+        await waitUntilRunning(model2.core)
+
+        await model2.takeover.setTUNEnabled(true)
+        #expect(helper2.unregisterCount == 1)
+        #expect(helper2.registerCount == 1)
+        #expect(helper2.pingCount == 1)
+        #expect(helper2.openLoginItemsSettingsCount == 1)
+        #expect(!model2.takeover.isTUNActive)
+        #expect(model2.takeover.notice == .requiresHelperApproval)
+        await model2.stop()
+
+        // Case 3: Initial ping fails -> unregister() + register() -> second ping still fails -> stops after 1 cycle.
+        let helper3 = MockHelperClient(
+            status: .enabled,
+            pingHandler: { .failure(.connectionInterrupted) }
+        )
+        let model3 = AppModel(services: .mock(helperClient: helper3))
+        model3.start()
+        await waitUntilRunning(model3.core)
+
+        await model3.takeover.setSystemProxyEnabled(true)
+        #expect(helper3.unregisterCount == 1)
+        #expect(helper3.registerCount == 1)
+        #expect(helper3.pingCount == 2)
+        #expect(helper3.openLoginItemsSettingsCount == 0)
+        #expect(!model3.takeover.isSystemProxyActive)
+        #expect(model3.takeover.notice == .helperUnavailable)
+        await model3.stop()
+
+        // Case 4: Recovery on System Proxy reloads the core before calling setSystemProxy;
+        // if the core does not survive reload, System Proxy is NOT applied to a dead port.
+        let pingCalls4 = OSAllocatedUnfairLock(initialState: 0)
+        let helper4 = MockHelperClient(
+            status: .enabled,
+            pingHandler: {
+                let attempt = pingCalls4.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                if attempt == 1 {
+                    return .failure(.connectionInterrupted)
+                }
+                return .success(
+                    HelperPingInfo(
+                        protocolVersion: 1,
+                        helperPID: 4242,
+                        bundleIdentifier: "io.github.jojojotarou.mew",
+                        hostAppBundlePath: "/Applications/Mew.app"
+                    )
+                )
+            }
+        )
+        let reloadCalls4 = OSAllocatedUnfairLock(initialState: 0)
+        let coreRunning4 = OSAllocatedUnfairLock(initialState: true)
+        let runningInfo4 = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: [],
+            tunEnabled: false
+        )
+        let coordinator4 = TakeoverCoordinator(
+            helperClient: helper4,
+            systemProxyMonitor: MockSystemProxyMonitor(),
+            preferences: MockPreferencesStore(),
+            coreState: {
+                coreRunning4.withLock { $0 } ? .running(runningInfo4) : .stopped
+            },
+            reloadCoreWithTUN: { _ in
+                reloadCalls4.withLock { $0 += 1 }
+                coreRunning4.withLock { $0 = false }
+            }
+        )
+        await coordinator4.setSystemProxyEnabled(true)
+        #expect(helper4.unregisterCount == 1)
+        #expect(helper4.registerCount == 1)
+        #expect(reloadCalls4.withLock { $0 } == 1)
+        #expect(helper4.setSystemProxyCalls.isEmpty)
+        #expect(!coordinator4.isSystemProxyActive)
+        #expect(coordinator4.notice == .coreNotRunning)
+
+        // Case 5: beginStopping() during a suspended initial ping prevents unregister/register/openLoginItems.
+        struct PingGateState {
+            var entered = false
+            var enteredWaiter: CheckedContinuation<Void, Never>?
+            var release: CheckedContinuation<Void, Never>?
+            var releasedEarly = false
+        }
+        let pingGateState5 = OSAllocatedUnfairLock(initialState: PingGateState())
+        let helper5 = MockHelperClient(
+            status: .enabled,
+            pingHandler: {
+                await withCheckedContinuation { continuation in
+                    let (waiter, shouldResumeImmediately) = pingGateState5.withLock {
+                        state -> (CheckedContinuation<Void, Never>?, Bool) in
+                        state.entered = true
+                        let pendingWaiter = state.enteredWaiter
+                        state.enteredWaiter = nil
+                        if state.releasedEarly {
+                            return (pendingWaiter, true)
+                        }
+                        state.release = continuation
+                        return (pendingWaiter, false)
+                    }
+                    waiter?.resume()
+                    if shouldResumeImmediately {
+                        continuation.resume()
+                    }
+                }
+                return .failure(.connectionInterrupted)
+            }
+        )
+        let coordinator5 = TakeoverCoordinator(
+            helperClient: helper5,
+            systemProxyMonitor: MockSystemProxyMonitor(),
+            preferences: MockPreferencesStore(),
+            coreState: { .running(runningInfo4) },
+            reloadCoreWithTUN: { _ in }
+        )
+        let toggleTask5 = Task { await coordinator5.setSystemProxyEnabled(true) }
+        await withCheckedContinuation { continuation in
+            let alreadyEntered = pingGateState5.withLock { state -> Bool in
+                if state.entered { return true }
+                state.enteredWaiter = continuation
+                return false
+            }
+            if alreadyEntered {
+                continuation.resume()
+            }
+        }
+        coordinator5.beginStopping()
+        let releasePing5 = pingGateState5.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.releasedEarly = true
+            let pending = state.release
+            state.release = nil
+            return pending
+        }
+        releasePing5?.resume()
+        await toggleTask5.value
+
+        #expect(helper5.unregisterCount == 0)
+        #expect(helper5.registerCount == 0)
+        #expect(helper5.openLoginItemsSettingsCount == 0)
+        #expect(helper5.setSystemProxyCalls.isEmpty)
+        #expect(!coordinator5.isSystemProxyActive)
+        #expect(coordinator5.notice == nil)
+
+        // Case 6: System Proxy recovery while TUN is already active reloads TUN core AND republishes DNS.
+        let pingCalls6 = OSAllocatedUnfairLock(initialState: 0)
+        let helper6 = MockHelperClient(
+            status: .enabled,
+            pingHandler: {
+                let attempt = pingCalls6.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                // First call succeeds (for initial setTUNEnabled), second fails (triggers recovery), third succeeds.
+                if attempt == 2 {
+                    return .failure(.connectionInterrupted)
+                }
+                return .success(
+                    HelperPingInfo(
+                        protocolVersion: 1,
+                        helperPID: 4242,
+                        bundleIdentifier: "io.github.jojojotarou.mew",
+                        hostAppBundlePath: "/Applications/Mew.app"
+                    )
+                )
+            }
+        )
+        let tunState6 = OSAllocatedUnfairLock(initialState: false)
+        let coordinator6 = TakeoverCoordinator(
+            helperClient: helper6,
+            systemProxyMonitor: MockSystemProxyMonitor(),
+            preferences: MockPreferencesStore(),
+            coreState: {
+                .running(
+                    CoreRunningInfo(
+                        profile: .standby,
+                        ports: CorePorts(mixed: 7890, controller: 9090),
+                        mode: .rule,
+                        overrides: [],
+                        tunEnabled: tunState6.withLock { $0 }
+                    )
+                )
+            },
+            reloadCoreWithTUN: { tun in
+                tunState6.withLock { $0 = tun?.enabled == true }
+            }
+        )
+        await coordinator6.setTUNEnabled(true)
+        #expect(coordinator6.isTUNActive)
+        #expect(helper6.publishDNSCalls.count == 1)
+
+        await coordinator6.setSystemProxyEnabled(true)
+        #expect(helper6.unregisterCount == 1)
+        #expect(helper6.registerCount == 1)
+        #expect(coordinator6.isTUNActive)
+        #expect(coordinator6.isSystemProxyActive)
+        #expect(helper6.publishDNSCalls.count == 2)
+        #expect(helper6.setSystemProxyCalls.count == 1)
+
+        // Case 7: TUN recovery while System Proxy is active re-applies System Proxy even when TUN core fails & rolls back.
+        let pingCalls7 = OSAllocatedUnfairLock(initialState: 0)
+        let helper7 = MockHelperClient(
+            status: .enabled,
+            pingHandler: {
+                let attempt = pingCalls7.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                // First succeeds (setSystemProxyEnabled), second fails (triggers recovery on setTUNEnabled), third succeeds.
+                if attempt == 2 {
+                    return .failure(.connectionInterrupted)
+                }
+                return .success(
+                    HelperPingInfo(
+                        protocolVersion: 1,
+                        helperPID: 4242,
+                        bundleIdentifier: "io.github.jojojotarou.mew",
+                        hostAppBundlePath: "/Applications/Mew.app"
+                    )
+                )
+            }
+        )
+        let coreRunning7 = OSAllocatedUnfairLock(initialState: true)
+        let coordinator7 = TakeoverCoordinator(
+            helperClient: helper7,
+            systemProxyMonitor: MockSystemProxyMonitor(),
+            preferences: MockPreferencesStore(),
+            coreState: {
+                coreRunning7.withLock { $0 } ? .running(runningInfo4) : .stopped
+            },
+            reloadCoreWithTUN: { tun in
+                // TUN start fails (tunEnabled stays false on rollback to nil).
+                coreRunning7.withLock { $0 = (tun == nil) }
+            }
+        )
+        await coordinator7.setSystemProxyEnabled(true)
+        #expect(coordinator7.isSystemProxyActive)
+        #expect(helper7.setSystemProxyCalls.count == 1)
+
+        await coordinator7.setTUNEnabled(true)
+        #expect(!coordinator7.isTUNActive)
+        #expect(coordinator7.isSystemProxyActive)
+        // Re-applied System Proxy on the rolled-back non-TUN core after helper recovery.
+        #expect(helper7.setSystemProxyCalls.count == 2)
+
+        // Case 8: If TUN recovery requires approval after unregistering the old helper (which cleared
+        // macOS System Proxy), coordinator reconciles stale isSystemProxyActive back to false.
+        let pingCalls8 = OSAllocatedUnfairLock(initialState: 0)
+        let helper8 = MockHelperClient(
+            status: .enabled,
+            pingHandler: {
+                let attempt = pingCalls8.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                if attempt == 2 {
+                    return .failure(.connectionInterrupted)
+                }
+                return .success(
+                    HelperPingInfo(
+                        protocolVersion: 1,
+                        helperPID: 4242,
+                        bundleIdentifier: "io.github.jojojotarou.mew",
+                        hostAppBundlePath: "/Applications/Mew.app"
+                    )
+                )
+            }
+        )
+        let monitor8 = MockSystemProxyMonitor(
+            initialSnapshot: SystemProxySnapshot(
+                httpEnabled: true,
+                httpHost: "127.0.0.1",
+                httpPort: 7890,
+                httpsEnabled: true,
+                httpsHost: "127.0.0.1",
+                httpsPort: 7890,
+                socksEnabled: true,
+                socksHost: "127.0.0.1",
+                socksPort: 7890
+            )
+        )
+        helper8.unregisterHandler = {
+            // Simulate old helper tearing down macOS proxy when unregistered.
+            monitor8.snapshot = SystemProxySnapshot()
+            return .success(())
+        }
+        helper8.registerHandler = { [weak helper8] in
+            helper8?.status = .requiresApproval
+            return .failure(.notApproved)
+        }
+        let coordinator8 = TakeoverCoordinator(
+            helperClient: helper8,
+            systemProxyMonitor: monitor8,
+            preferences: MockPreferencesStore(),
+            coreState: { .running(runningInfo4) },
+            reloadCoreWithTUN: { _ in }
+        )
+        await coordinator8.setSystemProxyEnabled(true)
+        #expect(coordinator8.isSystemProxyActive)
+
+        await coordinator8.setTUNEnabled(true)
+        #expect(coordinator8.notice == .requiresHelperApproval)
+        #expect(!coordinator8.isTUNActive)
+        #expect(!coordinator8.isSystemProxyActive)
     }
 
     @Test func q9StartupRestoresPersistedTakeoverWhenHelperEnabledAndNeverAutoRegistersWhenUnapproved() async {
@@ -383,6 +773,7 @@ struct TakeoverCoordinatorTests {
         await waitUntilRunning(modelNotFound.core)
 
         #expect(helperNotFound.registerCount == 0)
+        #expect(helperNotFound.unregisterCount == 0)
         #expect(helperNotFound.openLoginItemsSettingsCount == 0)
         #expect(!modelNotFound.takeover.isTUNActive)
         #expect(modelNotFound.takeover.notice == .helperUnavailable)
@@ -407,6 +798,7 @@ struct TakeoverCoordinatorTests {
         await waitUntilRunning(modelPingFail.core)
 
         #expect(helperPingFail.registerCount == 0)
+        #expect(helperPingFail.unregisterCount == 0)
         #expect(helperPingFail.openLoginItemsSettingsCount == 0)
         #expect(!modelPingFail.takeover.isSystemProxyActive)
         #expect(modelPingFail.takeover.notice == .helperUnavailable)

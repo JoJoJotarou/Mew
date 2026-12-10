@@ -102,7 +102,7 @@ struct SubscriptionMenuBarTests {
             expire: farExpire
         )
         #expect(SubscriptionFormatting.badge(for: healthy, isUpdating: false, now: Self.now) == nil)
-        #expect(SubscriptionFormatting.quotaText(healthy.usage!) == "40 GB / 200 GB")
+        #expect(SubscriptionFormatting.quotaText(healthy.usage!) == "37 GB / 186 GB")
     }
 
     @Test func trafficAndExpiryAlertThresholdsAndFormatting() {
@@ -154,7 +154,7 @@ struct SubscriptionMenuBarTests {
             isUpdating: false,
             now: Self.now
         )
-        #expect(perpetualValue.contains("25 GB / 100 GB"))
+        #expect(perpetualValue.contains("23 GB / 93 GB"))
         #expect(perpetualValue.contains(String(localized: "No expiry", bundle: .module)))
     }
 

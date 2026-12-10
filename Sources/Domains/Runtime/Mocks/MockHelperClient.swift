@@ -39,6 +39,7 @@
         }
 
         public typealias RegisterHandler = @Sendable () async -> Result<Void, HelperClientError>
+        public typealias UnregisterHandler = @Sendable () async -> Result<Void, HelperClientError>
         public typealias PingHandler = @Sendable () async -> Result<HelperPingInfo, HelperClientError>
         public typealias StartCoreHandler =
             @Sendable (
@@ -64,6 +65,7 @@
         private struct State: Sendable {
             var status: HelperRegistrationStatus
             var registerCount = 0
+            var unregisterCount = 0
             var pingCount = 0
             var startCoreCalls: [StartCoreCall] = []
             var stopCoreCount = 0
@@ -73,6 +75,7 @@
             var clearDNSCount = 0
             var openLoginItemsSettingsCount = 0
             var registerHandler: RegisterHandler?
+            var unregisterHandler: UnregisterHandler?
             var pingHandler: PingHandler?
             var startCoreHandler: StartCoreHandler?
             var stopCoreHandler: StopCoreHandler?
@@ -88,6 +91,7 @@
         public init(
             status: HelperRegistrationStatus = .enabled,
             registerHandler: RegisterHandler? = nil,
+            unregisterHandler: UnregisterHandler? = nil,
             pingHandler: PingHandler? = nil,
             startCoreHandler: StartCoreHandler? = nil,
             stopCoreHandler: StopCoreHandler? = nil,
@@ -101,6 +105,7 @@
                 initialState: State(
                     status: status,
                     registerHandler: registerHandler,
+                    unregisterHandler: unregisterHandler,
                     pingHandler: pingHandler,
                     startCoreHandler: startCoreHandler,
                     stopCoreHandler: stopCoreHandler,
@@ -120,6 +125,10 @@
 
         public var registerCount: Int {
             state.withLock { $0.registerCount }
+        }
+
+        public var unregisterCount: Int {
+            state.withLock { $0.unregisterCount }
         }
 
         public var pingCount: Int {
@@ -157,6 +166,11 @@
         public var registerHandler: RegisterHandler? {
             get { state.withLock { $0.registerHandler } }
             set { state.withLock { $0.registerHandler = newValue } }
+        }
+
+        public var unregisterHandler: UnregisterHandler? {
+            get { state.withLock { $0.unregisterHandler } }
+            set { state.withLock { $0.unregisterHandler = newValue } }
         }
 
         public var pingHandler: PingHandler? {
@@ -212,6 +226,18 @@
                 try await handler().get()
             } else {
                 state.withLock { $0.status = .enabled }
+            }
+        }
+
+        public func unregister() async throws(HelperClientError) {
+            let handler = state.withLock { current -> UnregisterHandler? in
+                current.unregisterCount += 1
+                return current.unregisterHandler
+            }
+            if let handler {
+                try await handler().get()
+            } else {
+                state.withLock { $0.status = .notRegistered }
             }
         }
 
