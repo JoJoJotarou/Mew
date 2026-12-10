@@ -7,7 +7,24 @@ enum Loopback {
     /// in TIME_WAIT by the last core counts as free. Anything the check itself cannot do
     /// counts as free and is left to the core's own bind.
     static func isTaken(_ port: UInt16) -> Bool {
-        accepts(port) || !bindable(port)
+        connectCheck(port, timeoutMilliseconds: 1000, onTimeout: true) || !bindable(port)
+    }
+
+    /// Whether a listener on 127.0.0.1:`port` accepts a TCP connection within
+    /// `timeoutMilliseconds`. Quietly returns `false` on `ECONNREFUSED` or timeout.
+    static func isAccepting(_ port: UInt16, timeoutMilliseconds: Int32 = 100) -> Bool {
+        connectCheck(port, timeoutMilliseconds: timeoutMilliseconds, onTimeout: false)
+    }
+
+    /// Allocates an available ephemeral TCP port on 127.0.0.1 other than `excludedPort`
+    /// by binding port `0`, reading the assigned port via `getsockname`, and closing the socket.
+    static func allocateAvailablePort(excluding excludedPort: UInt16) -> UInt16? {
+        for _ in 0..<8 {
+            if let port = bindEphemeralPort(), port > 0, port != excludedPort {
+                return port
+            }
+        }
+        return nil
     }
 
     /// Whether the mixed listener on `port` answers a SOCKS5 greeting offering no
@@ -31,25 +48,66 @@ enum Loopback {
         return recv(fd, &answer, answer.count, MSG_WAITALL) == answer.count && answer == [5, 0]
     }
 
-    /// A listener accepts at once; nothing there refuses at once. A listener whose queue is
-    /// full lets the attempt hang, so no answer within a second counts as taken.
-    private static func accepts(_ port: UInt16) -> Bool {
+    /// Connects non-blockingly to 127.0.0.1:`port` and polls up to `timeoutMilliseconds`.
+    /// Returns `onTimeout` when `poll` times out (`0`), retrying `EINTR` within the deadline.
+    private static func connectCheck(_ port: UInt16, timeoutMilliseconds: Int32, onTimeout: Bool) -> Bool {
+        guard port != 0 else { return false }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { close(fd) }
-        guard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) == 0 else { return false }
-        if connect(fd, port) == 0 { return true }
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
+
+        var connectResult: Int32 = -1
+        repeat {
+            connectResult = connect(fd, port)
+        } while connectResult < 0 && errno == EINTR
+        if connectResult == 0 { return true }
         guard errno == EINPROGRESS else { return false }
+
+        let deadlineNs =
+            clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            &+ UInt64(max(timeoutMilliseconds, 0)) * 1_000_000
         var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-        switch poll(&descriptor, 1, 1000) {
-        case 0: return true
-        case 1:
-            var error: Int32 = 0
-            var length = socklen_t(MemoryLayout<Int32>.size)
-            guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 else { return false }
-            return error == 0
-        default: return false
+        while true {
+            let nowNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            let remainingMs: Int32
+            if nowNs >= deadlineNs {
+                remainingMs = 0
+            } else {
+                let remainingNs = deadlineNs - nowNs
+                remainingMs = Int32(min((remainingNs + 999_999) / 1_000_000, UInt64(Int32.max)))
+            }
+            let pollResult = poll(&descriptor, 1, remainingMs)
+            if pollResult < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
+            switch pollResult {
+            case 0: return onTimeout
+            case 1:
+                var error: Int32 = 0
+                var length = socklen_t(MemoryLayout<Int32>.size)
+                guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 else { return false }
+                return error == 0
+            default: return false
+            }
         }
+    }
+
+    private static func bindEphemeralPort() -> UInt16? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var address = address(0)
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+            }
+        }
+        guard bound else { return nil }
+        return UInt16(bigEndian: address.sin_port)
     }
 
     private static func bindable(_ port: UInt16) -> Bool {

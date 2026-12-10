@@ -52,13 +52,13 @@ struct CoreSettingsView: View {
             Section {
                 portField(
                     text: $model.mixedPortText,
-                    prompt: "7890",
+                    prompt: Text(verbatim: "7890"),
                     label: Text("Mixed Port", bundle: .module)
                 )
 
                 portField(
                     text: $model.controllerPortText,
-                    prompt: "9090",
+                    prompt: Text("Auto", bundle: .module),
                     label: Text("Controller Port", bundle: .module)
                 )
 
@@ -225,9 +225,9 @@ struct CoreSettingsView: View {
         }
     }
 
-    private func portField(text: Binding<String>, prompt: String, label: Text) -> some View {
+    private func portField(text: Binding<String>, prompt: Text, label: Text) -> some View {
         LabeledContent {
-            TextField(text: text, prompt: Text(verbatim: prompt)) {
+            TextField(text: text, prompt: prompt) {
                 label
             }
             .labelsHidden()

@@ -65,20 +65,20 @@ struct SettingsModelTests {
         #expect(makeModel(languageIdentifier: identifier).languageName == name)
     }
 
-    @Test func portDefaultsAre7890And9090() {
+    @Test func portDefaultsAre7890AndAuto() {
         let preferences = MockPreferencesStore()
         let model = makeModel(preferences: preferences)
         #expect(preferences[.mixedPort] == 7890)
-        #expect(preferences[.controllerPort] == 9090)
+        #expect(preferences[.controllerPort] == 0)
         #expect(model.mixedPortText == "7890")
-        #expect(model.controllerPortText == "9090")
+        #expect(model.controllerPortText == "")
         #expect(!model.hasUnsavedPortChanges)
         #expect(model.portValidationError == nil)
     }
 
     @Test func validPortSavePersistsAndCallsOnApplyPorts() {
         let preferences = MockPreferencesStore()
-        var applied: [(UInt16, UInt16)] = []
+        var applied: [(UInt16, UInt16?)] = []
         let model = makeModel(
             preferences: preferences,
             onApplyPorts: { mixed, controller in
@@ -101,6 +101,19 @@ struct SettingsModelTests {
         #expect(applied.count == 1)
         #expect(applied.first?.0 == 7891)
         #expect(applied.first?.1 == 9091)
+
+        // Clearing controller port returns to Auto (0 -> nil).
+        model.controllerPortText = "  "
+        #expect(model.hasUnsavedPortChanges)
+        model.applyPorts()
+
+        #expect(model.portValidationError == nil)
+        #expect(!model.hasUnsavedPortChanges)
+        #expect(model.controllerPortText == "")
+        #expect(preferences[.controllerPort] == 0)
+        #expect(applied.count == 2)
+        #expect(applied.last?.0 == 7891)
+        #expect(applied.last?.1 == nil)
     }
 
     @Test(arguments: ["0", "65536", "-1", "abc", "", "7890+"])
@@ -117,13 +130,13 @@ struct SettingsModelTests {
 
         #expect(model.portValidationError == .invalidMixedPort)
         #expect(preferences[.mixedPort] == 7890)
-        #expect(preferences[.controllerPort] == 9090)
+        #expect(preferences[.controllerPort] == 0)
         #expect(appliedCount == 0)
     }
 
-    @Test(arguments: ["0", "65536", "-1", "xyz", "", "9090!"])
+    @Test(arguments: ["0", "65536", "-1", "xyz", "9090!"])
     func invalidControllerPortIsRejectedWithoutSaving(badPort: String) {
-        let preferences = MockPreferencesStore()
+        let preferences = MockPreferencesStore(values: ["controllerPort": 9090])
         var appliedCount = 0
         let model = makeModel(
             preferences: preferences,
@@ -140,7 +153,7 @@ struct SettingsModelTests {
     }
 
     @Test func equalPortsAreRejectedWithoutSaving() {
-        let preferences = MockPreferencesStore()
+        let preferences = MockPreferencesStore(values: ["controllerPort": 9090])
         var appliedCount = 0
         let model = makeModel(
             preferences: preferences,
@@ -154,6 +167,27 @@ struct SettingsModelTests {
         #expect(preferences[.mixedPort] == 7890)
         #expect(preferences[.controllerPort] == 9090)
         #expect(appliedCount == 0)
+    }
+
+    @Test func corePortSettingsTreatsEmptyTextAndZeroIntAsAuto() throws {
+        #expect(
+            try CorePortSettings.validate(mixedText: "7890", controllerText: "")
+                == CorePortPair(mixed: 7890, controller: nil)
+        )
+        #expect(
+            try CorePortSettings.validate(mixedText: "7890", controllerText: "   ")
+                == CorePortPair(mixed: 7890, controller: nil)
+        )
+        #expect(
+            try CorePortSettings.validate(mixed: 7890, controller: 0)
+                == CorePortPair(mixed: 7890, controller: nil)
+        )
+        #expect(throws: PortValidationError.invalidControllerPort) {
+            try CorePortSettings.validate(mixed: 7890, controller: -1)
+        }
+        #expect(throws: PortValidationError.invalidControllerPort) {
+            try CorePortSettings.validate(mixed: 7890, controller: 65536)
+        }
     }
 
     @Test func editingPortClearsPreviousValidationError() {
@@ -181,6 +215,11 @@ struct SettingsModelTests {
 
         #expect(model.mixedPortText == "8888")
         #expect(!model.hasUnsavedPortChanges)
+
+        preferences[.controllerPort] = 9091
+        #expect(model.controllerPortText == "9091")
+        preferences[.controllerPort] = 0
+        #expect(model.controllerPortText == "")
     }
 
     @Test func restartCoreAndOpenLogsFolderInvokeCallbacks() {
@@ -509,7 +548,7 @@ struct SettingsModelTests {
         languageIdentifier: String = "en",
         coreState: @escaping @MainActor () -> CoreState = { .stopped },
         geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
-        onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16) -> Void)? = nil,
+        onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16?) -> Void)? = nil,
         onRestartCore: (@MainActor () -> Void)? = nil,
         onOpenLogsFolder: (@MainActor () -> Void)? = nil,
         onUpdateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)? = nil

@@ -299,10 +299,10 @@ public actor RootCoreExecutor {
         }
 
         if await checkPortInUse(mixedPort) {
-            return .failure(code: .coreFailed, message: "Mixed port \(mixedPort) is already in use")
+            return .failure(code: .mixedPortInUse, message: "Mixed port \(mixedPort) is already in use")
         }
         if await checkPortInUse(controllerPort) {
-            return .failure(code: .coreFailed, message: "Controller port \(controllerPort) is already in use")
+            return .failure(code: .controllerPortInUse, message: "Controller port \(controllerPort) is already in use")
         }
 
         do {

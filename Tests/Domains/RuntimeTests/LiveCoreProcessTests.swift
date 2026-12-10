@@ -3,8 +3,10 @@ import Foundation
 import Mihomo
 import MihomoLive
 import Runtime
-import RuntimeLive
 import Testing
+import os
+
+@testable import RuntimeLive
 
 /// `LiveCoreProcess` with stand-in cores, which never become ready: what happens before the
 /// core runs and when a start fails.
@@ -160,8 +162,9 @@ final class LiveCoreProcessTests {
         let ports = try CorePorts(mixed: Support.freePort(), controller: Support.freePort())
         let process = LiveCoreProcess(
             core: core, supervisor: Support.supervisor, geoData: geo, version: "v0", home: home,
-            readyTimeout: .seconds(1)
-        ) { _, _ in StalledClient() }
+            readyTimeout: .seconds(1), makeClient: { _, _ in StalledClient() },
+            controllerPortReadyCheck: { _ in true }
+        )
 
         // A check that never returns must not hold the start past its timeout; were it to,
         // the suite's time limit would end this test.
@@ -365,6 +368,52 @@ final class LiveCoreProcessTests {
         }
 
         #expect(owned.isRunning)
+    }
+
+    @Test func quietTCPProbeSkipsClientVersionCallsWhenControllerPortIsClosed() async throws {
+        let core = try scratch.script("core", #"[ "$1" = --warm-up ] && exit 0; cat >/dev/null; exec /bin/sleep 65"#)
+        try Support.warmUp([core])
+        let ports = try CorePorts(mixed: Support.freePort(), controller: Support.freePort())
+        let versionCalls = OSAllocatedUnfairLock(initialState: 0)
+        let process = self.process(core: core, readyTimeout: .milliseconds(250)) { _, _ in
+            MockMihomoClient(versionHandler: {
+                versionCalls.withLock { $0 += 1 }
+                return .success(CoreVersion(version: "v0", meta: true))
+            })
+        }
+
+        let error = await #expect(throws: CoreProcessError.self) {
+            try await process.start(configuration: "", ports: ports)
+        }
+
+        guard case .notReady(let reason, _) = error else {
+            Issue.record("expected notReady, got \(String(describing: error))")
+            return
+        }
+        #expect(reason.contains("not accepting connections"))
+        #expect(versionCalls.withLock { $0 } == 0)
+    }
+
+    @Test func loopbackIsAcceptingAndAllocateAvailablePort() async throws {
+        let unused = try Support.freePort()
+        #expect(!Loopback.isAccepting(unused, timeoutMilliseconds: 50))
+        #expect(!Loopback.isAccepting(0, timeoutMilliseconds: 50))
+
+        let listener = try Listener()
+        #expect(Loopback.isAccepting(listener.port, timeoutMilliseconds: 100))
+
+        let allocated = await LiveCoreProcess(
+            core: scratch.url.appending(path: "missing"),
+            supervisor: Support.supervisor,
+            geoData: geo,
+            version: "v0",
+            home: home,
+            makeClient: { _, _ in MockMihomoClient() }
+        ).allocateAvailablePort(excluding: listener.port)
+        let port = try #require(allocated)
+        #expect(port > 0)
+        #expect(port != listener.port)
+        #expect(!Loopback.isTaken(port))
     }
 
     private func process(

@@ -14,6 +14,7 @@ import os
 public actor LiveCoreProcess: CoreProcess {
     /// Builds the controller client for a port and secret; the app passes `LiveMihomoClient`.
     public typealias MakeClient = @Sendable (_ port: UInt16, _ secret: String) -> any MihomoClient
+    typealias ControllerPortReadyCheck = @Sendable (_ port: UInt16) async -> Bool
 
     static let geoFiles = ["geoip.metadb", "GeoSite.dat", "GeoIP.dat"]
     static let supervisorRecord = "core-supervisor.pid"
@@ -32,6 +33,7 @@ public actor LiveCoreProcess: CoreProcess {
     private let home: URL
     private let readyTimeout: Duration
     private let makeClient: MakeClient
+    private let controllerPortReadyCheck: ControllerPortReadyCheck
     private var running: Running?
     /// Whether a start or stop is under way; later calls wait in `waiting`, first come first.
     private var busy = false
@@ -60,6 +62,23 @@ public actor LiveCoreProcess: CoreProcess {
         core: URL, supervisor: URL, geoData: URL, version: String, home: URL,
         readyTimeout: Duration = .seconds(10), makeClient: @escaping MakeClient
     ) {
+        self.init(
+            core: core,
+            supervisor: supervisor,
+            geoData: geoData,
+            version: version,
+            home: home,
+            readyTimeout: readyTimeout,
+            makeClient: makeClient,
+            controllerPortReadyCheck: { port in await Self.isAccepting(port) }
+        )
+    }
+
+    init(
+        core: URL, supervisor: URL, geoData: URL, version: String, home: URL,
+        readyTimeout: Duration = .seconds(10), makeClient: @escaping MakeClient,
+        controllerPortReadyCheck: @escaping ControllerPortReadyCheck
+    ) {
         self.core = core
         self.supervisor = supervisor
         self.geoData = geoData
@@ -67,6 +86,11 @@ public actor LiveCoreProcess: CoreProcess {
         self.home = home
         self.readyTimeout = readyTimeout
         self.makeClient = makeClient
+        self.controllerPortReadyCheck = controllerPortReadyCheck
+    }
+
+    public nonisolated func allocateAvailablePort(excluding port: UInt16) async -> UInt16? {
+        await Self.allocatePort(excluding: port)
     }
 
     public func start(configuration: String, ports: CorePorts) async throws(CoreProcessError) -> any MihomoClient {
@@ -185,7 +209,13 @@ public actor LiveCoreProcess: CoreProcess {
         }
 
         let client = makeClient(ports.controller, secret)
-        try await waitUntilReady(process, log, client: client, mixedPort: ports.mixed, core: corePath)
+        try await waitUntilReady(
+            process,
+            log,
+            client: client,
+            ports: ports,
+            core: corePath
+        )
         return client
     }
 
@@ -232,14 +262,15 @@ public actor LiveCoreProcess: CoreProcess {
     // MARK: - Readiness
 
     private func waitUntilReady(
-        _ process: Process, _ log: CoreLog, client: any MihomoClient, mixedPort: UInt16, core: String
+        _ process: Process, _ log: CoreLog, client: any MihomoClient, ports: CorePorts, core: String
     ) async throws(CoreProcessError) {
         let deadline = ContinuousClock.now + readyTimeout
         var problem = "the checks did not finish before the deadline"
         while true {
             if !process.isRunning { throw await exited(process, log) }
             let readiness = await Self.readiness(
-                client, version: version, mixedPort: mixedPort,
+                client, version: version, ports: ports,
+                controllerPortReadyCheck: controllerPortReadyCheck,
                 marker: home.appending(path: Self.forwardingMarker), until: deadline)
             if Task.isCancelled {
                 await stopRunning()
@@ -281,11 +312,16 @@ public actor LiveCoreProcess: CoreProcess {
     /// Runs the checks in order, each given only the time left before `deadline`, so a
     /// controller that never answers cannot hold a start past it.
     private static func readiness(
-        _ client: any MihomoClient, version: String, mixedPort: UInt16, marker: URL,
-        until deadline: ContinuousClock.Instant
+        _ client: any MihomoClient, version: String, ports: CorePorts,
+        controllerPortReadyCheck: @escaping ControllerPortReadyCheck,
+        marker: URL, until deadline: ContinuousClock.Instant
     ) async -> Readiness {
         await withTaskGroup(of: Readiness.self) { group in
             group.addTask {
+                guard await controllerPortReadyCheck(ports.controller) else {
+                    return .notReady(
+                        "the controller does not answer (port \(ports.controller) is not accepting connections)")
+                }
                 do {
                     let reported = try await client.version().version
                     guard reported == version else {
@@ -295,8 +331,8 @@ public actor LiveCoreProcess: CoreProcess {
                 } catch {
                     return .notReady("the controller does not answer: \(error)")
                 }
-                guard await handshakes(mixedPort, until: deadline) else {
-                    return .notReady("the mixed port \(mixedPort) does not complete a SOCKS5 handshake")
+                guard await handshakes(ports.mixed, until: deadline) else {
+                    return .notReady("the mixed port \(ports.mixed) does not complete a SOCKS5 handshake")
                 }
                 guard FileManager.default.fileExists(atPath: marker.path) else {
                     return .notReady("the core has not run its post-up command, so it does not forward traffic yet")
@@ -506,6 +542,12 @@ public actor LiveCoreProcess: CoreProcess {
     }
 
     @concurrent private static func isTaken(_ port: UInt16) async -> Bool { Loopback.isTaken(port) }
+
+    @concurrent private static func isAccepting(_ port: UInt16) async -> Bool { Loopback.isAccepting(port) }
+
+    @concurrent private static func allocatePort(excluding port: UInt16) async -> UInt16? {
+        Loopback.allocateAvailablePort(excluding: port)
+    }
 
     @concurrent private static func handshakes(_ port: UInt16, until deadline: ContinuousClock.Instant) async -> Bool {
         Loopback.handshakesSOCKS5(port, within: max(.milliseconds(1), min(.seconds(1), deadline - .now)))

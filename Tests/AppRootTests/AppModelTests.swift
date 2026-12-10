@@ -185,6 +185,16 @@ struct AppModelTests {
 
         #expect(process.startCalls.count == 2)
         #expect(process.startCalls[1].ports == CorePorts(mixed: 7899, controller: 9099))
+
+        // Clearing controller port reverts to Auto (0 -> nil) and allocates an ephemeral port.
+        model.settings.controllerPortText = ""
+        model.settings.applyPorts()
+
+        await waitUntil(model.core) { _ in process.startCalls.count == 3 }
+        #expect(preferences[.controllerPort] == 0)
+        #expect(process.startCalls[2].ports.mixed == 7899)
+        #expect(process.startCalls[2].ports.controller > 0)
+        #expect(process.startCalls[2].ports.controller != 7899)
     }
 
     @Test func restartCoreReloadsCore() async {
@@ -290,6 +300,13 @@ struct AppModelTests {
 
         #expect(process.startCalls.isEmpty)
         #expect(model.core.state == .failed(.invalidPort(0, use: .mixed)))
+
+        preferences[.mixedPort] = 7890
+        preferences[.controllerPort] = 70000
+        await model.reloadCore()
+
+        #expect(process.startCalls.isEmpty)
+        #expect(model.core.state == .failed(.invalidPort(0, use: .controller)))
     }
 
     @Test func stopCancelsCoreAndResetsStateToStopped() async {

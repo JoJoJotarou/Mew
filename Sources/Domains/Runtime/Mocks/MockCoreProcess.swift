@@ -18,12 +18,16 @@
         public typealias StartHandler =
             @Sendable (_ configuration: String, _ ports: CorePorts) async -> Result<any MihomoClient, CoreProcessError>
         public typealias StopHandler = @Sendable () async -> Void
+        public typealias AllocatePortHandler = @Sendable (_ excluding: UInt16) async -> UInt16?
 
         private struct State: Sendable {
             var startCalls: [StartCall] = []
             var stopCount = 0
+            var allocatedPorts: [UInt16] = []
+            var nextAutoPort: UInt16 = 9090
             var startHandler: StartHandler?
             var stopHandler: StopHandler?
+            var allocatePortHandler: AllocatePortHandler?
             var defaultClient: MockMihomoClient?
         }
 
@@ -32,12 +36,14 @@
         public init(
             defaultClient: MockMihomoClient? = nil,
             startHandler: StartHandler? = nil,
-            stopHandler: StopHandler? = nil
+            stopHandler: StopHandler? = nil,
+            allocatePortHandler: AllocatePortHandler? = nil
         ) {
             self.state = OSAllocatedUnfairLock(
                 initialState: State(
                     startHandler: startHandler,
                     stopHandler: stopHandler,
+                    allocatePortHandler: allocatePortHandler,
                     defaultClient: defaultClient
                 ))
         }
@@ -58,6 +64,15 @@
         public var stopHandler: StopHandler? {
             get { state.withLock { $0.stopHandler } }
             set { state.withLock { $0.stopHandler = newValue } }
+        }
+
+        public var allocatePortHandler: AllocatePortHandler? {
+            get { state.withLock { $0.allocatePortHandler } }
+            set { state.withLock { $0.allocatePortHandler = newValue } }
+        }
+
+        public var allocatedPorts: [UInt16] {
+            state.withLock { $0.allocatedPorts }
         }
 
         public func start(configuration: String, ports: CorePorts) async throws(CoreProcessError) -> any MihomoClient {
@@ -92,6 +107,26 @@
             }
             if let handler {
                 await handler()
+            }
+        }
+
+        public func allocateAvailablePort(excluding excludedPort: UInt16) async -> UInt16? {
+            let customHandler = state.withLock { $0.allocatePortHandler }
+            if let customHandler {
+                let port = await customHandler(excludedPort)
+                if let port {
+                    state.withLock { $0.allocatedPorts.append(port) }
+                }
+                return port
+            }
+            return state.withLock { state in
+                var candidate = state.nextAutoPort
+                if candidate == excludedPort || candidate == 0 {
+                    candidate = candidate == UInt16.max ? 9090 : candidate + 1
+                }
+                state.nextAutoPort = candidate == UInt16.max ? 9090 : candidate + 1
+                state.allocatedPorts.append(candidate)
+                return candidate
             }
         }
 

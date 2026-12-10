@@ -1054,6 +1054,113 @@ struct CoreControllerTests {
         #expect(reason.contains("tun.enable"))
         #expect(process.stopCount == 1)
     }
+
+    @Test func autoAllocatesControllerPortAndPreservesAcrossReload() async {
+        let allocatedCount = OSAllocatedUnfairLock(initialState: 0)
+        let process = MockCoreProcess(allocatePortHandler: { excluding in
+            let count = allocatedCount.withLock { current -> Int in
+                current += 1
+                return current
+            }
+            let candidate: UInt16 = count == 1 ? 51234 : 51235
+            return candidate == excluding ? candidate + 1 : candidate
+        })
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: nil))
+
+        #expect(allocatedCount.withLock { $0 } == 1)
+        #expect(process.startCalls.count == 1)
+        #expect(process.startCalls[0].ports == CorePorts(mixed: 7890, controller: 51234))
+        #expect(process.startCalls[0].configuration.contains("external-controller: 127.0.0.1:51234"))
+        #expect(controller.lastSettings == CoreSettings(mixedPort: 7890, controllerPort: nil))
+        guard case .running(let standbyInfo) = controller.state else {
+            Issue.record("expected .running, got \(controller.state)")
+            return
+        }
+        #expect(standbyInfo.ports == CorePorts(mixed: 7890, controller: 51234))
+
+        // Reloading while running with Auto preserves the resolved controller port without re-allocating.
+        let subYAML = Data("rules:\n  - MATCH,DIRECT\n".utf8)
+        await controller.apply(
+            profile: .subscription(id: "sub-1", name: "Sub", rawYAML: subYAML),
+            settings: CoreSettings(mixedPort: 7890, controllerPort: nil, tun: TUNSettings(enabled: true))
+        )
+
+        #expect(allocatedCount.withLock { $0 } == 1)
+        #expect(process.startCalls.count == 2)
+        #expect(process.startCalls[1].ports == CorePorts(mixed: 7890, controller: 51234))
+        guard case .running(let subInfo) = controller.state else {
+            Issue.record("expected .running after reload, got \(controller.state)")
+            return
+        }
+        #expect(subInfo.ports == CorePorts(mixed: 7890, controller: 51234))
+        #expect(subInfo.tunEnabled)
+    }
+
+    @Test func autoControllerPortAllocationFailureSurfacesLaunchFailed() async {
+        let process = MockCoreProcess(allocatePortHandler: { _ in nil })
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: nil))
+
+        #expect(process.startCalls.isEmpty)
+        #expect(controller.state == .failed(.process(.launchFailed("cannot allocate an available controller port"))))
+    }
+
+    @Test func autoControllerPortRetriesOnceOnTransientPortInUse() async {
+        let nextPort = OSAllocatedUnfairLock<UInt16>(initialState: 52000)
+        let process = MockCoreProcess(
+            startHandler: { _, ports in
+                if ports.controller == 52001 {
+                    return .failure(.portInUse(port: 52001, use: .controller))
+                }
+                return .success(
+                    MockMihomoClient(
+                        configs: CoreConfigs(
+                            mixedPort: Int(ports.mixed),
+                            mode: "rule",
+                            logLevel: "warning",
+                            allowLan: false,
+                            bindAddress: "127.0.0.1",
+                            tun: .init(enable: false)
+                        )))
+            },
+            allocatePortHandler: { _ in
+                nextPort.withLock { current -> UInt16 in
+                    current += 1
+                    return current
+                }
+            }
+        )
+        let controller = CoreController(process: process)
+
+        await controller.apply(profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: nil))
+
+        #expect(process.startCalls.count == 2)
+        #expect(process.startCalls[0].ports == CorePorts(mixed: 7890, controller: 52001))
+        #expect(process.startCalls[1].ports == CorePorts(mixed: 7890, controller: 52002))
+        guard case .running(let info) = controller.state else {
+            Issue.record("expected .running after retry, got \(controller.state)")
+            return
+        }
+        #expect(info.ports == CorePorts(mixed: 7890, controller: 52002))
+
+        // Exhausting the single retry surfaces the second .portInUse failure; explicit port never retries.
+        let alwaysInUseProcess = MockCoreProcess(
+            startHandler: { _, ports in .failure(.portInUse(port: ports.controller, use: .controller)) },
+            allocatePortHandler: { _ in 53000 }
+        )
+        let failingController = CoreController(process: alwaysInUseProcess)
+        await failingController.apply(profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: nil))
+        #expect(alwaysInUseProcess.startCalls.count == 2)
+        #expect(failingController.state == .failed(.process(.portInUse(port: 53000, use: .controller))))
+
+        let fixedController = CoreController(process: alwaysInUseProcess)
+        await fixedController.apply(profile: .standby, settings: CoreSettings(mixedPort: 7890, controllerPort: 9099))
+        #expect(alwaysInUseProcess.startCalls.count == 3)
+        #expect(fixedController.state == .failed(.process(.portInUse(port: 9099, use: .controller))))
+    }
 }
 
 private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {

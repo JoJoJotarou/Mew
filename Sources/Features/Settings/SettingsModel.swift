@@ -20,7 +20,7 @@ public final class SettingsModel {
     @ObservationIgnored private let nowProvider: @Sendable () -> Date
     @ObservationIgnored private let coreStateProvider: @MainActor () -> CoreState
     @ObservationIgnored private let geoUpdatedAtProvider: @MainActor () -> Date?
-    @ObservationIgnored private let onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16) -> Void)?
+    @ObservationIgnored private let onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16?) -> Void)?
     @ObservationIgnored private let onRestartCore: (@MainActor () -> Void)?
     @ObservationIgnored private let onOpenLogsFolder: (@MainActor () -> Void)?
     @ObservationIgnored private let onUpdateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)?
@@ -70,18 +70,18 @@ public final class SettingsModel {
             if let draft = controllerPortDraft, draft.baseSaved == saved {
                 return draft.text
             }
-            return String(saved)
+            return Self.formatControllerPort(saved)
         }
         set {
             let saved = preferences[.controllerPort]
-            controllerPortDraft = newValue == String(saved) ? nil : (newValue, saved)
+            controllerPortDraft = newValue == Self.formatControllerPort(saved) ? nil : (newValue, saved)
             portValidationError = nil
         }
     }
 
     public var hasUnsavedPortChanges: Bool {
         mixedPortText != String(preferences[.mixedPort])
-            || controllerPortText != String(preferences[.controllerPort])
+            || controllerPortText != Self.formatControllerPort(preferences[.controllerPort])
     }
 
     public var coreState: CoreState {
@@ -97,7 +97,7 @@ public final class SettingsModel {
         languageIdentifier: String = Bundle.main.preferredLocalizations.first ?? "en",
         coreState: @escaping @MainActor () -> CoreState = { .stopped },
         geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
-        onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16) -> Void)? = nil,
+        onApplyPorts: (@MainActor (_ mixed: UInt16, _ controller: UInt16?) -> Void)? = nil,
         onRestartCore: (@MainActor () -> Void)? = nil,
         onOpenLogsFolder: (@MainActor () -> Void)? = nil,
         onUpdateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)? = nil,
@@ -137,7 +137,7 @@ public final class SettingsModel {
             mixedPortDraft = nil
             controllerPortDraft = nil
             preferences[.mixedPort] = Int(ports.mixed)
-            preferences[.controllerPort] = Int(ports.controller)
+            preferences[.controllerPort] = ports.controller.map(Int.init) ?? 0
             onApplyPorts?(ports.mixed, ports.controller)
         } catch {
             portValidationError = error
@@ -200,5 +200,9 @@ public final class SettingsModel {
                 AccessibilityNotification.Announcement(message).post()
             }
         }
+    }
+
+    private static func formatControllerPort(_ saved: Int) -> String {
+        saved == 0 ? "" : String(saved)
     }
 }

@@ -331,7 +331,8 @@ public final class AppModel {
 
     private func applyCore(tun: TUNSettings?) async {
         let mixedPort = UInt16(exactly: services.platform.preferences[.mixedPort]) ?? 0
-        let controllerPort = UInt16(exactly: services.platform.preferences[.controllerPort]) ?? 0
+        let rawControllerPort = services.platform.preferences[.controllerPort]
+        let controllerPort: UInt16? = rawControllerPort == 0 ? nil : (UInt16(exactly: rawControllerPort) ?? 0)
         let coreSettings = CoreSettings(
             mixedPort: mixedPort,
             controllerPort: controllerPort,
