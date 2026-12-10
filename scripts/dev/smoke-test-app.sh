@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Smoke-tests a built .app (default: the debug build): signature, Info.plist,
-# package resource bundles, compiled assets, the bundled mihomo core, its supervisor,
-# and the privileged network helper and LaunchDaemon plist, then launches the app
-# and checks it stays alive through startup.
+# package resource bundles, top-level .lproj localizations, compiled assets, the bundled
+# mihomo core, its supervisor, and the privileged network helper and LaunchDaemon plist,
+# then launches the app and checks it stays alive through startup.
 # A missing resource bundle crashes the first render through Bundle.module.
 
 source "$(dirname "$0")/../common.sh"
@@ -25,6 +25,19 @@ done
 for asset in Assets.car AppIcon.icns; do
     [[ -f "$app/Contents/Resources/$asset" ]] || die "$app has no $asset"
 done
+# macOS per-app Language & Region settings look for top-level <locale>.lproj folders.
+declared_locales=$(plutil -extract CFBundleLocalizations json -o - "$app/Contents/Info.plist" 2>/dev/null || true)
+[[ -n $declared_locales ]] || die "$app/Contents/Info.plist has no CFBundleLocalizations array"
+locale_count=0
+while IFS= read -r locale; do
+    [[ -n $locale ]] || continue
+    locale_count=$((locale_count + 1))
+    [[ -d "$app/Contents/Resources/$locale.lproj" ]] ||
+        die "$app has no Contents/Resources/$locale.lproj; check App/Application/InfoPlist.xcstrings"
+    [[ -f "$app/Contents/Resources/$locale.lproj/InfoPlist.strings" ]] ||
+        die "$app has no Contents/Resources/$locale.lproj/InfoPlist.strings; check App/Application/InfoPlist.xcstrings"
+done < <(jq -r '.[]' <<<"$declared_locales")
+[[ $locale_count -gt 0 ]] || die "$app/Contents/Info.plist lists no CFBundleLocalizations"
 
 # The bundled core: present, validly signed on its own, and the pinned version.
 core="$app/Contents/Helpers/mihomo"

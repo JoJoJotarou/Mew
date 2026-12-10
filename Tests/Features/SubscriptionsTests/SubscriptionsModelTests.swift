@@ -98,7 +98,8 @@ struct SubscriptionsModelTests {
             SubscriptionsText.reason(
                 .unreachable(code: -1009, problem: "The Internet connection appears to be offline."))
                 == "The Internet connection appears to be offline.")
-        #expect(SubscriptionsText.reason(.tooLarge(limit: 20_000_000)).contains("20 MB"))
+        #expect(SubscriptionsText.reason(.tooLarge(limit: 20_000_000)).contains("19 MB"))
+        #expect(SubscriptionsText.reason(.tooLarge(limit: 20 * 1_024 * 1_024)).contains("20 MB"))
     }
 
     @Test func validateURLChecksSchemeAndHost() {

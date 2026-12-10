@@ -20,7 +20,7 @@ struct UsageRing: View {
                 Circle()
                     .trim(from: 0, to: min(max(fractionUsed, 0), 1))
                     .stroke(
-                        alert?.color ?? Color.secondary,
+                        alert?.color ?? Color.accentColor,
                         style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .butt)
                     )
                     .rotationEffect(.degrees(-90))

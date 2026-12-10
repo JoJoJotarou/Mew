@@ -19,14 +19,26 @@ private final class FakeDaemonManager: DaemonServiceManaging {
     private struct State: Sendable {
         var status: HelperRegistrationStatus
         var registerError: (any Error)?
+        var unregisterError: (any Error)?
         var registerCalls = 0
+        var unregisterCalls = 0
         var openLoginItemsCalls = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
 
-    init(status: HelperRegistrationStatus, registerError: (any Error)? = nil) {
-        self.state = OSAllocatedUnfairLock(initialState: State(status: status, registerError: registerError))
+    init(
+        status: HelperRegistrationStatus,
+        registerError: (any Error)? = nil,
+        unregisterError: (any Error)? = nil
+    ) {
+        self.state = OSAllocatedUnfairLock(
+            initialState: State(
+                status: status,
+                registerError: registerError,
+                unregisterError: unregisterError
+            )
+        )
     }
 
     var status: HelperRegistrationStatus {
@@ -36,6 +48,10 @@ private final class FakeDaemonManager: DaemonServiceManaging {
 
     var registerCalls: Int {
         state.withLock { $0.registerCalls }
+    }
+
+    var unregisterCalls: Int {
+        state.withLock { $0.unregisterCalls }
     }
 
     var openLoginItemsCalls: Int {
@@ -51,6 +67,17 @@ private final class FakeDaemonManager: DaemonServiceManaging {
             throw errorToThrow
         }
         state.withLock { $0.status = .enabled }
+    }
+
+    func unregister() async throws {
+        let errorToThrow = state.withLock { current -> (any Error)? in
+            current.unregisterCalls += 1
+            return current.unregisterError
+        }
+        if let errorToThrow {
+            throw errorToThrow
+        }
+        state.withLock { $0.status = .notRegistered }
     }
 
     func openSystemSettingsLoginItems() {
