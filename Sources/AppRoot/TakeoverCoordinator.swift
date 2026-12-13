@@ -22,6 +22,7 @@ public final class TakeoverCoordinator {
     public private(set) var isTUNBusy = false
     public private(set) var notice: TakeoverNotice?
     public private(set) var activeSystemProxyPort: UInt16?
+    public private(set) var externalSystemProxyDisableCount: UInt64 = 0
 
     /// Whether Mew is actively taking over system traffic via System Proxy or TUN Mode.
     public var isTakingOverTraffic: Bool {
@@ -664,6 +665,7 @@ public final class TakeoverCoordinator {
             self.isSystemProxyActive = false
             self.activeSystemProxyPort = nil
             self.preferences[.systemProxyEnabled] = false
+            self.externalSystemProxyDisableCount &+= 1
             do throws(HelperClientError) {
                 try await self.helperClient.restoreSystemProxy()
                 self.systemProxyMutatedInSession = false

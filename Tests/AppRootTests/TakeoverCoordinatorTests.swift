@@ -96,6 +96,9 @@ struct TakeoverCoordinatorTests {
         #expect(!model.takeover.isSystemProxyActive)
         #expect(!preferences[.systemProxyEnabled])
         #expect(helper.restoreSystemProxyCount == 1)
+        #expect(model.takeover.externalSystemProxyDisableCount == 1)
+        #expect(model.takeover.notice == nil)
+        #expect(model.menuBar.takeoverNotice == nil)
 
         await model.stop()
     }
@@ -130,6 +133,8 @@ struct TakeoverCoordinatorTests {
         #expect(!model.takeover.isSystemProxyActive)
         #expect(!preferences[.systemProxyEnabled])
         #expect(helper.restoreSystemProxyCount == 1)
+        #expect(model.takeover.externalSystemProxyDisableCount == 1)
+        #expect(model.takeover.notice == nil)
 
         await model.stop()
     }
@@ -1084,6 +1089,8 @@ struct TakeoverCoordinatorTests {
         #expect(model.takeover.isSystemProxyActive)
         #expect(preferences[.systemProxyEnabled])
         #expect(helper.restoreSystemProxyCount == 0)
+        #expect(model.takeover.externalSystemProxyDisableCount == 0)
+        #expect(model.takeover.notice == nil)
 
         // 2. Stale mismatched snapshot queued on stream while live currentSnapshot() already matches Mew must NOT auto-off.
         monitor.emit(staleMismatch)
@@ -1094,6 +1101,8 @@ struct TakeoverCoordinatorTests {
         #expect(model.takeover.isSystemProxyActive)
         #expect(preferences[.systemProxyEnabled])
         #expect(helper.restoreSystemProxyCount == 0)
+        #expect(model.takeover.externalSystemProxyDisableCount == 0)
+        #expect(model.takeover.notice == nil)
 
         // 3. Confirmed non-nil mismatch (both stream and currentSnapshot() disagree with Mew) DOES auto-off.
         monitor.emit(staleMismatch)
@@ -1103,6 +1112,8 @@ struct TakeoverCoordinatorTests {
         #expect(!model.takeover.isSystemProxyActive)
         #expect(!preferences[.systemProxyEnabled])
         #expect(helper.restoreSystemProxyCount == 1)
+        #expect(model.takeover.externalSystemProxyDisableCount == 1)
+        #expect(model.takeover.notice == nil)
 
         await model.stop()
     }

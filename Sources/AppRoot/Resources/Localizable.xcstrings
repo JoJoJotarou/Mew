@@ -216,6 +216,26 @@
           }
         }
       }
+    },
+    "System Proxy turned off" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统代理已关闭"
+          }
+        }
+      }
+    },
+    "System Proxy was turned off after an external change." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统代理被外部修改，已自动关闭。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -13,6 +13,7 @@ private final class NotificationHarness {
     var coreState: CoreState = .stopped
     var hasSubscriptionLoadError = false
     var activeSubscription: Subscription?
+    var externalSystemProxyDisableCount: UInt64 = 0
     var isPanelOpen = false
 }
 
@@ -32,6 +33,7 @@ struct AppNotificationCoordinatorTests {
             coreState: { harness.coreState },
             hasSubscriptionLoadError: { harness.hasSubscriptionLoadError },
             activeSubscription: { harness.activeSubscription },
+            externalSystemProxyDisableCount: { harness.externalSystemProxyDisableCount },
             isPanelOpen: { harness.isPanelOpen }
         )
     }
@@ -449,6 +451,107 @@ struct AppNotificationCoordinatorTests {
         #expect(notifications.posted[0].id == "issue.core.portInUse.7890")
 
         await model.stop()
+    }
+
+    @Test func externalSystemProxyDisablePostsOncePerEventRegardlessOfPanelState() async {
+        let harness = NotificationHarness()
+        let notifications = MockNotificationService()
+        let coordinator = makeCoordinator(harness: harness, notifications: notifications)
+
+        coordinator.start()
+        await coordinator.settleForTesting()
+        #expect(notifications.posted.isEmpty)
+
+        // First external disable while panel is closed posts once.
+        harness.externalSystemProxyDisableCount += 1
+        await coordinator.settleForTesting()
+        #expect(notifications.posted.count == 1)
+        #expect(notifications.posted[0].id == "takeover.systemProxy.disabledExternally")
+        #expect(!notifications.posted[0].title.isEmpty)
+        #expect(!notifications.posted[0].body.isEmpty)
+
+        // Unrelated panel toggles without a new external disable do not re-post.
+        harness.isPanelOpen = true
+        await coordinator.settleForTesting()
+        harness.isPanelOpen = false
+        await coordinator.settleForTesting()
+        #expect(notifications.posted.count == 1)
+
+        // External disable while panel is open still posts because there is no inline panel notice.
+        harness.isPanelOpen = true
+        await coordinator.settleForTesting()
+        harness.externalSystemProxyDisableCount += 1
+        await coordinator.settleForTesting()
+        #expect(notifications.posted.count == 2)
+        #expect(notifications.posted[1].id == "takeover.systemProxy.disabledExternally")
+
+        coordinator.stop()
+    }
+
+    @Test func externalSystemProxyDisableBaselineAtStartDoesNotReplayHistoricalEvents() async {
+        let harness = NotificationHarness()
+        harness.externalSystemProxyDisableCount = 3
+        let notifications = MockNotificationService()
+        let coordinator = makeCoordinator(harness: harness, notifications: notifications)
+
+        coordinator.start()
+        await coordinator.settleForTesting()
+        #expect(notifications.posted.isEmpty)
+
+        harness.externalSystemProxyDisableCount = 4
+        await coordinator.settleForTesting()
+        #expect(notifications.posted.count == 1)
+        #expect(notifications.posted[0].id == "takeover.systemProxy.disabledExternally")
+
+        coordinator.stop()
+    }
+
+    @Test func appModelIntegrationNotifiesWhenSystemProxyDisabledExternally() async {
+        let preferences = MockPreferencesStore()
+        let monitor = MockSystemProxyMonitor()
+        let helper = MockHelperClient(status: .enabled)
+        let notifications = MockNotificationService()
+        let model = AppModel(
+            services: .mock(
+                platform: .mock(preferences: preferences, notifications: notifications),
+                helperClient: helper,
+                systemProxyMonitor: monitor
+            )
+        )
+
+        model.start()
+        while !isRunning(model.core.state) {
+            await Task.yield()
+        }
+
+        await model.takeover.setSystemProxyEnabled(true)
+        #expect(model.takeover.isSystemProxyActive)
+        #expect(notifications.posted.isEmpty)
+
+        // Simulate another app (e.g. Clash Verge) clearing macOS global system proxy.
+        monitor.emit(SystemProxySnapshot())
+        await waitUntil(notifications) { $0.count == 1 }
+        #expect(!model.takeover.isSystemProxyActive)
+        #expect(model.takeover.notice == nil)
+        #expect(model.takeover.externalSystemProxyDisableCount == 1)
+        #expect(notifications.posted[0].id == "takeover.systemProxy.disabledExternally")
+
+        // Re-enabling and getting externally cleared a second time notifies again.
+        await model.takeover.setSystemProxyEnabled(true)
+        await model.notifications.settleForTesting()
+
+        monitor.emit(SystemProxySnapshot())
+        await waitUntil(notifications) { $0.count == 2 }
+        #expect(model.takeover.notice == nil)
+        #expect(model.takeover.externalSystemProxyDisableCount == 2)
+        #expect(notifications.posted[1].id == "takeover.systemProxy.disabledExternally")
+
+        await model.stop()
+    }
+
+    private func isRunning(_ state: CoreState) -> Bool {
+        if case .running = state { return true }
+        return false
     }
 
     private func waitUntil(

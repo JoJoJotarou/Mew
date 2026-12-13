@@ -224,6 +224,9 @@ public final class AppModel {
                 guard !activeID.isEmpty else { return nil }
                 return list.first { $0.id == activeID }
             },
+            externalSystemProxyDisableCount: { [weak takeover] in
+                takeover?.externalSystemProxyDisableCount ?? 0
+            },
             isPanelOpen: { [weak menuBar] in menuBar?.isPanelOpen ?? false }
         )
         let menuBarModel = self.menuBar

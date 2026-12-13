@@ -25,12 +25,14 @@ public final class AppNotificationCoordinator {
     private let coreState: @MainActor () -> CoreState
     private let hasSubscriptionLoadError: @MainActor () -> Bool
     private let activeSubscription: @MainActor () -> Subscription?
+    private let externalSystemProxyDisableCount: @MainActor () -> UInt64
     private let isPanelOpen: @MainActor () -> Bool
 
     private var isRunning = false
     private var observationGeneration: UInt64 = 0
     private var drainGeneration: UInt64 = 0
     private var handledBlockingIssueIDs: Set<String> = []
+    private var lastObservedExternalSystemProxyDisableCount: UInt64?
     private var sessionAttemptedExpiryTokens: Set<String> = []
     private var pendingPosts: [PendingPost] = []
     private var drainTask: Task<Void, Never>?
@@ -43,6 +45,7 @@ public final class AppNotificationCoordinator {
         coreState: @escaping @MainActor () -> CoreState,
         hasSubscriptionLoadError: @escaping @MainActor () -> Bool,
         activeSubscription: @escaping @MainActor () -> Subscription?,
+        externalSystemProxyDisableCount: @escaping @MainActor () -> UInt64 = { 0 },
         isPanelOpen: @escaping @MainActor () -> Bool
     ) {
         self.notifications = notifications
@@ -51,6 +54,7 @@ public final class AppNotificationCoordinator {
         self.coreState = coreState
         self.hasSubscriptionLoadError = hasSubscriptionLoadError
         self.activeSubscription = activeSubscription
+        self.externalSystemProxyDisableCount = externalSystemProxyDisableCount
         self.isPanelOpen = isPanelOpen
     }
 
@@ -70,6 +74,7 @@ public final class AppNotificationCoordinator {
         drainTask?.cancel()
         drainTask = nil
         handledBlockingIssueIDs.removeAll()
+        lastObservedExternalSystemProxyDisableCount = nil
         sessionAttemptedExpiryTokens.removeAll()
         pendingObservations.withLock { $0 = 0 }
     }
@@ -92,6 +97,7 @@ public final class AppNotificationCoordinator {
         let currentCoreState = coreState()
         let subscriptionLoadFailed = hasSubscriptionLoadError()
         let activeSub = activeSubscription()
+        let currentExternalDisableCount = externalSystemProxyDisableCount()
         let panelOpen = isPanelOpen()
 
         evaluateBlockingIssues(
@@ -99,6 +105,7 @@ public final class AppNotificationCoordinator {
             subscriptionLoadFailed: subscriptionLoadFailed,
             panelOpen: panelOpen
         )
+        evaluateExternalSystemProxyDisable(currentExternalDisableCount)
         evaluateSubscriptionExpiry(activeSub)
     }
 
@@ -148,6 +155,28 @@ public final class AppNotificationCoordinator {
             guard !panelOpen else { continue }
             enqueue(PendingPost(notification: notification, expiryToken: nil))
         }
+    }
+
+    private func evaluateExternalSystemProxyDisable(_ count: UInt64) {
+        guard let previous = lastObservedExternalSystemProxyDisableCount else {
+            lastObservedExternalSystemProxyDisableCount = count
+            return
+        }
+        guard count != previous else { return }
+        lastObservedExternalSystemProxyDisableCount = count
+        enqueue(
+            PendingPost(
+                notification: AppNotification(
+                    id: "takeover.systemProxy.disabledExternally",
+                    title: String(localized: "System Proxy turned off", bundle: .module),
+                    body: String(
+                        localized: "System Proxy was turned off after an external change.",
+                        bundle: .module
+                    )
+                ),
+                expiryToken: nil
+            )
+        )
     }
 
     private func evaluateSubscriptionExpiry(_ subscription: Subscription?) {
