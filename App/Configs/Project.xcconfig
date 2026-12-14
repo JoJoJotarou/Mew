@@ -3,6 +3,7 @@
 // Package.swift at the repository root instead.
 
 #include "Identity.xcconfig"
+#include? "Local.xcconfig"
 
 SDKROOT = macosx
 // Keep in step with platforms in Package.swift at the repository root.

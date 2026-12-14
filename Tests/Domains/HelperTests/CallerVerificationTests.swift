@@ -1,6 +1,7 @@
 import Foundation
 import Helper
 import Testing
+import os
 
 struct CallerVerificationTests {
     private let sampleCDHash = Data(repeating: 0xAB, count: 20)
@@ -215,15 +216,24 @@ struct CallerVerificationTests {
         let cdhash1 = try #require(info1.cdhash)
         #expect(!cdhash1.isEmpty)
 
+        let inspectCount = OSAllocatedUnfairLock(initialState: 0)
         let verifier = AuditTokenCallerVerifier.forHelperExecutable(
             at: helperExec,
+            hostBundleInspector: { url in
+                inspectCount.withLock { $0 += 1 }
+                return AuditTokenCallerVerifier.inspectHostAppBundle(at: url)
+            },
             consoleUIDProvider: { 501 }
         )
         #expect(verifier.hostAppBundlePath == appURL.resolvingSymlinksInPath().path)
+        #expect(inspectCount.withLock { $0 } == 1)
+        // Unchanged bundle hits stat-fingerprint cache without re-running SecStaticCodeCheckValidity.
         #expect(verifier.resolveExpectedCaller(consoleUID: 501).expectedCDHash == cdhash1)
+        #expect(verifier.resolveExpectedCaller(consoleUID: 501).expectedCDHash == cdhash1)
+        #expect(inspectCount.withLock { $0 } == 1)
 
         // Simulate a Sparkle in-place update modifying a resource and re-signing the app bundle:
-        // per-connection revalidation picks up the new CDHash without restarting the helper.
+        // stat-fingerprint invalidates and picks up the new CDHash without restarting the helper.
         let resourcesDir = appURL.appendingPathComponent("Contents/Resources", isDirectory: true)
         try FileManager.default.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
         try Data("v2".utf8).write(to: resourcesDir.appendingPathComponent("v2.txt"))
@@ -232,5 +242,30 @@ struct CallerVerificationTests {
         let cdhash2 = try #require(info2.cdhash)
         #expect(cdhash2 != cdhash1)
         #expect(verifier.resolveExpectedCaller(consoleUID: 501).expectedCDHash == cdhash2)
+        #expect(inspectCount.withLock { $0 } == 2)
+        // Subsequent connections hit the updated cache.
+        #expect(verifier.resolveExpectedCaller(consoleUID: 501).expectedCDHash == cdhash2)
+        #expect(inspectCount.withLock { $0 } == 2)
+
+        // Team-signed bundles never re-inspect the host app bundle on disk per connection.
+        let teamInspectCount = OSAllocatedUnfairLock(initialState: 0)
+        let teamVerifier = AuditTokenCallerVerifier.forHelperExecutable(
+            at: helperExec,
+            hostBundleInspector: { url in
+                teamInspectCount.withLock { $0 += 1 }
+                return HostBundleSigningInfo(
+                    bundlePath: url.path,
+                    bundleIdentifier: HelperIdentity.appBundleIdentifier,
+                    teamIdentifier: "TEAM123456",
+                    cdhash: cdhash2,
+                    isValidSignature: true
+                )
+            },
+            consoleUIDProvider: { 501 }
+        )
+        #expect(teamInspectCount.withLock { $0 } == 1)
+        #expect(teamVerifier.resolveExpectedCaller(consoleUID: 501).teamIdentifier == "TEAM123456")
+        #expect(teamVerifier.resolveExpectedCaller(consoleUID: 501).teamIdentifier == "TEAM123456")
+        #expect(teamInspectCount.withLock { $0 } == 1)
     }
 }

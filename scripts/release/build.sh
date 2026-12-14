@@ -118,6 +118,11 @@ codesign "${runtime_sign_args[@]}" --identifier "$BUNDLE_ID.core-supervisor" \
 # 2. Privileged helper executable (always hardened runtime, matching NetworkHelper.xcconfig)
 network_helper="$APP/Contents/Helpers/network-helper"
 [[ -x $network_helper ]] || die "missing executable $network_helper"
+rpaths=$(otool -l "$network_helper" | awk '/cmd LC_RPATH/ { seen = 1; next } seen && /path / { sub(/^[[:space:]]*path /, ""); sub(/ \(offset .*\)$/, ""); if ($0 ~ /\/PackageFrameworks$/) print; seen = 0 }')
+while IFS= read -r rpath; do
+    [[ -n $rpath ]] || continue
+    install_name_tool -delete_rpath "$rpath" "$network_helper"
+done <<<"$rpaths"
 codesign "${runtime_sign_args[@]}" --identifier "$BUNDLE_ID.network-helper" \
     --entitlements App/Configs/Mihomo.entitlements "$network_helper"
 
@@ -153,8 +158,12 @@ done
 shopt -u nullglob
 
 # 4. Outer .app bundle last (NEVER --deep: signing with --deep corrupts per-binary entitlements)
-# An app without entitlements gets an empty file, and codesign crashes on one.
-if [[ -s $entitlements ]]; then
+# Ad-hoc releases match mBar's SMAppService signing (Hardened Runtime + disable-library-validation
+# so Sparkle loads without a Team ID); Developer ID releases never ship App-AdHoc.entitlements.
+if [[ $identity == "-" ]]; then
+    codesign --force --sign - --options runtime \
+        --entitlements App/Configs/App-AdHoc.entitlements "$APP"
+elif [[ -s $entitlements ]]; then
     codesign "${sign_args[@]}" --entitlements "$entitlements" "$APP"
 else
     codesign "${sign_args[@]}" "$APP"

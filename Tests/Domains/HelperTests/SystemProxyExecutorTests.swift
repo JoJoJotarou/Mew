@@ -52,7 +52,9 @@ final class SystemProxyExecutorTests {
             https: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
             socks: ProtocolProxySetting(enabled: true, host: "127.0.0.1", port: 7890),
             bypassDomains: ["localhost", "127.0.0.1", "*.local"],
-            excludeSimpleHostnames: true
+            excludeSimpleHostnames: true,
+            autoConfigEnabled: false,
+            autoDiscoveryEnabled: false
         )
         #expect(backend.state(for: "wifi") == expectedApplied)
         #expect(backend.state(for: "eth") == expectedApplied)
@@ -85,6 +87,7 @@ final class SystemProxyExecutorTests {
             kSCPropNetProxiesExcludeSimpleHostnames as String: 0,
             kSCPropNetProxiesProxyAutoConfigEnable as String: 1,
             kSCPropNetProxiesProxyAutoConfigURLString as String: "https://corp.internal/proxy.pac",
+            kSCPropNetProxiesProxyAutoDiscoveryEnable as String: 1,
             kSCPropNetProxiesFTPEnable as String: 1,
             kSCPropNetProxiesFTPProxy as String: "ftp.corp.internal",
             kSCPropNetProxiesFTPPort as String: 2121,
@@ -99,9 +102,11 @@ final class SystemProxyExecutorTests {
         )
         #expect(applyResponse == .ok(HelperAck()))
 
-        // Unrelated keys remain intact while Mew is active.
+        // PAC and AutoDiscovery are disabled during takeover so traffic is not bypassed,
+        // while PAC URL and unrelated FTP keys remain intact.
         let activeRaw = try #require(backend.rawProxies(for: "wifi"))
-        #expect(activeRaw[kSCPropNetProxiesProxyAutoConfigEnable as String] as? Int == 1)
+        #expect(activeRaw[kSCPropNetProxiesProxyAutoConfigEnable as String] as? Int == 0)
+        #expect(activeRaw[kSCPropNetProxiesProxyAutoDiscoveryEnable as String] as? Int == 0)
         #expect(
             activeRaw[kSCPropNetProxiesProxyAutoConfigURLString as String] as? String
                 == "https://corp.internal/proxy.pac"
@@ -119,10 +124,13 @@ final class SystemProxyExecutorTests {
         #expect(restoredState.socks == .disabled)
         #expect(restoredState.bypassDomains == ["*.corp.internal", "10.0.0.0/8"])
         #expect(restoredState.excludeSimpleHostnames == false)
+        #expect(restoredState.autoConfigEnabled == true)
+        #expect(restoredState.autoDiscoveryEnabled == true)
 
-        // Unrelated keys remain intact after restore.
+        // PAC/AutoDiscovery are restored to original enabled state and unrelated keys remain intact.
         let restoredRaw = try #require(backend.rawProxies(for: "wifi"))
         #expect(restoredRaw[kSCPropNetProxiesProxyAutoConfigEnable as String] as? Int == 1)
+        #expect(restoredRaw[kSCPropNetProxiesProxyAutoDiscoveryEnable as String] as? Int == 1)
         #expect(
             restoredRaw[kSCPropNetProxiesProxyAutoConfigURLString as String] as? String
                 == "https://corp.internal/proxy.pac"
@@ -509,13 +517,17 @@ final class SystemProxyExecutorTests {
         #expect(decoded.socks == ProtocolProxySetting(enabled: true, host: "::1", port: 1080))
         #expect(decoded.bypassDomains == ["localhost", "*.local"])
         #expect(decoded.excludeSimpleHostnames == true)
+        #expect(decoded.autoConfigEnabled == true)
+        #expect(decoded.autoDiscoveryEnabled == true)
 
         let clearedState = ServiceProxyState(
             http: .disabled,
             https: .disabled,
             socks: .disabled,
             bypassDomains: nil,
-            excludeSimpleHostnames: nil
+            excludeSimpleHostnames: nil,
+            autoConfigEnabled: false,
+            autoDiscoveryEnabled: nil
         )
         let merged = LiveSCPreferencesBackend.mergeServiceProxyState(clearedState, into: raw)
 
@@ -526,14 +538,14 @@ final class SystemProxyExecutorTests {
         #expect(merged[kSCPropNetProxiesSOCKSEnable as String] as? Int == 0)
         #expect(merged[kSCPropNetProxiesExceptionsList as String] == nil)
         #expect(merged[kSCPropNetProxiesExcludeSimpleHostnames as String] == nil)
+        #expect(merged[kSCPropNetProxiesProxyAutoConfigEnable as String] as? Int == 0)
+        #expect(merged[kSCPropNetProxiesProxyAutoDiscoveryEnable as String] == nil)
 
-        // Unrelated PAC, auto-discovery, and FTP keys are preserved untouched.
-        #expect(merged[kSCPropNetProxiesProxyAutoConfigEnable as String] as? Int == 1)
+        // Unrelated PAC URL and FTP keys are preserved untouched.
         #expect(
             merged[kSCPropNetProxiesProxyAutoConfigURLString as String] as? String
                 == "https://example.com/auto.pac"
         )
-        #expect(merged[kSCPropNetProxiesProxyAutoDiscoveryEnable as String] as? Int == 1)
         #expect(merged[kSCPropNetProxiesFTPEnable as String] as? Int == 1)
         #expect(merged[kSCPropNetProxiesFTPProxy as String] as? String == "ftp.example.com")
         #expect(merged[kSCPropNetProxiesFTPPort as String] as? Int == 21)
@@ -724,6 +736,114 @@ final class SystemProxyExecutorTests {
         #expect(throws: SystemProxyJournalError.symlinkDetected(symlinkParent.path)) {
             try symlinkStore.remove()
         }
+    }
+
+    @Test func pacAndAutoDiscoveryDisabledOnTakeoverPreserveThirdPartyEditsAndDecodeLegacyJournals() async throws {
+        let store = SystemProxyJournalStore(journalURL: journalURL)
+        let original = ServiceProxyState(
+            http: .disabled,
+            https: .disabled,
+            socks: .disabled,
+            bypassDomains: nil,
+            excludeSimpleHostnames: nil,
+            autoConfigEnabled: true,
+            autoDiscoveryEnabled: true
+        )
+        let backend = MockSystemProxyBackend(services: [
+            MockService(
+                id: "wifi",
+                name: "Wi-Fi",
+                enabled: true,
+                rawProxies: LiveSCPreferencesBackend.mergeServiceProxyState(original, into: [:])
+            )
+        ])
+        let executor = SystemProxyExecutor(backend: backend, journalStore: store)
+
+        #expect(
+            await executor.setSystemProxy(
+                SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 7890, bypassDomains: ["localhost"])
+            ) == .ok(HelperAck())
+        )
+        let active = try #require(backend.state(for: "wifi"))
+        #expect(active.autoConfigEnabled == false)
+        #expect(active.autoDiscoveryEnabled == false)
+
+        // Third-party tool re-enables PAC while Mew is active; AutoDiscovery stays disabled by Mew.
+        var edited = active
+        edited.autoConfigEnabled = true
+        backend.mutateState(for: "wifi", to: edited)
+
+        #expect(await executor.restoreSystemProxy() == .ok(HelperAck()))
+        let restored = try #require(backend.state(for: "wifi"))
+        // Both end up true (PAC preserved from third-party edit, AutoDiscovery restored from original).
+        #expect(restored.autoConfigEnabled == true)
+        #expect(restored.autoDiscoveryEnabled == true)
+
+        // Also test original=nil -> Mew sets false -> third-party sets true -> restore preserves true,
+        // while unchanged AutoDiscovery (false) restores back to nil.
+        let backend2 = MockSystemProxyBackend(services: [
+            MockService(id: "eth", name: "Ethernet", enabled: true, rawProxies: [:])
+        ])
+        let executor2 = SystemProxyExecutor(backend: backend2, journalStore: store)
+        #expect(
+            await executor2.setSystemProxy(
+                SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 7890, bypassDomains: ["localhost"])
+            ) == .ok(HelperAck())
+        )
+        var edited2 = try #require(backend2.state(for: "eth"))
+        edited2.autoConfigEnabled = true
+        backend2.mutateState(for: "eth", to: edited2)
+
+        #expect(await executor2.restoreSystemProxy() == .ok(HelperAck()))
+        let restored2 = try #require(backend2.state(for: "eth"))
+        #expect(restored2.autoConfigEnabled == true)
+        #expect(restored2.autoDiscoveryEnabled == nil)
+
+        // Legacy journal JSON without `autoConfigEnabled` / `autoDiscoveryEnabled` decodes cleanly with nil defaults.
+        let legacyJSON = """
+            {
+              "version": 1,
+              "entries": [
+                {
+                  "serviceID": "wifi",
+                  "original": {
+                    "http": { "enabled": false },
+                    "https": { "enabled": false },
+                    "socks": { "enabled": false }
+                  },
+                  "applied": {
+                    "http": { "enabled": true, "host": "127.0.0.1", "port": 7890 },
+                    "https": { "enabled": true, "host": "127.0.0.1", "port": 7890 },
+                    "socks": { "enabled": true, "host": "127.0.0.1", "port": 7890 },
+                    "excludeSimpleHostnames": true
+                  }
+                }
+              ]
+            }
+            """
+        let decoded = try JSONDecoder().decode(SystemProxyJournal.self, from: Data(legacyJSON.utf8))
+        let entry = try #require(decoded.entries.first)
+        #expect(entry.original.autoConfigEnabled == nil)
+        #expect(entry.original.autoDiscoveryEnabled == nil)
+        #expect(entry.applied.autoConfigEnabled == nil)
+        #expect(entry.applied.autoDiscoveryEnabled == nil)
+    }
+
+    @Test func zeroEligibleServicesFailsWithProxyFailedAndWritesNoJournal() async throws {
+        let store = SystemProxyJournalStore(journalURL: journalURL)
+        let backend = MockSystemProxyBackend(services: [
+            MockService(id: "bt", name: "Bluetooth PAN", enabled: false, rawProxies: [:])
+        ])
+        let executor = SystemProxyExecutor(backend: backend, journalStore: store)
+
+        let response = await executor.setSystemProxy(
+            SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 7890, bypassDomains: ["localhost"])
+        )
+        #expect(response.error?.code == .proxyFailed)
+        #expect(response.error?.message == "No eligible network services support system proxy settings")
+        #expect(backend.commitCount == 0)
+        #expect(try store.read() == nil)
+        #expect(!FileManager.default.fileExists(atPath: journalURL.path))
     }
 }
 

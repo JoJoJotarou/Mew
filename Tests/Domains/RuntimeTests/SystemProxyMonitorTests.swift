@@ -139,6 +139,48 @@ struct SystemProxyMonitorTests {
         var httpsHostChanged = base
         httpsHostChanged.httpsHost = "10.0.0.1"
         #expect(!httpsHostChanged.matchesApplied(host: "127.0.0.1", port: 7890))
+
+        var pacEnabled = base
+        pacEnabled.autoConfigEnabled = true
+        #expect(!pacEnabled.matchesApplied(host: "127.0.0.1", port: 7890))
+
+        var autoDiscoveryEnabled = base
+        autoDiscoveryEnabled.autoDiscoveryEnabled = true
+        #expect(!autoDiscoveryEnabled.matchesApplied(host: "127.0.0.1", port: 7890))
+
+        let pacDict: [String: Any] = [
+            kSCPropNetProxiesHTTPEnable as String: 1,
+            kSCPropNetProxiesHTTPProxy as String: "127.0.0.1",
+            kSCPropNetProxiesHTTPPort as String: 7890,
+            kSCPropNetProxiesHTTPSEnable as String: 1,
+            kSCPropNetProxiesHTTPSProxy as String: "127.0.0.1",
+            kSCPropNetProxiesHTTPSPort as String: 7890,
+            kSCPropNetProxiesSOCKSEnable as String: 1,
+            kSCPropNetProxiesSOCKSProxy as String: "127.0.0.1",
+            kSCPropNetProxiesSOCKSPort as String: 7890,
+            kSCPropNetProxiesProxyAutoConfigEnable as String: 1,
+        ]
+        let parsedPAC = LiveSystemProxyMonitor.parseProxiesDictionary(pacDict)
+        #expect(parsedPAC.autoConfigEnabled)
+        #expect(!parsedPAC.autoDiscoveryEnabled)
+        #expect(!parsedPAC.matchesApplied(host: "127.0.0.1", port: 7890))
+
+        let autoDiscoveryDict: [String: Any] = [
+            kSCPropNetProxiesHTTPEnable as String: 1,
+            kSCPropNetProxiesHTTPProxy as String: "127.0.0.1",
+            kSCPropNetProxiesHTTPPort as String: 7890,
+            kSCPropNetProxiesHTTPSEnable as String: 1,
+            kSCPropNetProxiesHTTPSProxy as String: "127.0.0.1",
+            kSCPropNetProxiesHTTPSPort as String: 7890,
+            kSCPropNetProxiesSOCKSEnable as String: 1,
+            kSCPropNetProxiesSOCKSProxy as String: "127.0.0.1",
+            kSCPropNetProxiesSOCKSPort as String: 7890,
+            kSCPropNetProxiesProxyAutoDiscoveryEnable as String: 1,
+        ]
+        let parsedAutoDiscovery = LiveSystemProxyMonitor.parseProxiesDictionary(autoDiscoveryDict)
+        #expect(!parsedAutoDiscovery.autoConfigEnabled)
+        #expect(parsedAutoDiscovery.autoDiscoveryEnabled)
+        #expect(!parsedAutoDiscovery.matchesApplied(host: "127.0.0.1", port: 7890))
     }
 
     @Test func mockSystemProxyMonitorEmitCancellationAndSubscriberCount() async {

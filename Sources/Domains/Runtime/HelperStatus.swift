@@ -10,6 +10,8 @@ public enum HelperRegistrationStatus: Sendable, Equatable {
 
 /// Lightweight metadata returned by the root helper's `ping` command.
 public struct HelperPingInfo: Sendable, Equatable {
+    public static let expectedProtocolVersion = 1
+
     public let protocolVersion: Int
     public let helperPID: Int32
     public let bundleIdentifier: String
@@ -25,6 +27,21 @@ public struct HelperPingInfo: Sendable, Equatable {
         self.helperPID = helperPID
         self.bundleIdentifier = bundleIdentifier
         self.hostAppBundlePath = hostAppBundlePath
+    }
+
+    /// Returns `true` iff the helper speaks `expectedProtocolVersion` and, when an expected host
+    /// app bundle path is supplied, belongs to that exact bundle.
+    public func matches(
+        expectedProtocolVersion: Int = HelperPingInfo.expectedProtocolVersion,
+        expectedHostAppBundlePath: String?
+    ) -> Bool {
+        guard protocolVersion == expectedProtocolVersion else {
+            return false
+        }
+        if let expectedHostAppBundlePath {
+            return hostAppBundlePath == expectedHostAppBundlePath
+        }
+        return true
     }
 }
 

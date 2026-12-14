@@ -97,7 +97,9 @@ public final class LiveSystemProxyMonitor: SystemProxyMonitor {
             socksEnabled: parseBool(dictionary[kSCPropNetProxiesSOCKSEnable as String]),
             socksHost: parseHost(dictionary[kSCPropNetProxiesSOCKSProxy as String]),
             socksPort: parsePort(dictionary[kSCPropNetProxiesSOCKSPort as String]),
-            bypassDomains: parseBypassDomains(dictionary[kSCPropNetProxiesExceptionsList as String])
+            bypassDomains: parseBypassDomains(dictionary[kSCPropNetProxiesExceptionsList as String]),
+            autoConfigEnabled: parseBool(dictionary[kSCPropNetProxiesProxyAutoConfigEnable as String]),
+            autoDiscoveryEnabled: parseBool(dictionary[kSCPropNetProxiesProxyAutoDiscoveryEnable as String])
         )
     }
 

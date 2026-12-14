@@ -715,10 +715,8 @@ final class RootCoreExecutorTests {
                 router.noteClientConnected()
             },
             onConnectionInvalidated: { shouldContinue in
-                Task {
-                    await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
-                    shutdownDone.signal()
-                }
+                await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
+                shutdownDone.signal()
             }
         )
         server.resume()
@@ -766,6 +764,117 @@ final class RootCoreExecutorTests {
         await shutdownDone.wait()
         #expect(await executor.currentPID == nil)
         #expect(!Self.isAlive(started.pid))
+    }
+
+    @Test func restartReusesVerifiedStagedBinaryWhenUnchangedAndReverifiesAfterChange() async throws {
+        let script = try makeExecutableScript(
+            named: "mihomo-reuse",
+            body: """
+                cat >/dev/null
+                exec /bin/sleep 60
+                """
+        )
+        let resolvedScript = try Self.realPath(script)
+        let sha1 = try BinaryIntegrityVerifier.computeSHA256(atPath: resolvedScript).get()
+        let sigCalls = OSAllocatedUnfairLock(initialState: 0)
+        let versionCalls = OSAllocatedUnfairLock(initialState: 0)
+        let verifier = BinaryIntegrityVerifier(
+            requireValidCodeSignature: false,
+            minimumCoreVersion: "v1.19.0",
+            signatureVerifier: { _, _ in
+                sigCalls.withLock { $0 += 1 }
+                return .success(())
+            },
+            versionProvider: { _ in
+                versionCalls.withLock { $0 += 1 }
+                return "v1.19.34"
+            }
+        )
+        let executor = RootCoreExecutor(
+            layout: layout,
+            verifier: verifier,
+            portInUseProbe: { _ in false },
+            gracefulStopTimeout: .seconds(2)
+        )
+
+        // 1. Initial start verifies and stages the binary once.
+        let req1 = StartCoreRequest(
+            coreBinaryPath: resolvedScript,
+            coreBinarySHA256: sha1,
+            configData: Data("mixed-port: 27898\n".utf8),
+            mixedPort: 27898,
+            controllerPort: 29098,
+            controllerSecret: validSecret
+        )
+        let resp1 = await executor.startCore(req1, resolvedBinaryPath: resolvedScript)
+        let started1 = try #require(resp1.payload, "start1 error: \(String(describing: resp1.error))")
+        defer {
+            if Self.isAlive(started1.pid) {
+                _ = Darwin.kill(started1.pid, SIGKILL)
+            }
+        }
+        #expect(sigCalls.withLock { $0 } == 1)
+        #expect(versionCalls.withLock { $0 } == 1)
+        let staged1 = stagedFilesInRuntime()
+        #expect(staged1.count == 1)
+
+        // 2. Reload while running with the exact same source binary reuses the staged binary.
+        let req2 = StartCoreRequest(
+            coreBinaryPath: resolvedScript,
+            coreBinarySHA256: sha1,
+            configData: Data("mixed-port: 27898\nmode: global\n".utf8),
+            mixedPort: 27898,
+            controllerPort: 29098,
+            controllerSecret: validSecret
+        )
+        let resp2 = await executor.startCore(req2, resolvedBinaryPath: resolvedScript)
+        let started2 = try #require(resp2.payload, "start2 error: \(String(describing: resp2.error))")
+        defer {
+            if Self.isAlive(started2.pid) {
+                _ = Darwin.kill(started2.pid, SIGKILL)
+            }
+        }
+        #expect(started2.pid != started1.pid)
+        #expect(sigCalls.withLock { $0 } == 1)
+        #expect(versionCalls.withLock { $0 } == 1)
+        #expect(stagedFilesInRuntime() == staged1)
+
+        // 3. Updating the source binary invalidates reuse and runs full verification again.
+        let updated = try makeExecutableScript(
+            named: "mihomo-reuse",
+            body: """
+                # v2
+                cat >/dev/null
+                exec /bin/sleep 60
+                """
+        )
+        let resolvedUpdated = try Self.realPath(updated)
+        let sha2 = try BinaryIntegrityVerifier.computeSHA256(atPath: resolvedUpdated).get()
+        #expect(sha2 != sha1)
+        let req3 = StartCoreRequest(
+            coreBinaryPath: resolvedUpdated,
+            coreBinarySHA256: sha2,
+            configData: Data("mixed-port: 27898\n".utf8),
+            mixedPort: 27898,
+            controllerPort: 29098,
+            controllerSecret: validSecret
+        )
+        let resp3 = await executor.startCore(req3, resolvedBinaryPath: resolvedUpdated)
+        let started3 = try #require(resp3.payload, "start3 error: \(String(describing: resp3.error))")
+        defer {
+            if Self.isAlive(started3.pid) {
+                _ = Darwin.kill(started3.pid, SIGKILL)
+            }
+        }
+        #expect(sigCalls.withLock { $0 } == 2)
+        #expect(versionCalls.withLock { $0 } == 2)
+        #expect(stagedFilesInRuntime().count == 1)
+        #expect(stagedFilesInRuntime() != staged1)
+
+        // 4. Explicit stopCore() unlinks the staged binary completely.
+        let stopResp = await executor.stopCore()
+        #expect(stopResp.isSuccess)
+        #expect(stagedFilesInRuntime().isEmpty)
     }
 
     // MARK: - Helpers

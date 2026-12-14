@@ -5,6 +5,7 @@ dist/
 
 # Xcode per-user state
 xcuserdata/
+App/Configs/Local.xcconfig
 
 # Signing keys and secrets; the one-time release setup exports some of them here
 *.p12

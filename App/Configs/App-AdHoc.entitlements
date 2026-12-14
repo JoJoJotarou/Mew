@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Hardened Runtime implies library validation, which rejects embedded
+	     libraries that carry no Team ID — and every ad-hoc signature has none,
+	     so Sparkle.framework cannot load without this. Used only for ad-hoc
+	     Debug builds; Developer ID Release builds omit it. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

@@ -40,8 +40,9 @@ public protocol SystemProxyBackend: Sendable {
 
 /// Production `SCPreferences` backend for the root helper.
 ///
-/// Only mutates HTTP, HTTPS, SOCKS, `ExceptionsList`, and `ExcludeSimpleHostnames` keys;
-/// all unrelated proxy keys (PAC, FTP, auto-discovery, etc.) are preserved verbatim.
+/// Only mutates HTTP, HTTPS, SOCKS, `ExceptionsList`, `ExcludeSimpleHostnames`,
+/// `ProxyAutoConfigEnable`, and `ProxyAutoDiscoveryEnable` keys; all unrelated proxy keys
+/// (PAC URL, FTP, etc.) are preserved verbatim.
 public final class LiveSCPreferencesBackend: SystemProxyBackend {
     private let preferencesName: String
 
@@ -100,13 +101,21 @@ public final class LiveSCPreferencesBackend: SystemProxyBackend {
         let excludeSimpleHostnames = parseBool(
             dictionary[kSCPropNetProxiesExcludeSimpleHostnames as String]
         )
+        let autoConfigEnabled = parseBool(
+            dictionary[kSCPropNetProxiesProxyAutoConfigEnable as String]
+        )
+        let autoDiscoveryEnabled = parseBool(
+            dictionary[kSCPropNetProxiesProxyAutoDiscoveryEnable as String]
+        )
 
         return ServiceProxyState(
             http: http,
             https: https,
             socks: socks,
             bypassDomains: bypassDomains,
-            excludeSimpleHostnames: excludeSimpleHostnames
+            excludeSimpleHostnames: excludeSimpleHostnames,
+            autoConfigEnabled: autoConfigEnabled,
+            autoDiscoveryEnabled: autoDiscoveryEnabled
         )
     }
 
@@ -149,6 +158,18 @@ public final class LiveSCPreferencesBackend: SystemProxyBackend {
             result[kSCPropNetProxiesExcludeSimpleHostnames as String] = excludeSimpleHostnames ? 1 : 0
         } else {
             result.removeValue(forKey: kSCPropNetProxiesExcludeSimpleHostnames as String)
+        }
+
+        if let autoConfigEnabled = state.autoConfigEnabled {
+            result[kSCPropNetProxiesProxyAutoConfigEnable as String] = autoConfigEnabled ? 1 : 0
+        } else {
+            result.removeValue(forKey: kSCPropNetProxiesProxyAutoConfigEnable as String)
+        }
+
+        if let autoDiscoveryEnabled = state.autoDiscoveryEnabled {
+            result[kSCPropNetProxiesProxyAutoDiscoveryEnable as String] = autoDiscoveryEnabled ? 1 : 0
+        } else {
+            result.removeValue(forKey: kSCPropNetProxiesProxyAutoDiscoveryEnable as String)
         }
 
         return result
@@ -239,7 +260,9 @@ private final class LiveSCPreferencesSession: SystemProxySession {
         for service in services {
             guard SCNetworkServiceGetEnabled(service) else { continue }
             guard let serviceID = SCNetworkServiceGetServiceID(service) as String? else { continue }
-            guard let proxyProtocol = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies) else {
+            guard let proxyProtocol = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
+                SCNetworkProtocolGetEnabled(proxyProtocol)
+            else {
                 continue
             }
             let name = (SCNetworkServiceGetName(service) as String?) ?? serviceID
@@ -291,6 +314,7 @@ private final class LiveSCPreferencesSession: SystemProxySession {
 public actor SystemProxyExecutor {
     private enum ApplyOutcome: Sendable {
         case applied
+        case noEligibleServices
         case journalWriteFailed(SystemProxyJournalError)
     }
 
@@ -336,7 +360,9 @@ public actor SystemProxyExecutor {
             https: endpoint,
             socks: endpoint,
             bypassDomains: request.bypassDomains,
-            excludeSimpleHostnames: true
+            excludeSimpleHostnames: true,
+            autoConfigEnabled: false,
+            autoDiscoveryEnabled: false
         )
 
         let store = self.journalStore
@@ -344,7 +370,7 @@ public actor SystemProxyExecutor {
             let outcome = try backend.withLockedSession { session throws(SystemProxyBackendError) -> ApplyOutcome in
                 let services = try session.enabledServices()
                 if services.isEmpty && existingJournal == nil {
-                    return .applied
+                    return .noEligibleServices
                 }
 
                 let existingEntriesByID = Dictionary(
@@ -407,6 +433,11 @@ public actor SystemProxyExecutor {
             switch outcome {
             case .applied:
                 return .ok(HelperAck())
+            case .noEligibleServices:
+                return .failure(
+                    code: .proxyFailed,
+                    message: "No eligible network services support system proxy settings"
+                )
             case .journalWriteFailed(let error):
                 Log.helper.error(
                     "Failed to write system proxy journal: \(String(describing: error), privacy: .public)"

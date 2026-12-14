@@ -3,6 +3,7 @@ import Foundation
 import MachO
 import Security
 import SystemConfiguration
+import os
 
 /// Verified identity attributes extracted from an incoming XPC peer's audit token.
 public struct CallerIdentity: Sendable, Equatable {
@@ -136,6 +137,80 @@ public struct HostBundleSigningInfo: Sendable, Equatable {
 /// Live XPC caller verifier backed by `audit_token_t`, `SecCodeCopyGuestWithAttributes`,
 /// `audit_token_to_euid`, and `SCDynamicStoreCopyConsoleUser`.
 public final class AuditTokenCallerVerifier: ConnectionAuthorizing, Sendable {
+    private struct FileStatFingerprint: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let ctimeSec: Int
+        let ctimeNsec: Int
+
+        static func capture(atPath path: String) -> FileStatFingerprint? {
+            var st = stat()
+            guard Darwin.lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+                return nil
+            }
+            return FileStatFingerprint(
+                device: st.st_dev,
+                inode: st.st_ino,
+                size: st.st_size,
+                mtimeSec: st.st_mtimespec.tv_sec,
+                mtimeNsec: st.st_mtimespec.tv_nsec,
+                ctimeSec: st.st_ctimespec.tv_sec,
+                ctimeNsec: st.st_ctimespec.tv_nsec
+            )
+        }
+    }
+
+    private struct HostBundleStamp: Equatable, Sendable {
+        let infoPlist: FileStatFingerprint
+        let codeResources: FileStatFingerprint
+        let mainExecutable: FileStatFingerprint
+
+        static func capture(at bundleURL: URL) -> HostBundleStamp? {
+            let contentsURL = bundleURL.appendingPathComponent("Contents", isDirectory: true)
+            let infoPlistURL = contentsURL.appendingPathComponent("Info.plist", isDirectory: false)
+            let codeResourcesURL = contentsURL.appendingPathComponent(
+                "_CodeSignature/CodeResources",
+                isDirectory: false
+            )
+            guard let infoStamp = FileStatFingerprint.capture(atPath: infoPlistURL.path),
+                let resourcesStamp = FileStatFingerprint.capture(atPath: codeResourcesURL.path)
+            else {
+                return nil
+            }
+            let executableName: String =
+                if let data = try? Data(contentsOf: infoPlistURL),
+                    let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
+                    let dict = plist as? [String: Any],
+                    let name = dict["CFBundleExecutable"] as? String,
+                    !name.isEmpty
+                {
+                    name
+                } else {
+                    bundleURL.deletingPathExtension().lastPathComponent
+                }
+            let executableURL =
+                contentsURL
+                .appendingPathComponent("MacOS", isDirectory: true)
+                .appendingPathComponent(executableName, isDirectory: false)
+            guard let executableStamp = FileStatFingerprint.capture(atPath: executableURL.path) else {
+                return nil
+            }
+            return HostBundleStamp(
+                infoPlist: infoStamp,
+                codeResources: resourcesStamp,
+                mainExecutable: executableStamp
+            )
+        }
+    }
+
+    private struct CachedHostBundle: Sendable {
+        let stamp: HostBundleStamp
+        let info: HostBundleSigningInfo
+    }
+
     public let expectedBundleIdentifier: String
     public let expectedTeamIdentifier: String
     public let expectedCDHash: Data?
@@ -144,6 +219,7 @@ public final class AuditTokenCallerVerifier: ConnectionAuthorizing, Sendable {
     private let revalidatesHostBundlePerConnection: Bool
     private let hostBundleInspector: @Sendable (URL) -> HostBundleSigningInfo?
     private let consoleUIDProvider: @Sendable () -> uid_t?
+    private let cachedHostBundle: OSAllocatedUnfairLock<CachedHostBundle?>
 
     public init(
         expectedBundleIdentifier: String = HelperIdentity.appBundleIdentifier,
@@ -160,6 +236,7 @@ public final class AuditTokenCallerVerifier: ConnectionAuthorizing, Sendable {
         self.revalidatesHostBundlePerConnection = false
         self.hostBundleInspector = AuditTokenCallerVerifier.inspectHostAppBundle
         self.consoleUIDProvider = consoleUIDProvider
+        self.cachedHostBundle = OSAllocatedUnfairLock(initialState: nil)
     }
 
     private init(
@@ -168,6 +245,7 @@ public final class AuditTokenCallerVerifier: ConnectionAuthorizing, Sendable {
         expectedCDHash: Data?,
         hostAppBundleURL: URL?,
         revalidatesHostBundlePerConnection: Bool,
+        initialCache: CachedHostBundle?,
         hostBundleInspector: @escaping @Sendable (URL) -> HostBundleSigningInfo?,
         consoleUIDProvider: @escaping @Sendable () -> uid_t?
     ) {
@@ -179,6 +257,7 @@ public final class AuditTokenCallerVerifier: ConnectionAuthorizing, Sendable {
         self.revalidatesHostBundlePerConnection = revalidatesHostBundlePerConnection
         self.hostBundleInspector = hostBundleInspector
         self.consoleUIDProvider = consoleUIDProvider
+        self.cachedHostBundle = OSAllocatedUnfairLock(initialState: initialCache)
     }
 
     /// Returns the kernel-verified canonical URL of the current process's executable using
@@ -224,16 +303,30 @@ public final class AuditTokenCallerVerifier: ConnectionAuthorizing, Sendable {
                 expectedCDHash: nil,
                 hostAppBundleURL: nil,
                 revalidatesHostBundlePerConnection: false,
+                initialCache: nil,
                 hostBundleInspector: hostBundleInspector,
                 consoleUIDProvider: consoleUIDProvider
             )
         }
+        let resolvedBundleURL = URL(fileURLWithPath: info.bundlePath, isDirectory: true)
+        // Team-signed builds authenticate peers by `anchor apple generic` + bundle ID + Team ID,
+        // which stays stable across updates without re-hashing the whole .app bundle per connection.
+        // Ad-hoc builds revalidate on disk only when the bundle's Info.plist, CodeResources, or
+        // main executable stat fingerprint changes (e.g. after an in-place update or re-sign).
+        let shouldRevalidatePerConnection = info.teamIdentifier.isEmpty
+        let initialCache: CachedHostBundle? =
+            if shouldRevalidatePerConnection, let stamp = HostBundleStamp.capture(at: resolvedBundleURL) {
+                CachedHostBundle(stamp: stamp, info: info)
+            } else {
+                nil
+            }
         return AuditTokenCallerVerifier(
             expectedBundleIdentifier: expectedBundleIdentifier,
             expectedTeamIdentifier: info.teamIdentifier,
             expectedCDHash: info.cdhash,
-            hostAppBundleURL: URL(fileURLWithPath: info.bundlePath, isDirectory: true),
-            revalidatesHostBundlePerConnection: true,
+            hostAppBundleURL: resolvedBundleURL,
+            revalidatesHostBundlePerConnection: shouldRevalidatePerConnection,
+            initialCache: initialCache,
             hostBundleInspector: hostBundleInspector,
             consoleUIDProvider: consoleUIDProvider
         )
@@ -262,19 +355,40 @@ public final class AuditTokenCallerVerifier: ConnectionAuthorizing, Sendable {
     }
 
     /// Resolves the active `ExpectedCaller` policy, refreshing the host bundle's CDHash/team ID
-    /// when configured for per-connection revalidation (handling Sparkle in-place updates cleanly).
+    /// when configured for per-connection revalidation (handling Sparkle in-place updates cleanly)
+    /// while caching the full `SecStaticCodeCheckValidity` result until the bundle's signature
+    /// files change on disk.
     public func resolveExpectedCaller(consoleUID: uid_t?) -> ExpectedCaller {
         if revalidatesHostBundlePerConnection, let hostAppBundleURL {
+            let currentStamp = HostBundleStamp.capture(at: hostAppBundleURL)
+            if let currentStamp,
+                let cachedInfo = cachedHostBundle.withLock({ cached -> HostBundleSigningInfo? in
+                    guard let cached, cached.stamp == currentStamp else { return nil }
+                    return cached.info
+                })
+            {
+                return ExpectedCaller(
+                    bundleIdentifier: expectedBundleIdentifier,
+                    teamIdentifier: cachedInfo.teamIdentifier,
+                    expectedCDHash: cachedInfo.cdhash,
+                    consoleUID: consoleUID
+                )
+            }
+
             guard let info = hostBundleInspector(hostAppBundleURL),
                 info.isValidSignature,
                 info.bundleIdentifier == expectedBundleIdentifier
             else {
+                cachedHostBundle.withLock { $0 = nil }
                 return ExpectedCaller(
                     bundleIdentifier: expectedBundleIdentifier,
                     teamIdentifier: "",
                     expectedCDHash: nil,
                     consoleUID: consoleUID
                 )
+            }
+            if let currentStamp {
+                cachedHostBundle.withLock { $0 = CachedHostBundle(stamp: currentStamp, info: info) }
             }
             return ExpectedCaller(
                 bundleIdentifier: expectedBundleIdentifier,
