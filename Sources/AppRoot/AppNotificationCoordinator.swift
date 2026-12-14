@@ -290,7 +290,7 @@ public final class AppNotificationCoordinator {
         case .subscriptionLoadFailed:
             title = String(localized: "Subscriptions failed to load", bundle: .module)
             body = String(localized: "Open Subscriptions to inspect the error.", bundle: .module)
-        case .activeGroupAllTimedOut:
+        case .activeGroupAllTimedOut, .selectedNodeTimedOut:
             return nil
         }
 

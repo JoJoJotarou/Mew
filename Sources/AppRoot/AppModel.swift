@@ -51,7 +51,14 @@ public final class AppModel {
         lifecycleDebounce: Duration = .milliseconds(250)
     ) {
         let core = CoreController(process: services.coreProcess)
-        let session = CoreSession(clock: services.platform.clock)
+        let preferences = services.platform.preferences
+        let session = CoreSession(
+            clock: services.platform.clock,
+            loadSelections: { preferences[SelectionPreferences.key(for: $0)].groups },
+            saveSelections: { id, groups in
+                preferences[SelectionPreferences.key(for: id)] = SelectionPreferences(groups: groups)
+            }
+        )
         let trafficLedger = TrafficLedger(store: services.trafficLedgerStore, now: services.platform.now)
         let callbacks = self.callbacks
         self.services = services
@@ -65,7 +72,6 @@ public final class AppModel {
         session.onConnectionSnapshot = { [weak trafficLedger] snapshot in
             trafficLedger?.ingest(snapshot)
         }
-        let preferences = services.platform.preferences
         let updater = services.platform.updater
         let tunHealth = TUNHealthCheck(core: core, verifier: services.platform.tunVerifier)
         let takeover = TakeoverCoordinator(
@@ -368,6 +374,7 @@ public final class AppModel {
         guard !Task.isCancelled else { return }
         await core.apply(profile: profile, settings: coreSettings, allowTUNSwitch: allowTUNSwitch)
         syncCoreSession()
+        await session.waitForInitialSelectionRestore()
     }
 
     /// Switches the running core's outbound mode via `PATCH /configs`; persistence is
@@ -663,7 +670,13 @@ public final class AppModel {
         if !session.isAttached || isNewClient {
             attachedClientObject = clientObject
             trafficLedger.resetSessionBaseline()
-            session.attach(client: client, streams: core.streams)
+            let subscriptionID: String?
+            if case .running(let info) = state, case .subscription(let id, _) = info.profile {
+                subscriptionID = id
+            } else {
+                subscriptionID = nil
+            }
+            session.attach(client: client, streams: core.streams, subscriptionID: subscriptionID)
         }
         session.setDemands([.traffic, .connections], for: Self.trafficLedgerStreamConsumerID)
     }
@@ -693,4 +706,12 @@ private final class CallbackBox {
     var updateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)?
     var lastManualGeoUpdatedAt: Date?
     var menuBarGeoUpdatedAt: (@MainActor () -> Date?)?
+}
+
+private struct SelectionPreferences: CodablePreferenceValue {
+    let groups: [String: ProxySelection]
+
+    static func key(for id: String) -> PreferenceKey<Self> {
+        PreferenceKey("selections.\(id)", default: Self(groups: [:]))
+    }
 }

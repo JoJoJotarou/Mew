@@ -45,6 +45,10 @@ public final class CoreSession {
             tasks.withLock { $0[key] != nil }
         }
 
+        func current(_ key: TaskKey) -> Task<Void, Never>? {
+            tasks.withLock { $0[key] }
+        }
+
         func set(_ task: Task<Void, Never>, for key: TaskKey) {
             let previous = tasks.withLock { state in
                 let prev = state[key]
@@ -146,6 +150,12 @@ public final class CoreSession {
     @ObservationIgnored private var logsStreamGeneration: UInt64 = 0
     @ObservationIgnored private var activeLogLevel: LogMessage.Level?
     @ObservationIgnored private var demandsByConsumer: [String: Set<StreamDemand>] = [:]
+    @ObservationIgnored private let loadSelections: @MainActor (String) -> [String: ProxySelection]
+    @ObservationIgnored private let saveSelections: @MainActor (String, [String: ProxySelection]) -> Void
+    @ObservationIgnored private var subscriptionID: String?
+    @ObservationIgnored private var savedSelections: [String: ProxySelection] = [:]
+    @ObservationIgnored private var pendingSelections: [String: ProxySelection] = [:]
+    @ObservationIgnored private var selectionTask: Task<Result<Void, MihomoError>, Never>?
 
     /// Default ring-buffer sample count shared with the Hero traffic chart.
     public static let defaultHistoryCapacity = 72
@@ -155,13 +165,17 @@ public final class CoreSession {
         stallTimeout: Duration = .seconds(5),
         connectionsInterval: Duration = .seconds(1),
         historyCapacity: Int = defaultHistoryCapacity,
-        maxLogCount: Int = 500
+        maxLogCount: Int = 500,
+        loadSelections: @escaping @MainActor (String) -> [String: ProxySelection] = { _ in [:] },
+        saveSelections: @escaping @MainActor (String, [String: ProxySelection]) -> Void = { _, _ in }
     ) {
         self.clock = clock
         self.stallTimeout = stallTimeout
         self.connectionsInterval = connectionsInterval
         self.maxLogCount = max(1, maxLogCount)
         self.trafficHistory = TrafficRingBuffer(capacity: max(1, historyCapacity))
+        self.loadSelections = loadSelections
+        self.saveSelections = saveSelections
     }
 
     deinit {
@@ -170,10 +184,15 @@ public final class CoreSession {
 
     /// Attaches a running core's REST client and optional WebSocket streams, cleanly detaching any
     /// previous session first, then starts demanded streams and triggers an initial proxy refresh.
-    public func attach(client: any MihomoClient, streams: (any MihomoStreams)? = nil) {
+    public func attach(
+        client: any MihomoClient, streams: (any MihomoStreams)? = nil, subscriptionID: String? = nil
+    ) {
         detach()
         self.client = client
         self.streams = streams
+        self.subscriptionID = subscriptionID
+        savedSelections = subscriptionID.map(loadSelections) ?? [:]
+        pendingSelections = savedSelections
         self.isAttached = true
         reconcileStreams()
         startRefreshProxiesTask()
@@ -187,6 +206,12 @@ public final class CoreSession {
         bumpAllStreamGenerations()
 
         taskBag.cancelAll()
+        // Keep the queue tail so a request ignoring cancellation finishes before a new
+        // attachment sends choices to the same controller.
+        selectionTask?.cancel()
+        subscriptionID = nil
+        savedSelections = [:]
+        pendingSelections = [:]
 
         client = nil
         streams = nil
@@ -234,6 +259,15 @@ public final class CoreSession {
         reconcileStreams()
     }
 
+    /// Join the initial refresh, including a replacement started while the menu opened.
+    public func waitForInitialSelectionRestore() async {
+        guard !savedSelections.isEmpty else { return }
+        let attachment = generation
+        while generation == attachment, proxies == nil, let refresh = taskBag.current(.refresh) {
+            await refresh.value
+        }
+    }
+
     /// Fetches `/proxies` and updates `proxies`, `proxyGroups`, and `nodesByName`.
     public func refreshProxies() async {
         guard let task = startRefreshProxiesTask() else { return }
@@ -249,10 +283,13 @@ public final class CoreSession {
         guard isAttached, let client else {
             throw .unreachable("core session is not attached")
         }
-        let myGeneration = generation
-        try await client.select(proxy, in: group)
-        guard !Task.isCancelled, generation == myGeneration else {
-            throw .cancelled
+        let type = nodesByName[group]?.type
+        let selection: ProxySelection = type == "URLTest" || type == "Fallback" ? .pinned(proxy) : .selected(proxy)
+        try await performSelectionOperation { expectedGeneration throws(MihomoError) in
+            try await client.select(proxy, in: group)
+            try self.checkAttachmentGeneration(expectedGeneration)
+            self.recordSelection(selection, in: group)
+            try self.checkSelectionGeneration(expectedGeneration)
         }
         await refreshProxies()
     }
@@ -262,12 +299,108 @@ public final class CoreSession {
         guard isAttached, let client else {
             throw .unreachable("core session is not attached")
         }
-        let myGeneration = generation
-        try await client.unpin(group: group)
-        guard !Task.isCancelled, generation == myGeneration else {
-            throw .cancelled
+        try await performSelectionOperation { expectedGeneration throws(MihomoError) in
+            try await client.unpin(group: group)
+            try self.checkAttachmentGeneration(expectedGeneration)
+            self.recordSelection(.automatic, in: group)
+            try self.checkSelectionGeneration(expectedGeneration)
         }
         await refreshProxies()
+    }
+
+    private func checkSelectionGeneration(_ expected: UInt64) throws(MihomoError) {
+        guard !Task.isCancelled else { throw .cancelled }
+        try checkAttachmentGeneration(expected)
+    }
+
+    private func checkAttachmentGeneration(_ expected: UInt64) throws(MihomoError) {
+        guard isAttached, generation == expected else { throw .cancelled }
+    }
+
+    private func performSelectionOperation(
+        _ operation: @escaping @MainActor (UInt64) async throws(MihomoError) -> Void
+    ) async throws(MihomoError) {
+        let previous = selectionTask
+        let expectedGeneration = generation
+        let task = Task { @MainActor () -> Result<Void, MihomoError> in
+            _ = await previous?.value
+            do throws(MihomoError) {
+                try self.checkSelectionGeneration(expectedGeneration)
+                try await operation(expectedGeneration)
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        }
+        selectionTask = task
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        try result.get()
+    }
+
+    private func recordSelection(_ selection: ProxySelection, in group: String) {
+        guard let subscriptionID else { return }
+        savedSelections[group] = selection
+        pendingSelections.removeValue(forKey: group)
+        saveSelections(subscriptionID, savedSelections)
+    }
+
+    private func restoreSelections(using snapshot: ProxySnapshot, client: any MihomoClient)
+        async throws(MihomoError) -> Bool
+    {
+        guard !pendingSelections.isEmpty else { return false }
+        var changed = false
+        try await performSelectionOperation { expectedGeneration throws(MihomoError) in
+            for name in self.pendingSelections.keys.sorted() {
+                try self.checkSelectionGeneration(expectedGeneration)
+                guard let selection = self.pendingSelections[name] else { continue }
+                guard let group = snapshot.proxies[name] else {
+                    self.pendingSelections.removeValue(forKey: name)
+                    continue
+                }
+                do throws(MihomoError) {
+                    if try await self.restoreSelection(selection, group: group, client: client) {
+                        changed = true
+                    }
+                    try self.checkAttachmentGeneration(expectedGeneration)
+                    self.pendingSelections.removeValue(forKey: name)
+                } catch .cancelled {
+                    throw .cancelled
+                } catch {
+                    try self.checkAttachmentGeneration(expectedGeneration)
+                    if case .rejected(let status, _) = error, status == 400 || status == 404 {
+                        self.pendingSelections.removeValue(forKey: name)
+                    }
+                    Log.mihomo.error(
+                        "restoring proxy selection failed: \(String(describing: error), privacy: .private)"
+                    )
+                }
+            }
+        }
+        return changed
+    }
+
+    private func restoreSelection(_ selection: ProxySelection, group: ProxyNode, client: any MihomoClient)
+        async throws(MihomoError) -> Bool
+    {
+        let automatic = group.type == "URLTest" || group.type == "Fallback"
+        switch selection {
+        case .selected(let member):
+            guard group.type == "Selector", group.all?.contains(member) == true, group.now != member else {
+                return false
+            }
+            try await client.select(member, in: group.name)
+        case .pinned(let member):
+            guard automatic, group.all?.contains(member) == true, group.fixed != member else { return false }
+            try await client.select(member, in: group.name)
+        case .automatic:
+            guard automatic, group.fixed != nil else { return false }
+            try await client.unpin(group: group.name)
+        }
+        return true
     }
 
     /// Measures delay of a single proxy node.
@@ -314,8 +447,14 @@ public final class CoreSession {
                 }
             }
             do throws(MihomoError) {
-                let snapshot = try await client.proxies()
+                var snapshot = try await client.proxies()
                 guard !Task.isCancelled, self.generation == myGeneration else { return }
+                if try await self.restoreSelections(using: snapshot, client: client) {
+                    snapshot = try await client.proxies()
+                }
+                guard !Task.isCancelled, self.generation == myGeneration,
+                    self.refreshGeneration == myRefreshGeneration
+                else { return }
                 self.updateProxies(snapshot)
             } catch .cancelled {
                 return

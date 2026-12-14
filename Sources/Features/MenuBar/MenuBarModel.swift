@@ -667,6 +667,15 @@ public final class MenuBarModel {
                     action: nil
                 )
             )
+        } else if isCoreRunning, let nodeName = selectedNodeWithLatestTestTimedOut() {
+            collected.append(
+                CoreIssue(
+                    severity: .warning,
+                    source: .proxyGroup,
+                    kind: .selectedNodeTimedOut(nodeName: nodeName),
+                    action: nil
+                )
+            )
         }
 
         return CoreIssue.sorted(collected)
@@ -734,6 +743,23 @@ public final class MenuBarModel {
             }
             return root.name
         }
+    }
+
+    private func selectedNodeWithLatestTestTimedOut() -> String? {
+        guard let root = primaryActiveProxyGroupName() else { return nil }
+        let path = pickPath(of: root)
+        guard let nodeName = path.last,
+            nodesByName[nodeName] != nil,
+            isTestableNode(nodeName),
+            latency(of: nodeName) == .timeout,
+            let parent = group(named: path.dropLast().last ?? root),
+            let kind = ProxyGroupKind(mihomoType: parent.type),
+            kind == .select || (kind.canPin && parent.pinnedMember == nodeName),
+            uniqueMembers(ofGroup: parent.name).contains(where: {
+                $0 != nodeName && nodesByName[$0] != nil && isTestableNode($0)
+            })
+        else { return nil }
+        return nodeName
     }
 
     /// Active outbound routing mode: optimistic selection or live `CoreRunningInfo.mode`

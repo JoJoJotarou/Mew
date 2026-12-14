@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@'s latest latency test timed out. Retry or choose another node." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 最近一次延迟测试超时。请重试或选择其他节点。"
+          }
+        }
+      }
+    },
     "%@ left" : {
       "localizations" : {
         "zh-Hans" : {
@@ -983,6 +993,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "出站模式"
+          }
+        }
+      }
+    },
+    "Selected node test timed out" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选节点测试超时"
           }
         }
       }
