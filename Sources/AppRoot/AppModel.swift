@@ -37,7 +37,7 @@ public final class AppModel {
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var isStopping = false
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
-    @ObservationIgnored private var reloadGeneration: UInt64 = 0
+    @ObservationIgnored private var reloadPending = false
     @ObservationIgnored private var geoUpdateTask: Task<Result<Void, MihomoError>, Never>?
     @ObservationIgnored private let lifecycleTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     @ObservationIgnored private let lifecycleRefreshTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
@@ -67,13 +67,17 @@ public final class AppModel {
         }
         let preferences = services.platform.preferences
         let updater = services.platform.updater
+        let tunHealth = TUNHealthCheck(core: core, verifier: services.platform.tunVerifier)
         let takeover = TakeoverCoordinator(
             helperClient: services.helperClient,
             systemProxyMonitor: services.systemProxyMonitor,
+            systemSettingsMonitor: services.platform.systemSettings,
+            verifyTUN: tunHealth.failure,
             preferences: preferences,
+            clock: services.platform.clock,
             coreState: { [weak core] in core?.state ?? .stopped },
-            reloadCoreWithTUN: { tun in
-                await callbacks.applyCoreWithTUN?(tun)
+            reloadCoreWithTUN: { tun, allowSwitch in
+                await callbacks.applyCoreWithTUN?(tun, allowSwitch)
             }
         )
         self.takeover = takeover
@@ -233,8 +237,8 @@ public final class AppModel {
         callbacks.reload = { [weak self] in
             self?.scheduleCoreReload()
         }
-        callbacks.applyCoreWithTUN = { [weak self] tun in
-            await self?.applyCore(tun: tun)
+        callbacks.applyCoreWithTUN = { [weak self] tun, allowSwitch in
+            await self?.applyCore(tun: tun, allowTUNSwitch: allowSwitch)
         }
         callbacks.bypassConfigChanged = { [weak self] in
             self?.takeover.scheduleBypassConfigChanged()
@@ -293,32 +297,27 @@ public final class AppModel {
 
     private func scheduleInitialStartup() {
         guard !isStopping else { return }
-        reloadGeneration &+= 1
-        let myGeneration = reloadGeneration
-        reloadTask?.cancel()
         reloadTask = Task { @MainActor [weak self] in
-            defer {
-                if let self, self.reloadGeneration == myGeneration {
-                    self.reloadTask = nil
-                }
-            }
             await self?.takeover.restoreOnStartup()
+            await self?.drainPendingReloads()
         }
     }
 
-    /// Cancels any pending core reload and starts a fresh reload from saved preferences and store.
+    /// Finish an in-flight DNS/core transition before applying the latest saved configuration.
     public func scheduleCoreReload() {
         guard !isStopping else { return }
-        reloadGeneration &+= 1
-        let myGeneration = reloadGeneration
-        reloadTask?.cancel()
+        reloadPending = true
+        guard reloadTask == nil else { return }
         reloadTask = Task { @MainActor [weak self] in
-            defer {
-                if let self, self.reloadGeneration == myGeneration {
-                    self.reloadTask = nil
-                }
-            }
-            await self?.reloadCore()
+            await self?.drainPendingReloads()
+        }
+    }
+
+    private func drainPendingReloads() async {
+        defer { reloadTask = nil }
+        while reloadPending, !isStopping, !Task.isCancelled {
+            reloadPending = false
+            await reloadCore()
         }
     }
 
@@ -332,7 +331,7 @@ public final class AppModel {
         }
     }
 
-    private func applyCore(tun: TUNSettings?) async {
+    private func applyCore(tun: TUNSettings?, allowTUNSwitch: Bool = false) async {
         let mixedPort = UInt16(exactly: services.platform.preferences[.mixedPort]) ?? 0
         let rawControllerPort = services.platform.preferences[.controllerPort]
         let controllerPort: UInt16? = rawControllerPort == 0 ? nil : (UInt16(exactly: rawControllerPort) ?? 0)
@@ -367,8 +366,7 @@ public final class AppModel {
         }
 
         guard !Task.isCancelled else { return }
-        trafficLedger.resetSessionBaseline()
-        await core.apply(profile: profile, settings: coreSettings)
+        await core.apply(profile: profile, settings: coreSettings, allowTUNSwitch: allowTUNSwitch)
         syncCoreSession()
     }
 
@@ -453,7 +451,7 @@ public final class AppModel {
             return task
         }
         currentHealthCheckTask?.cancel()
-        reloadGeneration &+= 1
+        reloadPending = false
         let task = reloadTask
         reloadTask = nil
         task?.cancel()
@@ -565,6 +563,7 @@ public final class AppModel {
             session.reconnectStreams()
         }
         await takeover.recheckExternalSystemProxyState()
+        await takeover.recheckTUN()
         await onLifecycleRefresh?(event)
     }
 
@@ -688,7 +687,7 @@ public final class AppModel {
 @MainActor
 private final class CallbackBox {
     var reload: (@MainActor () -> Void)?
-    var applyCoreWithTUN: (@MainActor (TUNSettings?) async -> Void)?
+    var applyCoreWithTUN: (@MainActor (TUNSettings?, Bool) async -> Void)?
     var bypassConfigChanged: (@MainActor () -> Void)?
     var selectMode: (@MainActor (ProxyMode) async -> Void)?
     var updateGeoData: (@MainActor () async -> Result<Void, GeoUpdateError>)?

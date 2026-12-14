@@ -141,6 +141,9 @@ enum CoreStatusText {
             }
         case .launchFailed(let reason):
             return String(localized: "Core failed to launch: \(reason)", bundle: .module)
+        case .helperUnavailable:
+            return String(
+                localized: "Privileged helper is unavailable. Reinstall Mew or check Login Items.", bundle: .module)
         case .notReady(let reason, _):
             return String(localized: "Core did not become ready: \(reason)", bundle: .module)
         case .exitedDuringStart(let status, _):

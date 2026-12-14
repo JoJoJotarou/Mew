@@ -59,6 +59,10 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
         _ = try await send("PATCH", ["configs"], body: ["mode": mode])
     }
 
+    public func setTUNEnabled(_ enabled: Bool) async throws(MihomoError) {
+        _ = try await send("PATCH", ["configs"], body: ["tun": ["enable": enabled]])
+    }
+
     public func proxies() async throws(MihomoError) -> ProxySnapshot {
         try decode(ProxySnapshot.self, from: await send("GET", ["proxies"]), endpoint: "GET /proxies")
     }
@@ -147,7 +151,7 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
 
     /// Builds a controller request with per-segment percent-encoding and timeout budget.
     func makeRequest(
-        _ method: String, _ path: [String], query: [String: String] = [:], body: [String: String]? = nil,
+        _ method: String, _ path: [String], query: [String: String] = [:], body: (any Encodable)? = nil,
         extraTime: Duration = .zero
     ) -> URLRequest {
         var request = URLRequest(url: url(path, query: query))
@@ -158,7 +162,7 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
             do {
                 request.httpBody = try JSONEncoder().encode(body)
             } catch {
-                preconditionFailure("a [String: String] always encodes: \(error)")
+                preconditionFailure("invalid controller request: \(error)")
             }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
@@ -170,7 +174,7 @@ public final class LiveMihomoClient: MihomoClient, Sendable {
     /// is added to the client's timeout: a delay test raises it to outlive the test, and a
     /// caller with a whole budget of its own passes the difference, which may be negative.
     private func send(
-        _ method: String, _ path: [String], query: [String: String] = [:], body: [String: String]? = nil,
+        _ method: String, _ path: [String], query: [String: String] = [:], body: (any Encodable)? = nil,
         extraTime: Duration = .zero
     ) async throws(MihomoError) -> Data {
         let request = makeRequest(method, path, query: query, body: body, extraTime: extraTime)

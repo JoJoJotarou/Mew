@@ -4,7 +4,9 @@ import SwiftUI
 /// Inline status or error notice shown under the System Proxy / TUN Mode controls
 /// when enabling or restoring traffic takeover requires user action or encounters an error.
 public enum TakeoverNotice: Equatable, Sendable {
-    case requiresHelperApproval
+    case awaitingHelperApproval
+    case systemProxyApprovalDeclined
+    case tunApprovalDeclined
     case helperUnavailable
     case coreNotRunning
     case systemProxyFailed(String)
@@ -12,7 +14,7 @@ public enum TakeoverNotice: Equatable, Sendable {
 
     public var symbolName: String {
         switch self {
-        case .requiresHelperApproval:
+        case .awaitingHelperApproval, .systemProxyApprovalDeclined, .tunApprovalDeclined:
             "exclamationmark.triangle.fill"
         case .helperUnavailable, .coreNotRunning, .systemProxyFailed, .tunFailed:
             "exclamationmark.circle.fill"
@@ -21,7 +23,7 @@ public enum TakeoverNotice: Equatable, Sendable {
 
     public var color: Color {
         switch self {
-        case .requiresHelperApproval:
+        case .awaitingHelperApproval, .systemProxyApprovalDeclined, .tunApprovalDeclined:
             Color(nsColor: Palette.warning)
         case .helperUnavailable, .coreNotRunning, .systemProxyFailed, .tunFailed:
             Color(nsColor: Palette.critical)
@@ -30,9 +32,19 @@ public enum TakeoverNotice: Equatable, Sendable {
 
     public var localizedMessage: String {
         switch self {
-        case .requiresHelperApproval:
+        case .awaitingHelperApproval:
             String(
-                localized: "Allow Mew's helper in Login Items to enable traffic takeover.",
+                localized: "Turn on Mew in System Settings › Login Items to finish.",
+                bundle: .module
+            )
+        case .systemProxyApprovalDeclined:
+            String(
+                localized: "Mew was not allowed in Login Items, so System Proxy is off.",
+                bundle: .module
+            )
+        case .tunApprovalDeclined:
+            String(
+                localized: "Mew was not allowed in Login Items, so TUN Mode is off.",
                 bundle: .module
             )
         case .helperUnavailable:

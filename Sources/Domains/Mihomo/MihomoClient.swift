@@ -16,6 +16,9 @@ public protocol MihomoClient: Sendable {
     /// `PATCH /configs`: updates the core's outbound mode (`rule`, `global`, `direct`).
     func setMode(_ mode: String) async throws(MihomoError)
 
+    /// PATCH acknowledges the request even when the interface fails. Read back `configs()` afterwards.
+    func setTUNEnabled(_ enabled: Bool) async throws(MihomoError)
+
     /// `GET /proxies`.
     func proxies() async throws(MihomoError) -> ProxySnapshot
 

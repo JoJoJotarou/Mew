@@ -1,6 +1,7 @@
 import AppKit
 import AppRoot
 import Foundation
+import Helper
 import MihomoLive
 import OSLog
 import Platform
@@ -60,6 +61,9 @@ private func makeServices() -> AppServices {
         preconditionFailure("the app bundle has no MewCoreVersion: \(error)")
     }
     let helperClient = LiveHelperClient()
+    let coreProcess = bundle.makeHybridProcess(helperClient: helperClient) { port, secret in
+        LiveMihomoClient(port: port, secret: secret)
+    }
     return AppServices(
         platform: PlatformServices(
             updater: LiveUpdaterService(),
@@ -68,19 +72,31 @@ private func makeServices() -> AppServices {
             launchAtLogin: LiveLaunchAtLoginService(),
             notifications: LiveNotificationService(),
             lifecycle: LiveSystemLifecycleMonitor(),
+            systemSettings: LiveSystemSettingsMonitor(),
             clock: LiveClock(),
             now: LiveClock.currentDate,
+            tunVerifier: LiveTUNVerifier(),
             networkDetector: LiveNetworkInterfaceDetector()
         ),
         subscriptionStore: profileStore,
         subscriptionUpdater: SubscriptionUpdater(store: profileStore, userAgent: "Mew/\(appVersion) clash.meta"),
-        coreProcess: bundle.makeHybridProcess(helperClient: helperClient) { port, secret in
-            LiveMihomoClient(port: port, secret: secret)
-        },
+        coreProcess: coreProcess,
         helperClient: helperClient,
         systemProxyMonitor: LiveSystemProxyMonitor(),
         trafficLedgerStore: LiveTrafficLedgerStore(root: root),
-        openLogsFolder: { openDirectory(bundle.logsDirectory) },
+        openLogsFolder: {
+            if coreProcess.isUsingHelperBackend,
+                FileManager.default.isReadableFile(atPath: HelperPaths.logsDirectory.path)
+            {
+                if !NSWorkspace.shared.open(HelperPaths.logsDirectory) {
+                    Log.app.error(
+                        "opening helper logs folder failed at \(HelperPaths.logsDirectory.path, privacy: .private)"
+                    )
+                }
+            } else {
+                openDirectory(bundle.logsDirectory)
+            }
+        },
         geoUpdatedAt: { bundle.geoUpdatedAt() },
         copyToPasteboard: AppServices.systemPasteboardCopy
     )

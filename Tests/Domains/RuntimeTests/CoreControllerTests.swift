@@ -1172,6 +1172,7 @@ private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
     func unpin(group: String) async throws(MihomoError) { try await base.unpin(group: group) }
     func configs() async throws(MihomoError) -> CoreConfigs { try await base.configs() }
     func setMode(_ mode: String) async throws(MihomoError) { try await base.setMode(mode) }
+    func setTUNEnabled(_ enabled: Bool) async throws(MihomoError) { try await base.setTUNEnabled(enabled) }
     func proxies() async throws(MihomoError) -> ProxySnapshot { try await base.proxies() }
     func proxy(named name: String) async throws(MihomoError) -> ProxyNode { try await base.proxy(named: name) }
     func rules() async throws(MihomoError) -> RuleList { try await base.rules() }

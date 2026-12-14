@@ -39,6 +39,7 @@ struct MenuBarControllerTests {
 
     private func openController(
         _ model: MenuBarModel,
+        takeover: TakeoverCoordinator? = nil,
         visibleFrame: NSRect = thirteenInch,
         statusItemX: CGFloat = 600,
         workspaceCenter: NotificationCenter = NotificationCenter(),
@@ -46,6 +47,7 @@ struct MenuBarControllerTests {
     ) -> (MenuBarController, PanelPlacement) {
         let controller = MenuBarController(
             model: model,
+            takeover: takeover,
             workspaceNotificationCenter: workspaceCenter,
             defaultNotificationCenter: defaultCenter
         )
@@ -268,6 +270,179 @@ struct MenuBarControllerTests {
         #expect(controller1.isPanelOpen)
         defaultCenter.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         #expect(!controller1.isPanelOpen)
+    }
+
+    @Test func panelStaysOpenDuringHelperApprovalAndDismissesNormallyAfterward() async {
+        let workspaceCenter = NotificationCenter()
+        let defaultCenter = NotificationCenter()
+        let helper = MockHelperClient(status: .requiresApproval)
+        let runningInfo = CoreRunningInfo(
+            profile: .standby,
+            ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .rule,
+            overrides: []
+        )
+        let takeover = TakeoverCoordinator(
+            helperClient: helper,
+            systemProxyMonitor: MockSystemProxyMonitor(),
+            preferences: MockPreferencesStore(),
+            clock: MockClock(),
+            coreState: { .running(runningInfo) },
+            reloadCoreWithTUN: { _ in }
+        )
+        let model = MenuBarModel(
+            coreState: { .running(runningInfo) },
+            isSystemProxyOn: { takeover.isSystemProxyActive },
+            isSystemProxyBusy: { takeover.isSystemProxyBusy },
+            takeoverNotice: { takeover.notice }
+        )
+        let (controller, placement) = openController(
+            model,
+            takeover: takeover,
+            workspaceCenter: workspaceCenter,
+            defaultCenter: defaultCenter
+        )
+
+        // Start enabling System Proxy; coordinator suspends inside Login Items approval wait.
+        let toggleTask = Task { await takeover.setSystemProxyEnabled(true) }
+        while !takeover.isAwaitingHelperApproval {
+            await Task.yield()
+        }
+        #expect(takeover.notice == .awaitingHelperApproval)
+        #expect(controller.isPanelOpen)
+
+        // 1. Global outside mouse click must NOT close the panel while awaiting approval.
+        #expect(!controller.handleGlobalMouseDown())
+        #expect(controller.isPanelOpen)
+
+        // 2. System Settings (another app) becoming active must NOT close the panel while awaiting approval.
+        let otherApp = NSWorkspace.shared.runningApplications.first {
+            $0.processIdentifier != NSRunningApplication.current.processIdentifier
+        }
+        workspaceCenter.post(
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            userInfo: otherApp.map { [NSWorkspace.applicationUserInfoKey: $0] }
+        )
+        #expect(controller.isPanelOpen)
+
+        // 3. Cancel approval -> isAwaitingHelperApproval flips back to false immediately.
+        takeover.dismissNotice()
+        await toggleTask.value
+        #expect(!takeover.isAwaitingHelperApproval)
+        #expect(controller.isPanelOpen)
+
+        // 4. Now another app activating closes the panel normally.
+        workspaceCenter.post(
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            userInfo: otherApp.map { [NSWorkspace.applicationUserInfoKey: $0] }
+        )
+        #expect(!controller.isPanelOpen)
+
+        // 5. Reopen and verify global outside click also closes the panel normally.
+        controller.open(at: placement)
+        #expect(controller.isPanelOpen)
+        #expect(controller.handleGlobalMouseDown())
+        #expect(!controller.isPanelOpen)
+
+        // 6. Panel stays open across the post-approval readiness ping until takeover finishes,
+        //    then dismisses normally afterward.
+        struct GateState {
+            var entered = false
+            var enteredWaiter: CheckedContinuation<Void, Never>?
+            var release: CheckedContinuation<Void, Never>?
+            var released = false
+        }
+        let pingGate = OSAllocatedUnfairLock(initialState: GateState())
+        let proxyMonitor = MockSystemProxyMonitor()
+        let gatedHelper = MockHelperClient(
+            status: .requiresApproval,
+            pingHandler: {
+                await withCheckedContinuation { continuation in
+                    let (waiter, immediate) = pingGate.withLock {
+                        state -> (CheckedContinuation<Void, Never>?, Bool) in
+                        state.entered = true
+                        let w = state.enteredWaiter
+                        state.enteredWaiter = nil
+                        if state.released { return (w, true) }
+                        state.release = continuation
+                        return (w, false)
+                    }
+                    waiter?.resume()
+                    if immediate { continuation.resume() }
+                }
+                return .success(
+                    HelperPingInfo(
+                        protocolVersion: 1,
+                        helperPID: 4242,
+                        bundleIdentifier: "io.github.jojojotarou.mew",
+                        hostAppBundlePath: "/Applications/Mew.app"
+                    )
+                )
+            },
+            linkedSystemProxyMonitor: proxyMonitor
+        )
+        let gatedTakeover = TakeoverCoordinator(
+            helperClient: gatedHelper,
+            systemProxyMonitor: proxyMonitor,
+            preferences: MockPreferencesStore(),
+            clock: MockClock(),
+            coreState: { .running(runningInfo) },
+            reloadCoreWithTUN: { _ in }
+        )
+        let gatedModel = MenuBarModel(
+            coreState: { .running(runningInfo) },
+            isSystemProxyOn: { gatedTakeover.isSystemProxyActive },
+            isSystemProxyBusy: { gatedTakeover.isSystemProxyBusy },
+            takeoverNotice: { gatedTakeover.notice }
+        )
+        let (gatedController, _) = openController(
+            gatedModel,
+            takeover: gatedTakeover,
+            workspaceCenter: workspaceCenter,
+            defaultCenter: defaultCenter
+        )
+
+        // Transition status to .enabled inside openLoginItemsSettings so approval immediately
+        // completes and enters Step 5 readiness ping.
+        gatedHelper.openLoginItemsSettingsHandler = { [weak gatedHelper] in
+            gatedHelper?.status = .enabled
+        }
+        let gatedTask = Task { await gatedTakeover.setSystemProxyEnabled(true) }
+        await withCheckedContinuation { continuation in
+            let already = pingGate.withLock { state -> Bool in
+                if state.entered { return true }
+                state.enteredWaiter = continuation
+                return false
+            }
+            if already { continuation.resume() }
+        }
+
+        // Still inside post-approval readiness ping -> panel MUST stay open on outside click / app switch.
+        #expect(gatedTakeover.isAwaitingHelperApproval)
+        #expect(!gatedController.handleGlobalMouseDown())
+        #expect(gatedController.isPanelOpen)
+        workspaceCenter.post(
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            userInfo: otherApp.map { [NSWorkspace.applicationUserInfoKey: $0] }
+        )
+        #expect(gatedController.isPanelOpen)
+
+        // Release readiness ping -> System Proxy finishes enabling -> protection clears -> panel dismisses normally.
+        let releaseCont = pingGate.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.released = true
+            let c = state.release
+            state.release = nil
+            return c
+        }
+        releaseCont?.resume()
+        await gatedTask.value
+        #expect(gatedTakeover.isSystemProxyActive)
+        #expect(!gatedTakeover.isAwaitingHelperApproval)
+        #expect(gatedController.handleGlobalMouseDown())
+        #expect(!gatedController.isPanelOpen)
     }
 
     @Test func keyboardRoutingRespectsTextViewFirstResponderExceptEscapeAndShortcuts() throws {
@@ -610,6 +785,50 @@ struct MenuBarControllerTests {
         #expect(expandedHeight == initialHeight + 2 * Metrics.rowHeight)
     }
 
+    @Test func subscriptionsFlyoutWindowResizesWhenClipboardImportAddsSubscription() async throws {
+        let first = Subscription(
+            id: "sub-1",
+            name: "Tokyo",
+            url: try #require(URL(string: "https://example.com/tokyo"))
+        )
+        let second = Subscription(
+            id: "sub-2",
+            name: "Osaka",
+            url: try #require(URL(string: "https://example.com/osaka"))
+        )
+        let store = ObservableSubscriptions([first])
+        let model = MenuBarModel(
+            subscriptions: { store.list },
+            activeSubscriptionID: { first.id },
+            clipboardText: { second.url.absoluteString },
+            onImportSubscriptionFromClipboard: { _ in
+                store.list.append(second)
+                return nil
+            }
+        )
+        let (controller, _) = openController(model)
+
+        model.toggleFlyout(.subscriptions, anchorOffset: 100)
+        let flyoutWindow = try #require(controller.flyoutWindow)
+        settle(controller.window, flyoutWindow)
+        let initialPlacementHeight = try #require(controller.flyoutPlacement?.panelFrame.height)
+        let initialWindowHeight = flyoutWindow.frame.height
+
+        model.importSubscriptionFromClipboard()
+        while model.isImportingFromClipboard {
+            await Task.yield()
+        }
+        settle(controller.window, flyoutWindow)
+
+        let expandedPlacementHeight = try #require(controller.flyoutPlacement?.panelFrame.height)
+        let expandedFrameHeight = try #require(controller.flyoutFrameInWindow?.height)
+        #expect(expandedPlacementHeight == initialPlacementHeight + Metrics.twoLineRowHeight)
+        #expect(expandedFrameHeight == expandedPlacementHeight)
+        #expect(flyoutWindow.frame.height == initialWindowHeight + Metrics.twoLineRowHeight)
+        #expect(controller.flyoutWindow === flyoutWindow)
+        #expect(model.activeFlyout == .subscriptions)
+    }
+
     @Test func keyboardOnlyOpensNavigatesAndDismissesIssuesFlyoutFromMainPanel() async throws {
         var openedSettings = 0
         var openedMain = 0
@@ -683,4 +902,11 @@ private final class ObservableStatusInputs {
     var subscriptionsLoadError: String?
     var isSystemProxyOn = false
     var isTUNOn = false
+}
+
+@MainActor
+@Observable
+private final class ObservableSubscriptions {
+    var list: [Subscription]
+    init(_ list: [Subscription]) { self.list = list }
 }

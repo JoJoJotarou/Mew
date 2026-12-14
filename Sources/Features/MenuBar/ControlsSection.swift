@@ -9,6 +9,7 @@ struct ControlsSection: View {
     let model: MenuBarModel
 
     var body: some View {
+        let isTakeoverMutating = model.isSystemProxyBusy || model.isTUNBusy
         VStack(spacing: 0) {
             controlRow(icon: "network") {
                 Text("System Proxy", bundle: .module)
@@ -20,6 +21,7 @@ struct ControlsSection: View {
                         set: { model.setSystemProxyEnabled($0) }
                     ),
                     isBusy: model.isSystemProxyBusy,
+                    isMutating: isTakeoverMutating,
                     isDisabledByCoreState: !model.isCoreRunning && !model.isSystemProxyOn,
                     hint: Text("Route macOS HTTP, HTTPS, and SOCKS traffic through Mew.", bundle: .module),
                     disabledHint: Text("Start the core to enable System Proxy.", bundle: .module)
@@ -36,6 +38,7 @@ struct ControlsSection: View {
                         set: { model.setTUNEnabled($0) }
                     ),
                     isBusy: model.isTUNBusy,
+                    isMutating: isTakeoverMutating,
                     isDisabledByCoreState: !model.isCoreRunning && !model.isTUNOn,
                     hint: Text("Capture all device traffic through a virtual network interface.", bundle: .module),
                     disabledHint: Text("Start the core to enable TUN Mode.", bundle: .module)
@@ -87,11 +90,12 @@ struct ControlsSection: View {
         label: Text,
         isOn: Binding<Bool>,
         isBusy: Bool,
+        isMutating: Bool,
         isDisabledByCoreState: Bool,
         hint: Text,
         disabledHint: Text
     ) -> some View {
-        let isDisabled = isBusy || isDisabledByCoreState
+        let isDisabled = isMutating || isDisabledByCoreState
         let effectiveHint = isDisabledByCoreState ? disabledHint : hint
         return HStack(spacing: Metrics.columnSpacing) {
             if isBusy {
@@ -148,11 +152,23 @@ private struct TakeoverNoticeRow: View {
     @State private var isActionHovered = false
 
     private var showsLoginItemsButton: Bool {
-        notice == .requiresHelperApproval || notice == .helperUnavailable
+        notice == .awaitingHelperApproval || notice == .helperUnavailable
     }
 
-    private var showsDismissButton: Bool {
-        notice != .requiresHelperApproval
+    private var dismissLabel: Text {
+        if notice == .awaitingHelperApproval {
+            Text("Cancel helper approval", bundle: .module)
+        } else {
+            Text("Dismiss notice", bundle: .module)
+        }
+    }
+
+    private var dismissTooltip: Text {
+        if notice == .awaitingHelperApproval {
+            Text("Cancel waiting for Login Items approval.", bundle: .module)
+        } else {
+            Text("Dismiss this message.", bundle: .module)
+        }
     }
 
     var body: some View {
@@ -171,40 +187,36 @@ private struct TakeoverNoticeRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(Text(verbatim: notice.localizedMessage))
 
-            if showsLoginItemsButton || showsDismissButton {
-                HStack(spacing: 0) {
-                    if showsLoginItemsButton {
-                        Button(action: onOpenLoginItems) {
-                            Text("Login Items…", bundle: .module)
-                                .font(Typography.inlineButton)
-                                .foregroundStyle(Color.accentColor)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background {
-                                    if isActionHovered {
-                                        RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
-                                            .fill(Color(nsColor: .secondarySystemFill))
-                                    }
+            HStack(spacing: 0) {
+                if showsLoginItemsButton {
+                    Button(action: onOpenLoginItems) {
+                        Text("Login Items…", bundle: .module)
+                            .font(Typography.inlineButton)
+                            .foregroundStyle(Color.accentColor)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background {
+                                if isActionHovered {
+                                    RoundedRectangle(cornerRadius: Radius.iconButtonWash, style: .continuous)
+                                        .fill(Color(nsColor: .secondarySystemFill))
                                 }
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, showsDismissButton ? -2 : -6)
-                        .onHover { isActionHovered = $0 }
-                        .help(Text("Open Login Items in System Settings to approve Mew's helper.", bundle: .module))
+                            }
                     }
-
-                    if showsDismissButton {
-                        PanelIconButton(
-                            systemName: "xmark",
-                            label: Text("Dismiss notice", bundle: .module),
-                            tooltip: Text("Dismiss this message.", bundle: .module),
-                            action: onDismiss
-                        )
-                        .padding(.trailing, -4)
-                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, -2)
+                    .onHover { isActionHovered = $0 }
+                    .help(Text("Open Login Items in System Settings to approve Mew's helper.", bundle: .module))
                 }
+
+                PanelIconButton(
+                    systemName: "xmark",
+                    label: dismissLabel,
+                    tooltip: dismissTooltip,
+                    action: onDismiss
+                )
+                .padding(.trailing, -4)
             }
         }
         .padding(.horizontal, Metrics.gutter)

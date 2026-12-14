@@ -14,6 +14,8 @@ struct LiveMihomoClientRequestTests {
         let urlString: String
         let authorization: String?
         let timeoutInterval: TimeInterval
+        let contentType: String?
+        let body: Data?
     }
 
     private final class StubURLProtocol: URLProtocol {
@@ -31,11 +33,20 @@ struct LiveMihomoClientRequestTests {
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
         override func startLoading() {
+            let body: Data?
+            do {
+                body = try Self.body(of: request)
+            } catch {
+                client?.urlProtocol(self, didFailWithError: error)
+                return
+            }
             let entry = RecordedRequest(
                 method: request.httpMethod ?? "",
                 urlString: request.url?.absoluteString ?? "",
                 authorization: request.value(forHTTPHeaderField: "Authorization"),
-                timeoutInterval: request.timeoutInterval
+                timeoutInterval: request.timeoutInterval,
+                contentType: request.value(forHTTPHeaderField: "Content-Type"),
+                body: body
             )
             Self.recorded.withLock { $0.append(entry) }
             let response = HTTPURLResponse(
@@ -50,6 +61,39 @@ struct LiveMihomoClientRequestTests {
         }
 
         override func stopLoading() {}
+
+        private static func body(of request: URLRequest) throws -> Data? {
+            if let body = request.httpBody { return body }
+            guard let stream = request.httpBodyStream else { return nil }
+            stream.open()
+            defer { stream.close() }
+            var body = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count >= 0 else { throw stream.streamError ?? URLError(.cannotDecodeContentData) }
+                if count == 0 { return body }
+                body.append(contentsOf: buffer.prefix(count))
+            }
+        }
+    }
+
+    @Test func tunSwitchOnlyPatchesTheEnableField() async throws {
+        let client = makeStubClient(port: 19876, secret: "tun-secret")
+
+        try await client.setTUNEnabled(true)
+        try await client.setTUNEnabled(false)
+
+        let requests = StubURLProtocol.requests
+        try #require(requests.count == 2)
+        for (request, enabled) in zip(requests, [true, false]) {
+            #expect(request.method == "PATCH")
+            #expect(request.urlString == "http://127.0.0.1:19876/configs")
+            #expect(request.authorization == "Bearer tun-secret")
+            #expect(request.contentType == "application/json")
+            let body = try #require(request.body)
+            #expect(try JSONDecoder().decode([String: [String: Bool]].self, from: body) == ["tun": ["enable": enabled]])
+        }
     }
 
     private func makeStubClient(port: UInt16 = 9090, secret: String = "test-secret") -> LiveMihomoClient {

@@ -302,6 +302,9 @@ struct SettingsModelTests {
             CoreStatusText.failure(.process(.launchFailed("permission denied")))
                 == "Core failed to launch: permission denied")
         #expect(
+            CoreStatusText.failure(.process(.helperUnavailable(.notApproved)))
+                == "Privileged helper is unavailable. Reinstall Mew or check Login Items.")
+        #expect(
             CoreStatusText.failure(.process(.notReady(reason: "timeout", log: [])))
                 == "Core did not become ready: timeout")
         #expect(

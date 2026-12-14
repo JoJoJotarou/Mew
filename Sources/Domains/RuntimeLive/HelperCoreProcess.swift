@@ -7,19 +7,32 @@ import Mihomo
 import Runtime
 import os
 
-/// Hybrid `CoreProcess` implementing D7:
+/// Hybrid `CoreProcess` implementing on-demand privileged execution:
 ///
-/// - When the privileged helper is `.enabled` and responds to `ping()`, computes the SHA-256 of
-///   the bundled core binary, generates a fresh 64-hex `CLASH_OVERRIDE_SECRET`, delegates launch to
-///   `HelperClient.startCore(...)`, and runs controller + SOCKS5 + forwarding-marker readiness checks.
-/// - When the helper is not `.enabled` or fails `ping()`, transparently falls back to the
-///   unprivileged `fallback` `CoreProcess` (`LiveCoreProcess`).
+/// - When `requiresPrivilegedCore` is `false` (normal / System Proxy mode), launches the
+///   unprivileged `fallback` `CoreProcess` (`LiveCoreProcess`) directly without touching the
+///   root helper, keeping connection continuity and user-space logs intact.
+/// - When `requiresPrivilegedCore` is `true` (TUN Mode) and the privileged helper is `.enabled`
+///   and answers `ping()` with matching protocol version and host app bundle path, delegates
+///   launch to `HelperClient.startCore(...)` with a cached SHA-256 and fresh 64-hex secret.
+/// - When privileged execution is required, an unavailable or mismatched helper fails the
+///   start with a typed error.
 /// - On `stop()`, stops whichever backend started the active core.
 public actor HelperCoreProcess: CoreProcess {
     public enum ActiveBackend: Sendable, Equatable {
         case none
         case helper(pid: Int32)
         case fallback
+    }
+
+    private struct BinaryHashCache: Equatable, Sendable {
+        let path: String
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let sha256: String
     }
 
     public typealias PortTakenCheck = @Sendable (_ port: UInt16) async -> Bool
@@ -31,6 +44,7 @@ public actor HelperCoreProcess: CoreProcess {
     private let helperClient: any HelperClient
     private let fallback: any CoreProcess
     private let coreBinaryURL: URL
+    private let expectedHostAppBundlePath: String?
     private let expectedVersion: String
     private let readyTimeout: Duration
     private let makeClient: LiveCoreProcess.MakeClient
@@ -38,8 +52,24 @@ public actor HelperCoreProcess: CoreProcess {
     private let controllerPortReadyCheck: ControllerPortReadyCheck
     private let socks5HandshakeCheck: SOCKS5HandshakeCheck
     private let secretGenerator: SecretGenerator
+    private nonisolated let helperBackendActive = OSAllocatedUnfairLock(initialState: false)
 
-    public private(set) var activeBackend: ActiveBackend = .none
+    public private(set) var activeBackend: ActiveBackend = .none {
+        didSet {
+            let isHelper =
+                if case .helper = activeBackend {
+                    true
+                } else {
+                    false
+                }
+            helperBackendActive.withLock { $0 = isHelper }
+        }
+    }
+    /// Nonisolated snapshot of whether the active core is running inside the root helper.
+    public nonisolated var isUsingHelperBackend: Bool {
+        helperBackendActive.withLock { $0 }
+    }
+    private var cachedBinaryHash: BinaryHashCache?
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
@@ -47,6 +77,7 @@ public actor HelperCoreProcess: CoreProcess {
         helperClient: any HelperClient,
         fallback: any CoreProcess,
         coreBinaryURL: URL,
+        expectedHostAppBundlePath: String? = nil,
         expectedVersion: String,
         readyTimeout: Duration = .seconds(10),
         makeClient: @escaping LiveCoreProcess.MakeClient,
@@ -58,6 +89,7 @@ public actor HelperCoreProcess: CoreProcess {
         self.helperClient = helperClient
         self.fallback = fallback
         self.coreBinaryURL = coreBinaryURL
+        self.expectedHostAppBundlePath = expectedHostAppBundlePath
         self.expectedVersion = expectedVersion
         self.readyTimeout = readyTimeout
         self.makeClient = makeClient
@@ -76,6 +108,14 @@ public actor HelperCoreProcess: CoreProcess {
     }
 
     public func start(configuration: String, ports: CorePorts) async throws(CoreProcessError) -> any MihomoClient {
+        try await start(configuration: configuration, ports: ports, requiresPrivilegedCore: false)
+    }
+
+    public func start(
+        configuration: String,
+        ports: CorePorts,
+        requiresPrivilegedCore: Bool
+    ) async throws(CoreProcessError) -> any MihomoClient {
         await takeTurn()
         defer { endTurn() }
         if Task.isCancelled { throw .cancelled }
@@ -83,13 +123,13 @@ public actor HelperCoreProcess: CoreProcess {
         await stopActiveBackend()
         if Task.isCancelled { throw .cancelled }
 
-        let shouldUseHelper = await probeHelperAvailability()
-        if Task.isCancelled { throw .cancelled }
-
-        if shouldUseHelper {
-            return try await startViaHelper(configuration: configuration, ports: ports)
+        guard requiresPrivilegedCore else {
+            return try await startViaFallback(configuration: configuration, ports: ports)
         }
-        return try await startViaFallback(configuration: configuration, ports: ports)
+
+        try await requireHelperAvailability()
+        if Task.isCancelled { throw .cancelled }
+        return try await startViaHelper(configuration: configuration, ports: ports)
     }
 
     public func stop() async {
@@ -118,22 +158,36 @@ public actor HelperCoreProcess: CoreProcess {
 
     // MARK: - Backend Selection & Lifecycle
 
-    private func probeHelperAvailability() async -> Bool {
+    private func requireHelperAvailability() async throws(CoreProcessError) {
         let status = await helperClient.registrationStatus()
-        guard status == .enabled else {
-            Log.runtime.info(
-                "Helper status is \(String(describing: status), privacy: .public); using unprivileged core fallback"
-            )
-            return false
+        if Task.isCancelled { throw .cancelled }
+        switch status {
+        case .enabled:
+            break
+        case .requiresApproval:
+            throw .helperUnavailable(.notApproved)
+        case .notRegistered, .notFound:
+            throw .helperUnavailable(.unavailable)
         }
+
+        let pingInfo: HelperPingInfo
         do {
-            _ = try await helperClient.ping()
-            return true
+            pingInfo = try await helperClient.ping()
         } catch {
-            Log.runtime.warning(
-                "Helper ping failed (\(String(describing: error), privacy: .public)); falling back to unprivileged core"
+            if Task.isCancelled { throw .cancelled }
+            throw .helperUnavailable(error)
+        }
+        if Task.isCancelled { throw .cancelled }
+        guard pingInfo.protocolVersion == HelperIdentity.protocolVersion else {
+            throw .helperUnavailable(
+                .invalidResponse(
+                    "helper protocol version \(pingInfo.protocolVersion), expected \(HelperIdentity.protocolVersion)"))
+        }
+        if let expectedHostAppBundlePath, pingInfo.hostAppBundlePath != expectedHostAppBundlePath {
+            throw .helperUnavailable(
+                .invalidResponse(
+                    "helper belongs to \(pingInfo.hostAppBundlePath ?? "<nil>"), expected \(expectedHostAppBundlePath)")
             )
-            return false
         }
     }
 
@@ -162,13 +216,7 @@ public actor HelperCoreProcess: CoreProcess {
             throw .launchFailed("cannot resolve core binary path: \(error)")
         }
 
-        let binarySHA256: String
-        switch BinaryIntegrityVerifier.computeSHA256(atPath: resolvedPath) {
-        case .success(let digest):
-            binarySHA256 = digest
-        case .failure(let error):
-            throw .launchFailed("cannot hash core binary at \(resolvedPath): \(error)")
-        }
+        let binarySHA256 = try resolveCoreBinarySHA256(atPath: resolvedPath)
 
         for (port, use) in [(ports.mixed, CoreProcessError.PortUse.mixed), (ports.controller, .controller)] {
             if await portTakenCheck(port) {
@@ -197,7 +245,8 @@ public actor HelperCoreProcess: CoreProcess {
             }
             // Best-effort cleanup in case the helper started the core right around a timeout or interruption.
             try? await helperClient.stopCore()
-            throw .launchFailed("helper startCore failed: \(error)")
+            if Task.isCancelled { throw .cancelled }
+            throw .helperUnavailable(error)
         }
 
         activeBackend = .helper(pid: startInfo.pid)
@@ -319,6 +368,44 @@ public actor HelperCoreProcess: CoreProcess {
 
     public static func generateSecret() -> String {
         (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+    }
+
+    private func resolveCoreBinarySHA256(atPath resolvedPath: String) throws(CoreProcessError) -> String {
+        var st = stat()
+        let hasStat = Darwin.lstat(resolvedPath, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+        if hasStat,
+            let cached = cachedBinaryHash,
+            cached.path == resolvedPath,
+            cached.device == st.st_dev,
+            cached.inode == st.st_ino,
+            cached.size == st.st_size,
+            cached.mtimeSec == st.st_mtimespec.tv_sec,
+            cached.mtimeNsec == st.st_mtimespec.tv_nsec
+        {
+            return cached.sha256
+        }
+
+        let digest: String
+        switch BinaryIntegrityVerifier.computeSHA256(atPath: resolvedPath) {
+        case .success(let computed):
+            digest = computed
+        case .failure(let error):
+            throw .launchFailed("cannot hash core binary at \(resolvedPath): \(error)")
+        }
+        if hasStat {
+            cachedBinaryHash = BinaryHashCache(
+                path: resolvedPath,
+                device: st.st_dev,
+                inode: st.st_ino,
+                size: st.st_size,
+                mtimeSec: st.st_mtimespec.tv_sec,
+                mtimeNsec: st.st_mtimespec.tv_nsec,
+                sha256: digest
+            )
+        } else {
+            cachedBinaryHash = nil
+        }
+        return digest
     }
 
     private static func realPath(_ url: URL) throws -> String {

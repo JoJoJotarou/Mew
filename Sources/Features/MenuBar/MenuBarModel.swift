@@ -586,9 +586,12 @@ public final class MenuBarModel {
         }
     }
 
-    /// Dismisses the panel and opens System Settings › Login Items.
+    /// Opens System Settings › Login Items, dismissing the panel unless Mew is actively
+    /// waiting for Login Items approval in place.
     public func requestOpenLoginItemsSettings() {
-        dismissPanel()
+        if takeoverNotice != .awaitingHelperApproval {
+            dismissPanel()
+        }
         guard let onOpenLoginItemsSettings else { return }
         Task { @MainActor in
             await onOpenLoginItemsSettings()
@@ -851,6 +854,8 @@ public final class MenuBarModel {
                 self.isImportingFromClipboard = false
                 if let error {
                     self.clipboardImportError = error
+                } else if self.activeFlyout?.kind == .subscriptions {
+                    self.notifySubscriptionsFlyoutLayoutChanged()
                 } else {
                     self.syncKeyboardRowsIfOpen()
                 }
@@ -1786,6 +1791,13 @@ public final class MenuBarModel {
     /// Notifies `MenuBarController` to re-measure the issues flyout when the issue count changes.
     func notifyIssuesFlyoutLayoutChanged() {
         guard activeFlyout?.kind == .issues else { return }
+        syncKeyboardRows()
+        onFlyoutLayoutChange?()
+    }
+
+    /// Notifies `MenuBarController` to re-measure the subscriptions flyout when the subscription count changes.
+    func notifySubscriptionsFlyoutLayoutChanged() {
+        guard activeFlyout?.kind == .subscriptions else { return }
         syncKeyboardRows()
         onFlyoutLayoutChange?()
     }

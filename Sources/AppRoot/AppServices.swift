@@ -55,20 +55,37 @@ public struct AppServices {
             subscriptionStore: any SubscriptionStore = MockSubscriptionStore(),
             subscriptionUpdater: any SubscriptionUpdating = MockSubscriptionUpdater(),
             coreProcess: any CoreProcess = MockCoreProcess(),
-            helperClient: any HelperClient = MockHelperClient(status: .enabled),
-            systemProxyMonitor: any SystemProxyMonitor = MockSystemProxyMonitor(),
+            helperClient: (any HelperClient)? = nil,
+            systemProxyMonitor: (any SystemProxyMonitor)? = nil,
             trafficLedgerStore: any TrafficLedgerStore = MockTrafficLedgerStore(),
             openLogsFolder: @escaping @MainActor () -> Void = {},
             geoUpdatedAt: @escaping @MainActor () -> Date? = { nil },
             copyToPasteboard: @escaping @MainActor (String) -> Void = { _ in }
         ) -> Self {
-            Self(
+            let resolvedMonitor = systemProxyMonitor ?? MockSystemProxyMonitor()
+            let resolvedHelper: any HelperClient
+            if let helperClient {
+                resolvedHelper = helperClient
+                if systemProxyMonitor == nil,
+                    let mockHelper = helperClient as? MockHelperClient,
+                    let mockMonitor = resolvedMonitor as? MockSystemProxyMonitor,
+                    mockHelper.linkedSystemProxyMonitor == nil
+                {
+                    mockHelper.linkedSystemProxyMonitor = mockMonitor
+                }
+            } else {
+                resolvedHelper = MockHelperClient(
+                    status: .enabled,
+                    linkedSystemProxyMonitor: resolvedMonitor as? MockSystemProxyMonitor
+                )
+            }
+            return Self(
                 platform: platform,
                 subscriptionStore: subscriptionStore,
                 subscriptionUpdater: subscriptionUpdater,
                 coreProcess: coreProcess,
-                helperClient: helperClient,
-                systemProxyMonitor: systemProxyMonitor,
+                helperClient: resolvedHelper,
+                systemProxyMonitor: resolvedMonitor,
                 trafficLedgerStore: trafficLedgerStore,
                 openLogsFolder: openLogsFolder,
                 geoUpdatedAt: geoUpdatedAt,

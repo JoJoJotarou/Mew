@@ -64,6 +64,7 @@
 
         private struct State: Sendable {
             var status: HelperRegistrationStatus
+            var requiresApprovalOnRegister: Bool
             var registerCount = 0
             var unregisterCount = 0
             var pingCount = 0
@@ -84,6 +85,7 @@
             var publishDNSHandler: PublishDNSHandler?
             var clearDNSHandler: ClearDNSHandler?
             var openLoginItemsSettingsHandler: OpenLoginItemsSettingsHandler?
+            var linkedSystemProxyMonitor: MockSystemProxyMonitor?
         }
 
         private let state: OSAllocatedUnfairLock<State>
@@ -99,11 +101,13 @@
             restoreSystemProxyHandler: RestoreSystemProxyHandler? = nil,
             publishDNSHandler: PublishDNSHandler? = nil,
             clearDNSHandler: ClearDNSHandler? = nil,
-            openLoginItemsSettingsHandler: OpenLoginItemsSettingsHandler? = nil
+            openLoginItemsSettingsHandler: OpenLoginItemsSettingsHandler? = nil,
+            linkedSystemProxyMonitor: MockSystemProxyMonitor? = nil
         ) {
             self.state = OSAllocatedUnfairLock(
                 initialState: State(
                     status: status,
+                    requiresApprovalOnRegister: status == .requiresApproval,
                     registerHandler: registerHandler,
                     unregisterHandler: unregisterHandler,
                     pingHandler: pingHandler,
@@ -113,14 +117,24 @@
                     restoreSystemProxyHandler: restoreSystemProxyHandler,
                     publishDNSHandler: publishDNSHandler,
                     clearDNSHandler: clearDNSHandler,
-                    openLoginItemsSettingsHandler: openLoginItemsSettingsHandler
+                    openLoginItemsSettingsHandler: openLoginItemsSettingsHandler,
+                    linkedSystemProxyMonitor: linkedSystemProxyMonitor
                 )
             )
         }
 
         public var status: HelperRegistrationStatus {
             get { state.withLock { $0.status } }
-            set { state.withLock { $0.status = newValue } }
+            set {
+                state.withLock { current in
+                    current.status = newValue
+                    if newValue == .enabled {
+                        current.requiresApprovalOnRegister = false
+                    } else if newValue == .requiresApproval {
+                        current.requiresApprovalOnRegister = true
+                    }
+                }
+            }
         }
 
         public var registerCount: Int {
@@ -213,6 +227,11 @@
             set { state.withLock { $0.openLoginItemsSettingsHandler = newValue } }
         }
 
+        public var linkedSystemProxyMonitor: MockSystemProxyMonitor? {
+            get { state.withLock { $0.linkedSystemProxyMonitor } }
+            set { state.withLock { $0.linkedSystemProxyMonitor = newValue } }
+        }
+
         public func registrationStatus() async -> HelperRegistrationStatus {
             state.withLock { $0.status }
         }
@@ -225,7 +244,17 @@
             if let handler {
                 try await handler().get()
             } else {
-                state.withLock { $0.status = .enabled }
+                let requiresApproval = state.withLock { current -> Bool in
+                    if current.status == .requiresApproval || current.requiresApprovalOnRegister {
+                        current.status = .requiresApproval
+                        return true
+                    }
+                    current.status = .enabled
+                    return false
+                }
+                if requiresApproval {
+                    throw .notApproved
+                }
             }
         }
 
@@ -242,12 +271,15 @@
         }
 
         public func ping() async throws(HelperClientError) -> HelperPingInfo {
-            let handler = state.withLock { current -> PingHandler? in
+            let (handler, currentStatus) = state.withLock { current -> (PingHandler?, HelperRegistrationStatus) in
                 current.pingCount += 1
-                return current.pingHandler
+                return (current.pingHandler, current.status)
             }
             if let handler {
                 return try await handler().get()
+            }
+            guard currentStatus == .enabled else {
+                throw .unavailable
             }
             return HelperPingInfo(
                 protocolVersion: 1,
@@ -297,24 +329,42 @@
             mixedPort: UInt16,
             bypassDomains: [String]
         ) async throws(HelperClientError) {
-            let handler = state.withLock { current -> SetSystemProxyHandler? in
+            let (handler, monitor) = state.withLock { current -> (SetSystemProxyHandler?, MockSystemProxyMonitor?) in
                 current.setSystemProxyCalls.append(
                     SetSystemProxyCall(host: host, mixedPort: mixedPort, bypassDomains: bypassDomains)
                 )
-                return current.setSystemProxyHandler
+                return (current.setSystemProxyHandler, current.linkedSystemProxyMonitor)
             }
             if let handler {
                 try await handler(host, mixedPort, bypassDomains).get()
+            } else if let monitor {
+                monitor.snapshot = SystemProxySnapshot(
+                    httpEnabled: true,
+                    httpHost: host,
+                    httpPort: Int(mixedPort),
+                    httpsEnabled: true,
+                    httpsHost: host,
+                    httpsPort: Int(mixedPort),
+                    socksEnabled: true,
+                    socksHost: host,
+                    socksPort: Int(mixedPort),
+                    bypassDomains: bypassDomains,
+                    autoConfigEnabled: false,
+                    autoDiscoveryEnabled: false
+                )
             }
         }
 
         public func restoreSystemProxy() async throws(HelperClientError) {
-            let handler = state.withLock { current -> RestoreSystemProxyHandler? in
+            let (handler, monitor) = state.withLock {
+                current -> (RestoreSystemProxyHandler?, MockSystemProxyMonitor?) in
                 current.restoreSystemProxyCount += 1
-                return current.restoreSystemProxyHandler
+                return (current.restoreSystemProxyHandler, current.linkedSystemProxyMonitor)
             }
             if let handler {
                 try await handler().get()
+            } else if let monitor {
+                monitor.snapshot = SystemProxySnapshot()
             }
         }
 

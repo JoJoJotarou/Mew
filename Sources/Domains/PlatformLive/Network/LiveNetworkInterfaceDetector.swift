@@ -202,7 +202,7 @@ public struct LiveNetworkInterfaceDetector: NetworkInterfaceDetector {
 
     // MARK: - Read-only system inspection
 
-    private static func readInterfaceSnapshots() -> [NetworkInterfaceSnapshot] {
+    static func readInterfaceSnapshots() -> [NetworkInterfaceSnapshot] {
         var ifaddrPointer: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddrPointer) == 0, let first = ifaddrPointer else {
             return []

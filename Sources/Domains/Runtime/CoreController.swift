@@ -52,6 +52,10 @@ public struct CoreRunningInfo: Equatable, Sendable {
     public let overrides: [Override]
     public let usesFakeIP: Bool
     public let tunEnabled: Bool
+    /// TUN configuration loaded at privileged launch, retained while the inbound is disabled.
+    public let preparedTUN: TUNSettings?
+    public let tunConfiguration: CoreConfigs.Tun?
+    public var isPrivileged: Bool { preparedTUN != nil }
 
     public init(
         profile: CoreProfileSummary,
@@ -59,7 +63,9 @@ public struct CoreRunningInfo: Equatable, Sendable {
         mode: ProxyMode,
         overrides: [Override],
         usesFakeIP: Bool = false,
-        tunEnabled: Bool = false
+        tunEnabled: Bool = false,
+        preparedTUN: TUNSettings? = nil,
+        tunConfiguration: CoreConfigs.Tun? = nil
     ) {
         self.profile = profile
         self.ports = ports
@@ -67,6 +73,8 @@ public struct CoreRunningInfo: Equatable, Sendable {
         self.overrides = overrides
         self.usesFakeIP = usesFakeIP
         self.tunEnabled = tunEnabled
+        self.preparedTUN = preparedTUN
+        self.tunConfiguration = tunConfiguration
     }
 }
 
@@ -120,7 +128,8 @@ public final class CoreController {
     /// If validation or composition fails while a core is currently running or starting, the
     /// active core is stopped and `client` is cleared so traffic never silently continues
     /// under the previous profile.
-    public func apply(profile: CoreProfile, settings: CoreSettings) async {
+    public func apply(profile: CoreProfile, settings: CoreSettings, allowTUNSwitch: Bool = false) async {
+        let reuse = allowTUNSwitch && canSwitchTUN(profile: profile, settings: settings)
         generation &+= 1
         let myGeneration = generation
         modeGeneration &+= 1
@@ -147,6 +156,7 @@ public final class CoreController {
                 profile: profile,
                 settings: settings,
                 wasActive: wasActive,
+                switchTUN: reuse,
                 previousTask: previousTask,
                 previousModeTask: previousModeTask
             )
@@ -255,7 +265,9 @@ public final class CoreController {
                 mode: mode,
                 overrides: latest.overrides,
                 usesFakeIP: latest.usesFakeIP,
-                tunEnabled: latest.tunEnabled
+                tunEnabled: latest.tunEnabled,
+                preparedTUN: latest.preparedTUN,
+                tunConfiguration: latest.tunConfiguration
             ))
         onRunningModeChanged?(mode)
     }
@@ -325,11 +337,52 @@ public final class CoreController {
         }
     }
 
+    private func canSwitchTUN(profile: CoreProfile, settings: CoreSettings) -> Bool {
+        guard activeTask == nil, modeTask == nil, case .running(let info) = state,
+            let prepared = info.preparedTUN, lastProfile == profile, var previous = lastSettings,
+            (settings.tun?.enabled ?? false) != info.tunEnabled
+        else { return false }
+        previous.tun = settings.tun
+        return previous == settings && (settings.tun?.enabled != true || settings.tun == prepared)
+    }
+
+    private func patchTUN(
+        settings: CoreSettings, info: CoreRunningInfo, client: any MihomoClient, generation current: UInt64
+    ) async {
+        let configs: CoreConfigs
+        do {
+            try await client.setTUNEnabled(settings.tun?.enabled ?? false)
+            guard current == generation else { return }
+            configs = try await client.configs()
+        } catch {
+            await failBeforeStart(
+                .verificationFailed("TUN update failed: \(error)"), generation: current, wasActive: true)
+            return
+        }
+        guard current == generation else { return }
+        if Task.isCancelled {
+            await cancelLatest(generation: current, stopProcess: true)
+            return
+        }
+        if let mismatch = Self.verificationMismatch(configs: configs, expected: settings) {
+            await failBeforeStart(.verificationFailed(mismatch), generation: current, wasActive: true)
+            return
+        }
+        // Only the inbound changes. The internal DNS resolver and fake-IP pool stay warm.
+        state = .running(
+            CoreRunningInfo(
+                profile: info.profile, ports: info.ports, mode: info.mode, overrides: info.overrides,
+                usesFakeIP: info.usesFakeIP, tunEnabled: configs.tun.enable,
+                preparedTUN: info.preparedTUN, tunConfiguration: configs.tun
+            ))
+    }
+
     private func runApply(
         generation myGeneration: UInt64,
         profile: CoreProfile,
         settings: CoreSettings,
         wasActive: Bool,
+        switchTUN: Bool,
         previousTask: Task<Void, Never>?,
         previousModeTask: Task<Void, Never>?
     ) async {
@@ -343,6 +396,11 @@ public final class CoreController {
         await previousTask?.value
         await previousModeTask?.value
         guard generation == myGeneration else { return }
+
+        if switchTUN, case .running(let info) = state, let client {
+            await patchTUN(settings: settings, info: info, client: client, generation: myGeneration)
+            return
+        }
 
         if settings.mixedPort == 0 {
             await failBeforeStart(.invalidPort(0, use: .mixed), generation: myGeneration, wasActive: wasActive)
@@ -409,10 +467,15 @@ public final class CoreController {
         client = nil
         state = .starting(profile: summary, ports: ports)
 
+        let requiresPrivilegedCore = settings.tun?.enabled ?? false
         let startedClient: any MihomoClient
         do {
             let yaml = String(decoding: runtimeConfig.yaml, as: UTF8.self)
-            startedClient = try await process.start(configuration: yaml, ports: ports)
+            startedClient = try await process.start(
+                configuration: yaml,
+                ports: ports,
+                requiresPrivilegedCore: requiresPrivilegedCore
+            )
         } catch .cancelled {
             guard generation == myGeneration else { return }
             await cancelLatest(generation: myGeneration, stopProcess: true)
@@ -455,7 +518,11 @@ public final class CoreController {
             state = .starting(profile: summary, ports: ports)
             do {
                 let retryYAML = String(decoding: runtimeConfig.yaml, as: UTF8.self)
-                startedClient = try await process.start(configuration: retryYAML, ports: ports)
+                startedClient = try await process.start(
+                    configuration: retryYAML,
+                    ports: ports,
+                    requiresPrivilegedCore: requiresPrivilegedCore
+                )
             } catch .cancelled {
                 guard generation == myGeneration else { return }
                 await cancelLatest(generation: myGeneration, stopProcess: true)
@@ -521,7 +588,9 @@ public final class CoreController {
                 mode: settings.mode,
                 overrides: runtimeConfig.overrides,
                 usesFakeIP: runtimeConfig.usesFakeIP,
-                tunEnabled: settings.tun?.enabled ?? false
+                tunEnabled: configs.tun.enable,
+                preparedTUN: requiresPrivilegedCore ? settings.tun : nil,
+                tunConfiguration: requiresPrivilegedCore ? configs.tun : nil
             ))
     }
 

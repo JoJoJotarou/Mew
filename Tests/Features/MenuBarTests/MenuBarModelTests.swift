@@ -443,7 +443,7 @@ struct MenuBarModelTests {
         )
         var proxyState = false
         var tunState = false
-        var notice: TakeoverNotice? = .requiresHelperApproval
+        var notice: TakeoverNotice? = .awaitingHelperApproval
         var proxyToggles: [Bool] = []
         var tunToggles: [Bool] = []
         var openedLoginItems = 0
@@ -472,8 +472,10 @@ struct MenuBarModelTests {
         )
 
         #expect(!model.isTakingOverTraffic)
-        #expect(model.takeoverNotice == .requiresHelperApproval)
-        #expect(!TakeoverNotice.requiresHelperApproval.localizedMessage.isEmpty)
+        #expect(model.takeoverNotice == .awaitingHelperApproval)
+        #expect(!TakeoverNotice.awaitingHelperApproval.localizedMessage.isEmpty)
+        #expect(!TakeoverNotice.systemProxyApprovalDeclined.localizedMessage.isEmpty)
+        #expect(!TakeoverNotice.tunApprovalDeclined.localizedMessage.isEmpty)
         #expect(!TakeoverNotice.helperUnavailable.localizedMessage.isEmpty)
         #expect(!TakeoverNotice.coreNotRunning.localizedMessage.isEmpty)
         #expect(TakeoverNotice.systemProxyFailed("boom").localizedMessage.contains("boom"))
@@ -495,12 +497,22 @@ struct MenuBarModelTests {
         #expect(model.isTUNOn)
         #expect(model.isTakingOverTraffic)
 
+        // While awaiting helper approval, reopening Login Items keeps the panel open in place.
         model.panelDidOpen()
         model.requestOpenLoginItemsSettings()
         while openedLoginItems == 0 {
             await Task.yield()
         }
         #expect(openedLoginItems == 1)
+        #expect(model.isPanelOpen)
+
+        // Outside awaiting approval (e.g. .helperUnavailable), opening Login Items dismisses the panel.
+        notice = .helperUnavailable
+        model.requestOpenLoginItemsSettings()
+        while openedLoginItems < 2 {
+            await Task.yield()
+        }
+        #expect(openedLoginItems == 2)
         #expect(!model.isPanelOpen)
 
         model.dismissTakeoverNotice()

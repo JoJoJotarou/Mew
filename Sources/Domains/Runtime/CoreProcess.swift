@@ -10,6 +10,15 @@ public protocol CoreProcess: Sendable {
     /// new controller secret. A start that fails leaves no process behind.
     func start(configuration: String, ports: CorePorts) async throws(CoreProcessError) -> any MihomoClient
 
+    /// Starts the core with `configuration`, requiring the privileged root helper when
+    /// `requiresPrivilegedCore` is `true` (e.g. when TUN Mode is enabled). A privileged start
+    /// fails if the helper cannot be used.
+    func start(
+        configuration: String,
+        ports: CorePorts,
+        requiresPrivilegedCore: Bool
+    ) async throws(CoreProcessError) -> any MihomoClient
+
     /// Ends the running core, if any, and returns once it has exited.
     func stop() async
 
@@ -18,6 +27,15 @@ public protocol CoreProcess: Sendable {
 }
 
 extension CoreProcess {
+    public func start(
+        configuration: String,
+        ports: CorePorts,
+        requiresPrivilegedCore: Bool
+    ) async throws(CoreProcessError) -> any MihomoClient {
+        guard !requiresPrivilegedCore else { throw .helperUnavailable(.unavailable) }
+        return try await start(configuration: configuration, ports: ports)
+    }
+
     public func allocateAvailablePort(excluding: UInt16) async -> UInt16? {
         nil
     }
@@ -55,6 +73,8 @@ public enum CoreProcessError: Error, Equatable {
     case missing(Part, path: String)
     /// The core could not be launched, or its home not prepared, with the system's reason.
     case launchFailed(String)
+    /// A privileged start could not use the helper; no unprivileged core was started.
+    case helperUnavailable(HelperClientError)
     /// The core did not become ready in time and was stopped. `reason` is the last check that
     /// failed; `log` the core's last lines.
     case notReady(reason: String, log: [String])

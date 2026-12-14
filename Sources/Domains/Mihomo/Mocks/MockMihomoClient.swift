@@ -61,6 +61,7 @@
             var configs: CoreConfigs
             var configsHandler: ConfigsHandler?
             var configsCallCount = 0
+            var tunHandler: (@Sendable (Bool) -> Result<Void, MihomoError>)?
             var setModeHandler: SetModeHandler?
             var setModeCalls: [String] = []
             var proxies: ProxySnapshot
@@ -383,6 +384,24 @@
                     allowLan: state.configs.allowLan,
                     bindAddress: state.configs.bindAddress,
                     tun: state.configs.tun
+                )
+            }
+        }
+
+        public var tunHandler: (@Sendable (Bool) -> Result<Void, MihomoError>)? {
+            get { state.withLock { $0.tunHandler } }
+            set { state.withLock { $0.tunHandler = newValue } }
+        }
+
+        public func setTUNEnabled(_ enabled: Bool) async throws(MihomoError) {
+            if Task.isCancelled { throw .cancelled }
+            if let handler = tunHandler { try handler(enabled).get() }
+            state.withLock { state in
+                let configs = state.configs
+                state.configs = CoreConfigs(
+                    mixedPort: configs.mixedPort, mode: configs.mode, logLevel: configs.logLevel,
+                    allowLan: configs.allowLan, bindAddress: configs.bindAddress,
+                    tun: .init(enable: enabled, device: enabled ? "utun7" : "", ipv4Addresses: ["198.18.0.1/30"])
                 )
             }
         }

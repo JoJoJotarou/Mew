@@ -60,8 +60,8 @@ public struct RuntimeBundle: Equatable, Sendable {
         )
     }
 
-    /// Creates a `HelperCoreProcess` that prefers the privileged helper when enabled and
-    /// falls back to `LiveCoreProcess` otherwise.
+    /// Creates a `HelperCoreProcess` that runs unprivileged `LiveCoreProcess` for normal and
+    /// System Proxy traffic and escalates to the privileged root helper on demand for TUN Mode.
     public func makeHybridProcess(
         helperClient: any HelperClient,
         readyTimeout: Duration = .seconds(10),
@@ -72,10 +72,25 @@ public struct RuntimeBundle: Equatable, Sendable {
             helperClient: helperClient,
             fallback: fallback,
             coreBinaryURL: core,
+            expectedHostAppBundlePath: Self.canonicalAppBundlePath(forCoreURL: core),
             expectedVersion: version,
             readyTimeout: readyTimeout,
             makeClient: makeClient
         )
+    }
+
+    private static func canonicalAppBundlePath(forCoreURL coreURL: URL) -> String? {
+        let resolved = coreURL.standardizedFileURL.resolvingSymlinksInPath()
+        let helpersDir = resolved.deletingLastPathComponent()
+        let contentsDir = helpersDir.deletingLastPathComponent()
+        let appBundle = contentsDir.deletingLastPathComponent()
+        guard helpersDir.lastPathComponent == "Helpers",
+            contentsDir.lastPathComponent == "Contents",
+            appBundle.pathExtension == "app"
+        else {
+            return nil
+        }
+        return appBundle.path
     }
 
     /// Most recent modification date across runtime GEO files in `home`, falling back to

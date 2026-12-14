@@ -509,7 +509,7 @@ struct AppNotificationCoordinatorTests {
     @Test func appModelIntegrationNotifiesWhenSystemProxyDisabledExternally() async {
         let preferences = MockPreferencesStore()
         let monitor = MockSystemProxyMonitor()
-        let helper = MockHelperClient(status: .enabled)
+        let helper = MockHelperClient(status: .enabled, linkedSystemProxyMonitor: monitor)
         let notifications = MockNotificationService()
         let model = AppModel(
             services: .mock(

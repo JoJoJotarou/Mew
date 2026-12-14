@@ -291,6 +291,16 @@
         }
       }
     },
+    "Privileged helper is unavailable. Reinstall Mew or check Login Items." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "特权辅助程序不可用。请重新安装 Mew 或检查登录项。"
+          }
+        }
+      }
+    },
     "Core failed to launch: %@" : {
       "localizations" : {
         "zh-Hans" : {
