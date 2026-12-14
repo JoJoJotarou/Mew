@@ -117,6 +117,11 @@ public final class CoreController {
     private var activeTask: Task<Void, Never>?
     private var modeTask: Task<Void, Never>?
 
+    package var runningGeneration: UInt64? {
+        guard activeTask == nil, case .running = state else { return nil }
+        return generation
+    }
+
     public init(process: any CoreProcess) {
         self.process = process
     }

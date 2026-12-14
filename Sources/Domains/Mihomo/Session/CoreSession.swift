@@ -134,6 +134,7 @@ public final class CoreSession {
 
     @ObservationIgnored public var onTrafficSample: (@MainActor (TrafficSample) -> Void)?
     @ObservationIgnored public var onConnectionSnapshot: (@MainActor (ConnectionSnapshot) -> Void)?
+    @ObservationIgnored package var onStreamUnreachable: (@MainActor () -> Void)?
 
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let stallTimeout: Duration
@@ -699,6 +700,7 @@ public final class CoreSession {
             }
             logsHealth = .disconnected(error)
         }
+        if case .unreachable = error { onStreamUnreachable?() }
     }
 
     private func handleStreamFailed(
@@ -725,6 +727,7 @@ public final class CoreSession {
             }
             logsHealth = .failed(error)
         }
+        if case .unreachable = error { onStreamUnreachable?() }
     }
 
     private func resetStallTimer(for kind: StreamKind) {

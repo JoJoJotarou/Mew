@@ -41,7 +41,7 @@ public final class AppModel {
     @ObservationIgnored private var geoUpdateTask: Task<Result<Void, MihomoError>, Never>?
     @ObservationIgnored private let lifecycleTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     @ObservationIgnored private let lifecycleRefreshTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
-    @ObservationIgnored private let coreHealthCheckTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    @ObservationIgnored private var coreHealthCheck: (generation: UInt64, task: Task<Void, Never>)?
     @ObservationIgnored private var lifecycleRefreshGeneration: UInt64 = 0
     @ObservationIgnored private weak var attachedClientObject: AnyObject?
 
@@ -267,15 +267,15 @@ public final class AppModel {
                 throw error
             }
         }
+        session.onStreamUnreachable = { [weak self] in self?.scheduleCoreLivenessVerification() }
         observeCoreSession()
-        observeSessionHealth()
         observeGeoUpdates()
     }
 
     deinit {
         lifecycleTask.withLock { $0 }?.cancel()
         lifecycleRefreshTask.withLock { $0 }?.cancel()
-        coreHealthCheckTask.withLock { $0 }?.cancel()
+        coreHealthCheck?.task.cancel()
     }
 
     /// Registers window-opening actions from the SwiftUI `App` scene before any window or panel appears.
@@ -452,11 +452,8 @@ public final class AppModel {
             return task
         }
         currentLifecycleRefreshTask?.cancel()
-        let currentHealthCheckTask = coreHealthCheckTask.withLock { state -> Task<Void, Never>? in
-            let task = state
-            state = nil
-            return task
-        }
+        let currentHealthCheckTask = coreHealthCheck?.task
+        coreHealthCheck = nil
         currentHealthCheckTask?.cancel()
         reloadPending = false
         let task = reloadTask
@@ -548,13 +545,13 @@ public final class AppModel {
 
     private func performLifecycleRefresh(for event: SystemLifecycleEvent) async {
         guard !Task.isCancelled, !isStopping else { return }
-        if case .running = core.state, let client = core.client {
+        if let generation = core.runningGeneration, let client = core.client {
             do throws(MihomoError) {
                 _ = try await client.configs()
             } catch .cancelled {
                 return
             } catch .unreachable(let detail) {
-                guard !Task.isCancelled, !isStopping, case .running = core.state else { return }
+                guard !Task.isCancelled, !isStopping, core.runningGeneration == generation else { return }
                 Log.app.error(
                     "core health check failed after lifecycle refresh: \(detail, privacy: .public)"
                 )
@@ -574,43 +571,29 @@ public final class AppModel {
         await onLifecycleRefresh?(event)
     }
 
-    private func observeSessionHealth() {
-        withObservationTracking {
-            let health = session.streamHealth
-            if !isStopping, case .failed(.unreachable) = health, case .running = core.state {
-                scheduleCoreLivenessVerification()
-            }
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, !self.isStopping else { return }
-                self.observeSessionHealth()
-            }
-        }
-    }
-
     private func scheduleCoreLivenessVerification() {
-        guard !isStopping, case .running = core.state, let client = core.client else { return }
+        guard !isStopping, let generation = core.runningGeneration, let client = core.client,
+            coreHealthCheck?.generation != generation
+        else { return }
+        coreHealthCheck?.task.cancel()
         let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.coreHealthCheckTask.withLock { $0 = nil } }
+            guard let self, !Task.isCancelled else { return }
+            defer {
+                if self.coreHealthCheck?.generation == generation { self.coreHealthCheck = nil }
+            }
             do throws(MihomoError) {
                 _ = try await client.configs()
             } catch .unreachable(let detail) {
-                guard !Task.isCancelled, !self.isStopping, case .running = self.core.state else { return }
+                guard !Task.isCancelled, !self.isStopping, self.core.runningGeneration == generation else { return }
                 Log.app.error(
-                    "core liveness check failed after persistent stream failure: \(detail, privacy: .public)"
+                    "core liveness check failed after stream disconnect: \(detail, privacy: .public)"
                 )
                 await self.handleUnexpectedCoreUnreachable(detail: detail)
             } catch {
                 // Core still reachable or task cancelled.
             }
         }
-        let previous = coreHealthCheckTask.withLock { current -> Task<Void, Never>? in
-            let prev = current
-            current = task
-            return prev
-        }
-        previous?.cancel()
+        coreHealthCheck = (generation, task)
     }
 
     private func handleUnexpectedCoreUnreachable(detail: String) async {

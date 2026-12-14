@@ -1034,6 +1034,78 @@ struct AppModelTests {
         #expect(model.menuBar.geoUpdateStatus == .idle)
     }
 
+    @Test func unreachableStreamsAndControllerDetachSessionAndRestoreProxy() async throws {
+        let streams = MockMihomoStreams()
+        let client = StreamingMockClient(streams: streams)
+        let process = MockCoreProcess(startHandler: { _, _ in .success(client) })
+        let helper = MockHelperClient(status: .enabled)
+        let model = AppModel(services: .mock(coreProcess: process, helperClient: helper))
+        model.start()
+        try #require(await waitCondition { streams.activeTrafficCount == 1 && streams.activeConnectionsCount == 1 })
+        await model.takeover.setSystemProxyEnabled(true)
+        try #require(model.takeover.isSystemProxyActive)
+
+        client.base.configsHandler = { .failure(.unreachable("connection refused")) }
+        streams.failTraffic(.unreachable("socket closed"))
+        streams.failConnections(.unreachable("socket closed"))
+
+        #expect(await waitCondition { model.core.state == .failed(.verificationFailed("connection refused")) })
+        #expect(await waitCondition { !model.takeover.isSystemProxyActive && helper.restoreSystemProxyCount == 1 })
+        #expect(!model.session.isAttached)
+        #expect(model.session.streamHealth == .inactive)
+        await model.stop()
+    }
+
+    @Test func streamDropWithReachableControllerResumesTraffic() async throws {
+        let clock = DebounceTestClock()
+        let streams = MockMihomoStreams(clock: clock)
+        let client = StreamingMockClient(streams: streams)
+        let process = MockCoreProcess(startHandler: { _, _ in .success(client) })
+        let model = AppModel(services: .mock(coreProcess: process))
+        model.start()
+        try #require(await waitCondition { streams.activeTrafficCount == 1 })
+        let checks = client.base.configsCallCount
+        streams.failTraffic(.unreachable("socket reset"))
+        #expect(await waitCondition { client.base.configsCallCount > checks })
+        var sleeps = clock.sleeps.makeAsyncIterator()
+        let retry = try #require(await sleeps.next())
+        retry.end()
+        try #require(await waitCondition { streams.activeTrafficCount == 1 })
+        streams.sendTraffic(.zero)
+        #expect(await waitCondition { model.session.trafficHealth == .live })
+        #expect(process.startCalls.count == 1)
+        await model.stop()
+    }
+
+    @Test func lateStreamHealthCheckCannotStopReplacementCore() async throws {
+        let streams = MockMihomoStreams()
+        let client = StreamingMockClient(streams: streams)
+        let process = MockCoreProcess(startHandler: { _, _ in .success(client) })
+        let model = AppModel(services: .mock(coreProcess: process))
+        await model.reloadCore()
+        try #require(await waitCondition { streams.activeConnectionsCount == 1 })
+
+        let (checks, pending) = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        client.base.configsHandler = {
+            await withCheckedContinuation { pending.yield($0) }
+            return .failure(.unreachable("previous core stopped"))
+        }
+        streams.failConnections(.unreachable("socket closed"))
+        var iterator = checks.makeAsyncIterator()
+        let check = try #require(await iterator.next())
+        let replacement = MockMihomoStreams()
+        process.startHandler = { _, _ in .success(StreamingMockClient(streams: replacement)) }
+        await model.reloadCore()
+        let running = model.core.state
+        check.resume()
+
+        try #require(await waitCondition { replacement.activeTrafficCount == 1 })
+        replacement.sendTraffic(.zero)
+        #expect(await waitCondition { model.session.trafficHealth == .live })
+        #expect(model.core.state == running)
+        await model.stop()
+    }
+
     @Test func wakeAndSatisfiedNetworkChangeReconnectStreamsCoalesceBurstsAndInvokeHook() async {
         let clock = DebounceTestClock(recordedDuration: .milliseconds(250))
         var sleeps = clock.sleeps.makeAsyncIterator()
@@ -1259,7 +1331,7 @@ struct AppModelTests {
 }
 
 private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
-    private let base = MockMihomoClient()
+    let base = MockMihomoClient()
     private let mockStreams: MockMihomoStreams
 
     init(streams: MockMihomoStreams) {

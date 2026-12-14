@@ -47,4 +47,6 @@ cp "$core" "$signed"
 codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime \
     --identifier "$PRODUCT_BUNDLE_IDENTIFIER.mihomo" \
     --entitlements "$SRCROOT/Configs/Mihomo.entitlements" "$signed"
-cp "$signed" "$helpers/mihomo"
+[[ $(stat -f %d "$signed") == "$(stat -Lf %d "$helpers")" ]] ||
+    die "cannot atomically replace mihomo across volumes; keep TEMP_DIR and TARGET_BUILD_DIR on the same volume"
+mv -f "$signed" "$helpers/mihomo"
