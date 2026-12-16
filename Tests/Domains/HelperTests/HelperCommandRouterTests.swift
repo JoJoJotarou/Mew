@@ -1,5 +1,6 @@
 import CryptoKit
 import Darwin
+import Dispatch
 import Foundation
 import Helper
 import Testing
@@ -654,9 +655,7 @@ final class HelperCommandRouterTests {
                 SetSystemProxyRequest(host: "127.0.0.1", mixedPort: 7899, bypassDomains: ["localhost"])
             )
         }
-        while router.currentActivityEpoch() == epochBeforeSet {
-            await Task.yield()
-        }
+        try #require(await Self.waitUntil(withinSeconds: 5) { router.currentActivityEpoch() != epochBeforeSet })
         // setSystemProxy has entered HelperCommandRouter and is gated behind startup recovery.
         #expect(trace.events.isEmpty)
 
@@ -895,7 +894,7 @@ final class HelperCommandRouterTests {
 
         // 3. Drop staleConn (simulating client timeout/disconnect) and wait for server invalidation.
         staleConn.invalidate()
-        #expect(await Self.waitUntil(withinSeconds: 5) { !server.hasActiveConnections })
+        try #require(await Self.waitUntil(withinSeconds: 5) { !server.hasActiveConnections })
 
         // 4. Open a fresh connection and enqueue compensating restoreSystemProxy behind the stale work.
         let freshConn = NSXPCConnection(listenerEndpoint: server.endpoint)
@@ -1051,7 +1050,7 @@ final class HelperCommandRouterTests {
         #expect(trace.events == ["setSystemProxy:start"])
 
         conn1.invalidate()
-        #expect(await Self.waitUntil(withinSeconds: 5) { !server.hasActiveConnections })
+        try #require(await Self.waitUntil(withinSeconds: 5) { !server.hasActiveConnections })
         // Disconnect cleanup must wait behind the in-flight command, not run concurrently.
         #expect(cleanupCount.withLock { $0 } == 0)
         #expect(trace.events == ["setSystemProxy:start"])
@@ -1092,7 +1091,7 @@ final class HelperCommandRouterTests {
         }
         await secondSetEntered.wait()
         conn2.invalidate()
-        #expect(await Self.waitUntil(withinSeconds: 5) { !server.hasActiveConnections })
+        try #require(await Self.waitUntil(withinSeconds: 5) { !server.hasActiveConnections })
         // Invalidation atomically enqueues cleanup before `hasActiveConnections` flips false;
         // yield on the cooperative pool so any unserialized callback would run before release.
         for _ in 0..<20 {
@@ -1211,9 +1210,30 @@ final class HelperCommandRouterTests {
         withinSeconds seconds: Int,
         condition: () -> Bool
     ) async -> Bool {
+        if condition() {
+            return true
+        }
         let deadline = DispatchTime.now() + .seconds(seconds)
-        while !condition(), DispatchTime.now() < deadline {
-            await Task.yield()
+        let ticks = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+            let active = OSAllocatedUnfairLock<(any DispatchSourceTimer)?>(uncheckedState: timer)
+            timer.schedule(deadline: .now() + .milliseconds(5), repeating: .milliseconds(5))
+            timer.setEventHandler {
+                continuation.yield()
+                if DispatchTime.now() >= deadline {
+                    active.withLockUnchecked { $0.take() }?.cancel()
+                    continuation.finish()
+                }
+            }
+            continuation.onTermination = { _ in
+                active.withLockUnchecked { $0.take() }?.cancel()
+            }
+            timer.resume()
+        }
+        for await _ in ticks {
+            if condition() {
+                return true
+            }
         }
         return condition()
     }

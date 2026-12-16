@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import SystemConfiguration
 import os
@@ -320,6 +321,10 @@ public actor SystemProxyExecutor {
 
     private let backend: any SystemProxyBackend
     private let journalStore: SystemProxyJournalStore
+    private let executionQueue = DispatchQueue(
+        label: "io.github.jojojotarou.mew.helper.system-proxy-executor",
+        qos: .userInitiated
+    )
 
     public init(
         backend: any SystemProxyBackend = LiveSCPreferencesBackend(),
@@ -337,125 +342,132 @@ public actor SystemProxyExecutor {
             )
         }
 
-        let existingJournal: SystemProxyJournal?
-        do {
-            existingJournal = try journalStore.read()
-        } catch {
-            Log.helper.error(
-                "Failed to read existing system proxy journal: \(String(describing: error), privacy: .public)"
-            )
-            return .failure(
-                code: .proxyFailed,
-                message: "Failed to read system proxy recovery journal: \(error)"
-            )
-        }
-
-        let endpoint = ProtocolProxySetting(
-            enabled: true,
-            host: request.host,
-            port: request.mixedPort
-        )
-        let appliedState = ServiceProxyState(
-            http: endpoint,
-            https: endpoint,
-            socks: endpoint,
-            bypassDomains: request.bypassDomains,
-            excludeSimpleHostnames: true,
-            autoConfigEnabled: false,
-            autoDiscoveryEnabled: false
-        )
-
+        let backend = self.backend
         let store = self.journalStore
-        do throws(SystemProxyBackendError) {
-            let outcome = try backend.withLockedSession { session throws(SystemProxyBackendError) -> ApplyOutcome in
-                let services = try session.enabledServices()
-                if services.isEmpty && existingJournal == nil {
-                    return .noEligibleServices
-                }
-
-                let existingEntriesByID = Dictionary(
-                    (existingJournal?.entries ?? []).map { ($0.serviceID, $0) },
-                    uniquingKeysWith: { first, _ in first }
+        return await runSerialized {
+            let existingJournal: SystemProxyJournal?
+            do {
+                existingJournal = try store.read()
+            } catch {
+                Log.helper.error(
+                    "Failed to read existing system proxy journal: \(String(describing: error), privacy: .public)"
                 )
-                let seenServiceIDs = Set(services.map(\.id))
+                return .failure(
+                    code: .proxyFailed,
+                    message: "Failed to read system proxy recovery journal: \(error)"
+                )
+            }
 
-                var newEntries: [ServiceProxyJournalEntry] = []
-                newEntries.reserveCapacity(services.count + existingEntriesByID.count)
+            let endpoint = ProtocolProxySetting(
+                enabled: true,
+                host: request.host,
+                port: request.mixedPort
+            )
+            let appliedState = ServiceProxyState(
+                http: endpoint,
+                https: endpoint,
+                socks: endpoint,
+                bypassDomains: request.bypassDomains,
+                excludeSimpleHostnames: true,
+                autoConfigEnabled: false,
+                autoDiscoveryEnabled: false
+            )
 
-                for service in services {
-                    let existingEntry = existingEntriesByID[service.id]
-                    let original = existingEntry?.original ?? service.proxies
-                    var previousApplied: [ServiceProxyState] = []
-                    if let existingEntry {
-                        for state in existingEntry.allAppliedStates
-                        where state != appliedState && !previousApplied.contains(state) {
-                            previousApplied.append(state)
-                            if previousApplied.count >= ServiceProxyJournalEntry.maxPreviousAppliedCount {
-                                break
+            do throws(SystemProxyBackendError) {
+                let outcome = try backend.withLockedSession { session throws(SystemProxyBackendError) -> ApplyOutcome in
+                    let services = try session.enabledServices()
+                    if services.isEmpty && existingJournal == nil {
+                        return .noEligibleServices
+                    }
+
+                    let existingEntriesByID = Dictionary(
+                        (existingJournal?.entries ?? []).map { ($0.serviceID, $0) },
+                        uniquingKeysWith: { first, _ in first }
+                    )
+                    let seenServiceIDs = Set(services.map(\.id))
+
+                    var newEntries: [ServiceProxyJournalEntry] = []
+                    newEntries.reserveCapacity(services.count + existingEntriesByID.count)
+
+                    for service in services {
+                        let existingEntry = existingEntriesByID[service.id]
+                        let original = existingEntry?.original ?? service.proxies
+                        var previousApplied: [ServiceProxyState] = []
+                        if let existingEntry {
+                            for state in existingEntry.allAppliedStates
+                            where state != appliedState && !previousApplied.contains(state) {
+                                previousApplied.append(state)
+                                if previousApplied.count >= ServiceProxyJournalEntry.maxPreviousAppliedCount {
+                                    break
+                                }
                             }
                         }
-                    }
-                    newEntries.append(
-                        ServiceProxyJournalEntry(
-                            serviceID: service.id,
-                            original: original,
-                            applied: appliedState,
-                            previousApplied: previousApplied
+                        newEntries.append(
+                            ServiceProxyJournalEntry(
+                                serviceID: service.id,
+                                original: original,
+                                applied: appliedState,
+                                previousApplied: previousApplied
+                            )
                         )
+                    }
+
+                    // Retain previously-journaled services that are temporarily disabled so recovery never loses them.
+                    if let existingJournal {
+                        for entry in existingJournal.entries where !seenServiceIDs.contains(entry.serviceID) {
+                            newEntries.append(entry)
+                        }
+                    }
+
+                    let newJournal = SystemProxyJournal(entries: newEntries)
+
+                    // Write-before-mutate: persist journal before touching SCPreferences.
+                    do throws(SystemProxyJournalError) {
+                        try store.write(newJournal)
+                    } catch {
+                        return .journalWriteFailed(error)
+                    }
+
+                    for service in services {
+                        try session.writeProxies(serviceID: service.id, state: appliedState)
+                    }
+                    if !services.isEmpty {
+                        try session.commitAndApply()
+                    }
+                    return .applied
+                }
+
+                switch outcome {
+                case .applied:
+                    return .ok(HelperAck())
+                case .noEligibleServices:
+                    return .failure(
+                        code: .proxyFailed,
+                        message: "No eligible network services support system proxy settings"
+                    )
+                case .journalWriteFailed(let error):
+                    Log.helper.error(
+                        "Failed to write system proxy journal: \(String(describing: error), privacy: .public)"
+                    )
+                    return .failure(
+                        code: .proxyFailed,
+                        message: "Failed to persist system proxy recovery journal: \(error)"
                     )
                 }
-
-                // Retain previously-journaled services that are temporarily disabled so recovery never loses them.
-                if let existingJournal {
-                    for entry in existingJournal.entries where !seenServiceIDs.contains(entry.serviceID) {
-                        newEntries.append(entry)
-                    }
-                }
-
-                let newJournal = SystemProxyJournal(entries: newEntries)
-
-                // Write-before-mutate: persist journal before touching SCPreferences.
-                do throws(SystemProxyJournalError) {
-                    try store.write(newJournal)
-                } catch {
-                    return .journalWriteFailed(error)
-                }
-
-                for service in services {
-                    try session.writeProxies(serviceID: service.id, state: appliedState)
-                }
-                if !services.isEmpty {
-                    try session.commitAndApply()
-                }
-                return .applied
-            }
-
-            switch outcome {
-            case .applied:
-                return .ok(HelperAck())
-            case .noEligibleServices:
-                return .failure(
-                    code: .proxyFailed,
-                    message: "No eligible network services support system proxy settings"
-                )
-            case .journalWriteFailed(let error):
+            } catch {
                 Log.helper.error(
-                    "Failed to write system proxy journal: \(String(describing: error), privacy: .public)"
+                    "System proxy apply failed: \(String(describing: error), privacy: .public)"
+                )
+                Self.reconcileJournalAfterApplyFailure(
+                    error,
+                    previousJournal: existingJournal,
+                    journalStore: store
                 )
                 return .failure(
                     code: .proxyFailed,
-                    message: "Failed to persist system proxy recovery journal: \(error)"
+                    message: "Failed to apply system proxy settings: \(error)"
                 )
             }
-        } catch {
-            Log.helper.error(
-                "System proxy apply failed: \(String(describing: error), privacy: .public)"
-            )
-            reconcileJournalAfterApplyFailure(error, previousJournal: existingJournal)
-            return .failure(
-                code: .proxyFailed,
-                message: "Failed to apply system proxy settings: \(error)"
-            )
         }
     }
 
@@ -468,79 +480,93 @@ public actor SystemProxyExecutor {
     }
 
     private func performRestore(isRecovery: Bool) async -> HelperResponse<HelperAck> {
-        let journal: SystemProxyJournal?
-        do {
-            journal = try journalStore.read()
-        } catch {
-            Log.helper.error(
-                "Failed to read system proxy journal during restore: \(String(describing: error), privacy: .public)"
-            )
-            return .failure(
-                code: .proxyFailed,
-                message: "Failed to read system proxy recovery journal: \(error)"
-            )
-        }
+        let backend = self.backend
+        let store = self.journalStore
+        return await runSerialized {
+            let journal: SystemProxyJournal?
+            do {
+                journal = try store.read()
+            } catch {
+                Log.helper.error(
+                    "Failed to read system proxy journal during restore: \(String(describing: error), privacy: .public)"
+                )
+                return .failure(
+                    code: .proxyFailed,
+                    message: "Failed to read system proxy recovery journal: \(error)"
+                )
+            }
 
-        guard let journal else {
-            return .ok(HelperAck())
-        }
+            guard let journal else {
+                return .ok(HelperAck())
+            }
 
-        if isRecovery {
-            Log.helper.notice(
-                "Recovering system proxy settings for \(journal.entries.count, privacy: .public) service(s)"
-            )
-        }
+            if isRecovery {
+                Log.helper.notice(
+                    "Recovering system proxy settings for \(journal.entries.count, privacy: .public) service(s)"
+                )
+            }
 
-        do {
-            if !journal.entries.isEmpty {
-                try backend.withLockedSession { session throws(SystemProxyBackendError) in
-                    var wroteAny = false
-                    for entry in journal.entries {
-                        guard let current = try session.readProxies(serviceID: entry.serviceID) else {
-                            continue
+            do {
+                if !journal.entries.isEmpty {
+                    try backend.withLockedSession { session throws(SystemProxyBackendError) in
+                        var wroteAny = false
+                        for entry in journal.entries {
+                            guard let current = try session.readProxies(serviceID: entry.serviceID) else {
+                                continue
+                            }
+                            let restored = SystemProxyJournal.computeRestoredState(
+                                current: current,
+                                entry: entry
+                            )
+                            if restored != current {
+                                try session.writeProxies(serviceID: entry.serviceID, state: restored)
+                                wroteAny = true
+                            }
                         }
-                        let restored = SystemProxyJournal.computeRestoredState(
-                            current: current,
-                            entry: entry
-                        )
-                        if restored != current {
-                            try session.writeProxies(serviceID: entry.serviceID, state: restored)
-                            wroteAny = true
+                        if wroteAny {
+                            try session.commitAndApply()
                         }
-                    }
-                    if wroteAny {
-                        try session.commitAndApply()
                     }
                 }
+            } catch {
+                Log.helper.error(
+                    "System proxy restore failed (journal retained): \(String(describing: error), privacy: .public)"
+                )
+                return .failure(
+                    code: .proxyFailed,
+                    message: "Failed to restore system proxy settings: \(error)"
+                )
             }
-        } catch {
-            Log.helper.error(
-                "System proxy restore failed (journal retained): \(String(describing: error), privacy: .public)"
-            )
-            return .failure(
-                code: .proxyFailed,
-                message: "Failed to restore system proxy settings: \(error)"
-            )
-        }
 
-        do {
-            try journalStore.remove()
-        } catch {
-            Log.helper.error(
-                "Failed to remove system proxy journal after restore: \(String(describing: error), privacy: .public)"
-            )
-            return .failure(
-                code: .proxyFailed,
-                message: "Restored system proxy settings, but failed to remove recovery journal: \(error)"
-            )
-        }
+            do {
+                try store.remove()
+            } catch {
+                Log.helper.error(
+                    "Failed to remove system proxy journal after restore: \(String(describing: error), privacy: .public)"
+                )
+                return .failure(
+                    code: .proxyFailed,
+                    message: "Restored system proxy settings, but failed to remove recovery journal: \(error)"
+                )
+            }
 
-        return .ok(HelperAck())
+            return .ok(HelperAck())
+        }
     }
 
-    private func reconcileJournalAfterApplyFailure(
+    private func runSerialized<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        let queue = executionQueue
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: work())
+            }
+        }
+    }
+
+    private static func reconcileJournalAfterApplyFailure(
         _ error: SystemProxyBackendError,
-        previousJournal: SystemProxyJournal?
+        previousJournal: SystemProxyJournal?,
+        journalStore: SystemProxyJournalStore
     ) {
         switch error {
         case .lockFailed, .readFailed:

@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Helper
 import Runtime
@@ -625,7 +626,7 @@ struct LiveHelperClientTests {
         #expect(delegate.disconnectSignal.disconnectCount >= 1)
     }
 
-    @Test func resolveCodeSigningRequirementPinsAdHocBundledHelperCDHashAndSkipsNonAppBundles() throws {
+    @Test func resolveCodeSigningRequirementPinsAdHocBundledHelperCDHashAndSkipsNonAppBundles() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("mew-xpc-req-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempRoot) }
@@ -639,16 +640,26 @@ struct LiveHelperClientTests {
         let helperURL = helpersDir.appendingPathComponent("network-helper")
         try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: helperURL)
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        proc.arguments = [
-            "--force", "--sign", "-",
-            "--identifier", HelperIdentity.machServiceName,
-            helperURL.path,
-        ]
-        try proc.run()
-        proc.waitUntilExit()
-        #expect(proc.terminationStatus == 0)
+        let helperPath = helperURL.path
+        let terminationStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+                    proc.arguments = [
+                        "--force", "--sign", "-",
+                        "--identifier", HelperIdentity.machServiceName,
+                        helperPath,
+                    ]
+                    try proc.run()
+                    proc.waitUntilExit()
+                    continuation.resume(returning: proc.terminationStatus)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        #expect(terminationStatus == 0)
 
         let requirement = try #require(
             LiveHelperClient.resolveCodeSigningRequirement(forAppBundleURL: appURL)

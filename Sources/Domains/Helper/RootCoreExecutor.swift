@@ -1096,43 +1096,47 @@ public actor RootCoreExecutor {
         return await Self.runOffActor { probe(port) }
     }
 
-    @concurrent
-    private static func runOffActor<T: Sendable>(_ work: @Sendable () -> T) async -> T {
-        work()
+    private static func runOffActor<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: work())
+            }
+        }
     }
 
-    @concurrent
     private static func waitForExternalExit(pid: pid_t, timeout: Duration) async -> Bool {
-        let queue = Darwin.kqueue()
-        guard queue >= 0 else { return !isAlive(pid) }
-        defer { Darwin.close(queue) }
+        await runOffActor {
+            let queue = Darwin.kqueue()
+            guard queue >= 0 else { return !isAlive(pid) }
+            defer { Darwin.close(queue) }
 
-        var change = kevent(
-            ident: UInt(pid),
-            filter: Int16(EVFILT_PROC),
-            flags: UInt16(EV_ADD | EV_ONESHOT | EV_RECEIPT),
-            fflags: UInt32(NOTE_EXIT),
-            data: 0,
-            udata: nil
-        )
-        var receipt = kevent()
-        guard kevent(queue, &change, 1, &receipt, 1, nil) == 1 else {
-            return !isAlive(pid)
-        }
-        if receipt.data == Int(ESRCH) {
-            return true
-        }
-        guard receipt.data == 0 else {
-            return !isAlive(pid)
-        }
+            var change = kevent(
+                ident: UInt(pid),
+                filter: Int16(EVFILT_PROC),
+                flags: UInt16(EV_ADD | EV_ONESHOT | EV_RECEIPT),
+                fflags: UInt32(NOTE_EXIT),
+                data: 0,
+                udata: nil
+            )
+            var receipt = kevent()
+            guard kevent(queue, &change, 1, &receipt, 1, nil) == 1 else {
+                return !isAlive(pid)
+            }
+            if receipt.data == Int(ESRCH) {
+                return true
+            }
+            guard receipt.data == 0 else {
+                return !isAlive(pid)
+            }
 
-        let (seconds, attoseconds) = timeout.components
-        var spec = timespec(
-            tv_sec: max(0, Int(seconds)),
-            tv_nsec: max(0, Int(attoseconds / 1_000_000_000))
-        )
-        var event = kevent()
-        return kevent(queue, nil, 0, &event, 1, &spec) == 1
+            let (seconds, attoseconds) = timeout.components
+            var spec = timespec(
+                tv_sec: max(0, Int(seconds)),
+                tv_nsec: max(0, Int(attoseconds / 1_000_000_000))
+            )
+            var event = kevent()
+            return kevent(queue, nil, 0, &event, 1, &spec) == 1
+        }
     }
 
     private static func shellQuoted(_ text: String) -> String {

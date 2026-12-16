@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import Foundation
 import Platform
 import os
@@ -36,22 +37,44 @@ public struct LiveTUNVerifier: TUNVerifying {
         self.wait = wait
     }
 
-    @concurrent
     public func verify(_ request: TUNVerificationRequest) async throws -> TUNVerificationResult {
         for delay in retryDelays {
             do {
-                let result = try verifyOnce(request)
+                let result = try await verifyOnceOffPool(request)
                 if result.isReady { return result }
             } catch TUNVerificationError.commandFailed {
                 // The interface, routes, and DNS publish independently during core startup.
             }
             try await wait(delay)
         }
-        return try verifyOnce(request)
+        return try await verifyOnceOffPool(request)
     }
 
-    private func verifyOnce(_ request: TUNVerificationRequest) throws -> TUNVerificationResult {
+    private func verifyOnceOffPool(_ request: TUNVerificationRequest) async throws -> TUNVerificationResult {
         try Task.checkCancellation()
+        let cancelled = OSAllocatedUnfairLock(initialState: Task.isCancelled)
+        let verifier = self
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let result = try verifier.verifyOnce(request, isCancelled: { cancelled.withLock { $0 } })
+                        continuation.resume(returning: result)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+    }
+
+    private func verifyOnce(
+        _ request: TUNVerificationRequest,
+        isCancelled: () -> Bool
+    ) throws -> TUNVerificationResult {
+        if isCancelled() { throw CancellationError() }
         guard let dns = IPAddress(request.dnsAddress) else {
             throw TUNVerificationError.invalidAddress(request.dnsAddress)
         }
@@ -92,11 +115,12 @@ public struct LiveTUNVerifier: TUNVerifying {
         destinations.insert(request.dnsAddress, at: 0)
         var routesReady = hasIPv4Probe && (!request.ipv6Enabled || hasIPv6Probe)
         for destination in destinations {
-            try Task.checkCancellation()
+            if isCancelled() { throw CancellationError() }
             let family = destination.contains(":") ? "-inet6" : "-inet"
             let route = try runCommand("/sbin/route", ["-n", "get", family, destination])
             routesReady = Self.routeUsesDevice(route, device: request.device) && routesReady
         }
+        if isCancelled() { throw CancellationError() }
         let resolverState = try runCommand("/usr/sbin/scutil", ["--dns"])
         return TUNVerificationResult(
             interfaceReady: interfaceReady,
