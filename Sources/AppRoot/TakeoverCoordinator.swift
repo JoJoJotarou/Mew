@@ -14,14 +14,19 @@ import os
 @Observable
 public final class TakeoverCoordinator {
     public static let loopbackHost = "127.0.0.1"
-    public static let tunDNSServerAddress = "198.18.0.2"
 
     public private(set) var isSystemProxyActive = false
     public private(set) var isSystemProxyBusy = false
-    public private(set) var isTUNActive = false
+    public private(set) var isTUNActive = false {
+        didSet {
+            if oldValue != isTUNActive { updateTUNMonitoring() }
+        }
+    }
     public private(set) var isTUNBusy = false
+    public private(set) var isAwaitingHelperApproval = false
     public private(set) var notice: TakeoverNotice?
     public private(set) var activeSystemProxyPort: UInt16?
+    public private(set) var externalSystemProxyDisableCount: UInt64 = 0
 
     /// Whether Mew is actively taking over system traffic via System Proxy or TUN Mode.
     public var isTakingOverTraffic: Bool {
@@ -40,37 +45,152 @@ public final class TakeoverCoordinator {
 
     @ObservationIgnored private let helperClient: any HelperClient
     @ObservationIgnored private let systemProxyMonitor: any SystemProxyMonitor
+    @ObservationIgnored private let systemSettingsMonitor: any SystemSettingsMonitor
     @ObservationIgnored private let preferences: any PreferencesStore
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let expectedHostAppBundlePath: String?
+    @ObservationIgnored private let registerRetryInterval: Duration
+    @ObservationIgnored private let registerRetryTimeout: Duration
+    @ObservationIgnored private let approvalPollInterval: Duration
+    @ObservationIgnored private let approvalTimeout: Duration
+    @ObservationIgnored private let approvalCloseGraceInterval: Duration
+    @ObservationIgnored private let readinessPollInterval: Duration
+    @ObservationIgnored private let readinessTimeout: Duration
+    @ObservationIgnored private let proxyAdoptionTimeout: Duration
+    @ObservationIgnored private let verifyTUN: @MainActor (CoreRunningInfo, String) async -> String?
     @ObservationIgnored private let coreStateProvider: @MainActor () -> CoreState
-    @ObservationIgnored private let reloadCoreWithTUN: @MainActor (TUNSettings?) async -> Void
+    @ObservationIgnored private let reloadCoreWithTUN: @MainActor (TUNSettings?, Bool) async -> Void
+
+    private struct MutationQueueState {
+        struct Waiter {
+            let id: UUID
+            let allowDuringShutdown: Bool
+            let continuation: CheckedContinuation<Bool, Never>
+        }
+
+        var isMutating = false
+        var isStopping = false
+        var isDeallocated = false
+        var waiters: [Waiter] = []
+    }
 
     @ObservationIgnored private var isStopping = false
     @ObservationIgnored private var isDNSPublished = false
     @ObservationIgnored private var dnsMutatedInSession = false
     @ObservationIgnored private var systemProxyMutatedInSession = false
     @ObservationIgnored private var isSystemProxyTransitioning = false
-    @ObservationIgnored private var isMutating = false
-    @ObservationIgnored private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var approvalGeneration: UInt64 = 0
+    @ObservationIgnored private let mutationQueue = OSAllocatedUnfairLock(initialState: MutationQueueState())
+    @ObservationIgnored private let activeSleepTask = OSAllocatedUnfairLock<Task<Void, any Error>?>(initialState: nil)
+    @ObservationIgnored private let activeReadinessTask = OSAllocatedUnfairLock<Task<HelperReadiness, Never>?>(
+        initialState: nil
+    )
     @ObservationIgnored private let monitorTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    @ObservationIgnored private let tunMonitor = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     @ObservationIgnored private let backgroundTasks = OSAllocatedUnfairLock<[UUID: Task<Void, Never>]>(initialState: [:]
     )
 
     public init(
         helperClient: any HelperClient,
         systemProxyMonitor: any SystemProxyMonitor,
+        systemSettingsMonitor: any SystemSettingsMonitor,
+        verifyTUN: @escaping @MainActor (CoreRunningInfo, String) async -> String?,
         preferences: any PreferencesStore,
+        clock: any Clock<Duration>,
+        expectedHostAppBundlePath: String? = TakeoverCoordinator.defaultExpectedHostAppBundlePath(),
+        registerRetryInterval: Duration = .milliseconds(500),
+        registerRetryTimeout: Duration = .seconds(5),
+        approvalPollInterval: Duration = .milliseconds(500),
+        approvalTimeout: Duration = .seconds(120),
+        approvalCloseGraceInterval: Duration = .milliseconds(200),
+        readinessPollInterval: Duration = .milliseconds(200),
+        readinessTimeout: Duration = .seconds(8),
+        proxyAdoptionTimeout: Duration = .seconds(4),
         coreState: @escaping @MainActor () -> CoreState,
-        reloadCoreWithTUN: @escaping @MainActor (TUNSettings?) async -> Void
+        reloadCoreWithTUN: @escaping @MainActor (TUNSettings?, Bool) async -> Void
     ) {
         self.helperClient = helperClient
         self.systemProxyMonitor = systemProxyMonitor
+        self.systemSettingsMonitor = systemSettingsMonitor
+        self.verifyTUN = verifyTUN
         self.preferences = preferences
+        self.clock = clock
+        self.expectedHostAppBundlePath = expectedHostAppBundlePath
+        self.registerRetryInterval = registerRetryInterval
+        self.registerRetryTimeout = registerRetryTimeout
+        self.approvalPollInterval = approvalPollInterval
+        self.approvalTimeout = approvalTimeout
+        self.approvalCloseGraceInterval = approvalCloseGraceInterval
+        self.readinessPollInterval = readinessPollInterval
+        self.readinessTimeout = readinessTimeout
+        self.proxyAdoptionTimeout = proxyAdoptionTimeout
         self.coreStateProvider = coreState
         self.reloadCoreWithTUN = reloadCoreWithTUN
     }
 
+    public static func defaultExpectedHostAppBundlePath() -> String? {
+        let url = Bundle.main.bundleURL
+        guard url.pathExtension == "app" else { return nil }
+        return url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    #if DEBUG
+        /// Debug/test convenience initializer defaulting `systemSettingsMonitor` to
+        /// `MockSystemSettingsMonitor` and `clock` to `MockClock` so existing tests stay concise.
+        public convenience init(
+            helperClient: any HelperClient,
+            systemProxyMonitor: any SystemProxyMonitor,
+            systemSettingsMonitor: any SystemSettingsMonitor = MockSystemSettingsMonitor(),
+            preferences: any PreferencesStore,
+            clock: any Clock<Duration> = MockClock(),
+            expectedHostAppBundlePath: String? = TakeoverCoordinator.defaultExpectedHostAppBundlePath(),
+            registerRetryInterval: Duration = .milliseconds(500),
+            registerRetryTimeout: Duration = .seconds(5),
+            approvalPollInterval: Duration = .milliseconds(500),
+            approvalTimeout: Duration = .seconds(120),
+            approvalCloseGraceInterval: Duration = .milliseconds(200),
+            readinessPollInterval: Duration = .milliseconds(200),
+            readinessTimeout: Duration = .seconds(8),
+            proxyAdoptionTimeout: Duration = .seconds(4),
+            coreState: @escaping @MainActor () -> CoreState,
+            reloadCoreWithTUN: @escaping @MainActor (TUNSettings?) async -> Void
+        ) {
+            self.init(
+                helperClient: helperClient,
+                systemProxyMonitor: systemProxyMonitor,
+                systemSettingsMonitor: systemSettingsMonitor,
+                verifyTUN: { _, _ in nil },
+                preferences: preferences,
+                clock: clock,
+                expectedHostAppBundlePath: expectedHostAppBundlePath,
+                registerRetryInterval: registerRetryInterval,
+                registerRetryTimeout: registerRetryTimeout,
+                approvalPollInterval: approvalPollInterval,
+                approvalTimeout: approvalTimeout,
+                approvalCloseGraceInterval: approvalCloseGraceInterval,
+                readinessPollInterval: readinessPollInterval,
+                readinessTimeout: readinessTimeout,
+                proxyAdoptionTimeout: proxyAdoptionTimeout,
+                coreState: coreState,
+                reloadCoreWithTUN: { settings, _ in await reloadCoreWithTUN(settings) }
+            )
+        }
+    #endif
+
     deinit {
+        let strandedWaiters = mutationQueue.withLock { state -> [CheckedContinuation<Bool, Never>] in
+            state.isDeallocated = true
+            let pending = state.waiters.map(\.continuation)
+            state.waiters.removeAll()
+            return pending
+        }
+        for waiter in strandedWaiters {
+            waiter.resume(returning: false)
+        }
+        activeReadinessTask.withLock { $0 }?.cancel()
+        activeSleepTask.withLock { $0 }?.cancel()
         monitorTask.withLock { $0 }?.cancel()
+        tunMonitor.withLock { $0 }?.cancel()
         let tasks = backgroundTasks.withLock { Array($0.values) }
         for task in tasks {
             task.cancel()
@@ -102,8 +222,12 @@ public final class TakeoverCoordinator {
         await handleExternalProxySnapshot(snapshot, treatNilAsMismatch: false)
     }
 
-    /// Restores persisted System Proxy / TUN takeover state on startup (Q9 = A) without ever
-    /// calling `register()` or opening System Settings automatically.
+    /// Restores persisted System Proxy / TUN takeover state on startup (Q9 = A).
+    ///
+    /// Checks `SMAppService` status before pinging so `.requiresApproval`, `.notRegistered`, and
+    /// `.notFound` never register or open System Settings on startup. When already `.enabled`
+    /// (for example after an ad-hoc rebuild or app update), replaces the registration silently
+    /// — preserving the user's Login Items approval — so `launchd` starts the new helper build.
     public func restoreOnStartup() async {
         await performSerialized {
             guard !Task.isCancelled, !self.isStopping else { return }
@@ -111,78 +235,24 @@ public final class TakeoverCoordinator {
             let wantTUN = self.preferences[.tunEnabled]
 
             guard wantProxy || wantTUN else {
-                await self.reloadCoreWithTUN(nil)
+                await self.reloadCoreWithTUN(nil, false)
                 return
             }
 
-            let status = await self.helperClient.registrationStatus()
-            Log.app.info(
-                "startup helper registrationStatus: \(String(describing: status), privacy: .public)"
-            )
+            let readiness = await self.ensureHelperReady(interactive: false, action: nil)
             guard !Task.isCancelled, !self.isStopping else { return }
-            guard status == .enabled else {
-                switch status {
-                case .requiresApproval:
-                    self.notice = .requiresHelperApproval
-                case .notRegistered, .notFound:
-                    self.notice = .helperUnavailable
-                case .enabled:
-                    break
-                }
-                await self.reloadCoreWithTUN(nil)
+            guard readiness != .unavailable else {
+                if wantTUN, self.notice == nil { self.notice = .tunApprovalDeclined }
+                await self.reloadCoreWithTUN(nil, false)
                 return
             }
-
-            do throws(HelperClientError) {
-                _ = try await self.helperClient.ping()
-            } catch {
-                Log.app.warning(
-                    "startup helper ping failed: \(Self.logDescription(error), privacy: .public)"
-                )
-                guard !Task.isCancelled, !self.isStopping else { return }
-                self.notice = .helperUnavailable
-                await self.reloadCoreWithTUN(nil)
-                return
-            }
-            guard !Task.isCancelled, !self.isStopping else { return }
 
             if wantTUN {
                 self.isTUNBusy = true
-                defer { self.isTUNBusy = false }
-                let tunSettings = self.currentTUNSettings(enabled: true)
-                await self.reloadCoreWithTUN(tunSettings)
-                guard !Task.isCancelled, !self.isStopping else { return }
-
-                if case .running(let info) = self.coreStateProvider(), info.tunEnabled {
-                    self.dnsMutatedInSession = true
-                    do throws(HelperClientError) {
-                        try await self.helperClient.publishDNS(serverAddresses: [Self.tunDNSServerAddress])
-                        self.isDNSPublished = true
-                        self.isTUNActive = true
-                    } catch {
-                        Log.app.error(
-                            "startup publishDNS failed: \(Self.logDescription(error), privacy: .public); rolling back TUN"
-                        )
-                        await self.clearDNSBestEffort(context: "startup rollback")
-                        self.isDNSPublished = false
-                        self.isTUNActive = false
-                        guard !Task.isCancelled, !self.isStopping else { return }
-                        await self.reloadCoreWithTUN(nil)
-                        guard !Task.isCancelled, !self.isStopping else { return }
-                        self.notice = .tunFailed(Self.errorSummary(error))
-                    }
-                } else {
-                    Log.app.error("startup core failed with TUN enabled; rolling back to TUN off")
-                    await self.clearDNSBestEffort(context: "startup TUN failure rollback")
-                    self.isDNSPublished = false
-                    self.isTUNActive = false
-                    guard !Task.isCancelled, !self.isStopping else { return }
-                    await self.reloadCoreWithTUN(nil)
-                    guard !Task.isCancelled, !self.isStopping else { return }
-                    self.notice = .tunFailed(self.coreFailureSummary())
-                }
+                await self.activateTUN(recoveredHelper: false)
+                self.isTUNBusy = false
             } else {
-                await self.reloadCoreWithTUN(nil)
+                await self.reloadCoreWithTUN(nil, false)
             }
 
             guard !Task.isCancelled, !self.isStopping else { return }
@@ -201,17 +271,79 @@ public final class TakeoverCoordinator {
                         mixedPort: info.ports.mixed,
                         bypassDomains: bypass
                     )
-                    self.isSystemProxyActive = true
-                    self.activeSystemProxyPort = info.ports.mixed
                 } catch {
                     Log.app.error(
                         "startup setSystemProxy failed: \(Self.logDescription(error), privacy: .public)"
                     )
                     self.isSystemProxyActive = false
                     self.activeSystemProxyPort = nil
-                    await self.compensateAmbiguousSystemProxyFailure(for: error)
+                    if Task.isCancelled {
+                        await self.runUncancelledOnMainActor {
+                            await self.restoreSystemProxyBestEffort(context: "cancelled startup proxy error rollback")
+                        }
+                        return
+                    }
+                    guard !self.isStopping else { return }
+                    await self.restoreSystemProxyBestEffort(context: "startup setSystemProxy failure rollback")
                     guard !Task.isCancelled, !self.isStopping else { return }
                     self.notice = .systemProxyFailed(Self.errorSummary(error))
+                    return
+                }
+
+                if self.isStopping {
+                    self.isSystemProxyActive = false
+                    self.activeSystemProxyPort = nil
+                    return
+                }
+                if Task.isCancelled {
+                    self.isSystemProxyActive = false
+                    self.activeSystemProxyPort = nil
+                    await self.runUncancelledOnMainActor {
+                        await self.restoreSystemProxyBestEffort(context: "cancelled startup proxy rollback")
+                    }
+                    return
+                }
+
+                switch await self.waitForSystemProxyAdoption(port: info.ports.mixed) {
+                case .adopted:
+                    if self.isStopping {
+                        self.isSystemProxyActive = false
+                        self.activeSystemProxyPort = nil
+                        return
+                    }
+                    if Task.isCancelled {
+                        self.isSystemProxyActive = false
+                        self.activeSystemProxyPort = nil
+                        await self.runUncancelledOnMainActor {
+                            await self.restoreSystemProxyBestEffort(
+                                context: "cancelled startup post-adoption rollback"
+                            )
+                        }
+                        return
+                    }
+                    self.isSystemProxyActive = true
+                    self.activeSystemProxyPort = info.ports.mixed
+                case .timedOut:
+                    Log.app.error(
+                        "startup system proxy was not adopted by configd for port \(info.ports.mixed, privacy: .public); restoring"
+                    )
+                    self.isSystemProxyActive = false
+                    self.activeSystemProxyPort = nil
+                    await self.runUncancelledOnMainActor {
+                        await self.restoreSystemProxyBestEffort(context: "startup proxy adoption timeout rollback")
+                    }
+                    guard !Task.isCancelled, !self.isStopping else { return }
+                    self.notice = .systemProxyFailed(
+                        String(localized: "System proxy was not applied.", bundle: .module)
+                    )
+                case .cancelled:
+                    self.isSystemProxyActive = false
+                    self.activeSystemProxyPort = nil
+                    if !self.isStopping {
+                        await self.runUncancelledOnMainActor {
+                            await self.restoreSystemProxyBestEffort(context: "cancelled startup adoption rollback")
+                        }
+                    }
                 }
             }
         }
@@ -228,18 +360,24 @@ public final class TakeoverCoordinator {
                 defer {
                     self.isSystemProxyBusy = false
                     self.isSystemProxyTransitioning = false
+                    self.isAwaitingHelperApproval = false
                 }
 
                 guard case .running = self.coreStateProvider() else {
                     self.notice = .coreNotRunning
                     return
                 }
-                let readiness = await self.ensureHelperReadyForUserToggle()
+                let readiness = await self.ensureHelperReady(interactive: true, action: .systemProxy)
                 guard readiness != .unavailable, !self.isStopping, !Task.isCancelled else { return }
-                if readiness == .recovered {
-                    // Re-registering or replacing the helper can stop its root core and clear
-                    // ephemeral DNS; reconcile the core and republish TUN DNS before applying proxy.
-                    await self.reloadCoreWithTUN(self.activeTUNSettings)
+                let coreUsesTUN: Bool =
+                    if case .running(let currentInfo) = self.coreStateProvider() {
+                        currentInfo.isPrivileged || currentInfo.tunEnabled
+                    } else {
+                        false
+                    }
+                if readiness == .recovered, self.isTUNActive || coreUsesTUN {
+                    // Replacing the helper also stops a privileged core whose TUN is currently off.
+                    await self.reloadCoreWithTUN(self.activeTUNSettings, false)
                     guard !self.isStopping, !Task.isCancelled else { return }
                     await self.reconcileAfterCoreReload()
                     guard !self.isStopping, !Task.isCancelled else { return }
@@ -259,16 +397,80 @@ public final class TakeoverCoordinator {
                         mixedPort: info.ports.mixed,
                         bypassDomains: bypass
                     )
-                    self.isSystemProxyActive = true
-                    self.activeSystemProxyPort = info.ports.mixed
-                    self.preferences[.systemProxyEnabled] = true
-                    self.notice = nil
                 } catch {
                     Log.app.error("setSystemProxy failed: \(Self.logDescription(error), privacy: .public)")
                     self.isSystemProxyActive = false
                     self.activeSystemProxyPort = nil
-                    await self.compensateAmbiguousSystemProxyFailure(for: error)
+                    if Task.isCancelled {
+                        // Even on .remoteError, commit may have succeeded before apply failed; restore unconditionally.
+                        await self.runUncancelledOnMainActor {
+                            await self.restoreSystemProxyBestEffort(
+                                context: "cancelled setSystemProxy error rollback"
+                            )
+                        }
+                        return
+                    }
+                    guard !self.isStopping else { return }
+                    await self.restoreSystemProxyBestEffort(context: "setSystemProxy failure rollback")
+                    guard !self.isStopping, !Task.isCancelled else { return }
                     self.notice = .systemProxyFailed(Self.errorSummary(error))
+                    return
+                }
+
+                if self.isStopping {
+                    self.isSystemProxyActive = false
+                    self.activeSystemProxyPort = nil
+                    return
+                }
+                if Task.isCancelled {
+                    self.isSystemProxyActive = false
+                    self.activeSystemProxyPort = nil
+                    await self.runUncancelledOnMainActor {
+                        await self.restoreSystemProxyBestEffort(context: "cancelled setSystemProxy rollback")
+                    }
+                    return
+                }
+
+                switch await self.waitForSystemProxyAdoption(port: info.ports.mixed) {
+                case .adopted:
+                    if self.isStopping {
+                        self.isSystemProxyActive = false
+                        self.activeSystemProxyPort = nil
+                        return
+                    }
+                    if Task.isCancelled {
+                        self.isSystemProxyActive = false
+                        self.activeSystemProxyPort = nil
+                        await self.runUncancelledOnMainActor {
+                            await self.restoreSystemProxyBestEffort(context: "cancelled post-adoption rollback")
+                        }
+                        return
+                    }
+                    self.isSystemProxyActive = true
+                    self.activeSystemProxyPort = info.ports.mixed
+                    self.preferences[.systemProxyEnabled] = true
+                    self.notice = nil
+                case .timedOut:
+                    Log.app.error(
+                        "system proxy was not adopted by configd within timeout for port \(info.ports.mixed, privacy: .public); restoring"
+                    )
+                    self.isSystemProxyActive = false
+                    self.activeSystemProxyPort = nil
+                    await self.runUncancelledOnMainActor {
+                        await self.restoreSystemProxyBestEffort(context: "proxy adoption timeout rollback")
+                    }
+                    guard !self.isStopping, !Task.isCancelled else { return }
+                    self.notice = .systemProxyFailed(
+                        String(localized: "System proxy was not applied.", bundle: .module)
+                    )
+                case .cancelled:
+                    self.isSystemProxyActive = false
+                    self.activeSystemProxyPort = nil
+                    if !self.isStopping {
+                        await self.runUncancelledOnMainActor {
+                            await self.restoreSystemProxyBestEffort(context: "cancelled proxy adoption rollback")
+                        }
+                    }
                 }
             } else {
                 guard self.isSystemProxyActive || self.systemProxyMutatedInSession else {
@@ -308,58 +510,19 @@ public final class TakeoverCoordinator {
             if enabled {
                 guard !self.isTUNActive else { return }
                 self.isTUNBusy = true
-                defer { self.isTUNBusy = false }
+                defer {
+                    self.isTUNBusy = false
+                    self.isAwaitingHelperApproval = false
+                }
 
-                let readiness = await self.ensureHelperReadyForUserToggle()
+                let readiness = await self.ensureHelperReady(interactive: true, action: .tun)
                 guard readiness != .unavailable, !self.isStopping, !Task.isCancelled else { return }
 
-                let tunSettings = self.currentTUNSettings(enabled: true)
-                await self.reloadCoreWithTUN(tunSettings)
-                guard !self.isStopping, !Task.isCancelled else { return }
-
-                guard case .running(let info) = self.coreStateProvider(), info.tunEnabled else {
-                    Log.app.error("core failed to start with TUN enabled; rolling back to TUN off")
-                    let failureSummary = self.coreFailureSummary()
-                    await self.clearDNSBestEffort(context: "TUN enable failure rollback")
-                    self.isDNSPublished = false
-                    await self.reloadCoreWithTUN(nil)
-                    self.isTUNActive = false
-                    if readiness == .recovered, self.isSystemProxyActive {
-                        self.activeSystemProxyPort = nil
-                        await self.reconcileAfterCoreReload()
-                    }
-                    self.notice = .tunFailed(failureSummary)
-                    return
+                if self.dnsMutatedInSession {
+                    await self.deactivateTUN(failure: nil, rollingBack: true)
+                    guard !self.dnsMutatedInSession, !self.isStopping, !Task.isCancelled else { return }
                 }
-
-                if readiness == .recovered, self.isSystemProxyActive {
-                    // The replaced helper may have restored System Proxy on disconnect; re-apply it.
-                    self.activeSystemProxyPort = nil
-                    await self.reconcileAfterCoreReload()
-                    guard !self.isStopping, !Task.isCancelled else { return }
-                }
-
-                self.dnsMutatedInSession = true
-                do throws(HelperClientError) {
-                    try await self.helperClient.publishDNS(serverAddresses: [Self.tunDNSServerAddress])
-                    self.isDNSPublished = true
-                    self.isTUNActive = true
-                    self.preferences[.tunEnabled] = true
-                    self.notice = nil
-                } catch {
-                    Log.app.error(
-                        "publishDNS failed: \(Self.logDescription(error), privacy: .public); rolling back TUN"
-                    )
-                    await self.clearDNSBestEffort(context: "publishDNS rollback")
-                    self.isDNSPublished = false
-                    await self.reloadCoreWithTUN(nil)
-                    self.isTUNActive = false
-                    if readiness == .recovered, self.isSystemProxyActive {
-                        self.activeSystemProxyPort = nil
-                        await self.reconcileAfterCoreReload()
-                    }
-                    self.notice = .tunFailed(Self.errorSummary(error))
-                }
+                await self.activateTUN(recoveredHelper: readiness == .recovered)
             } else {
                 guard self.isTUNActive || self.isDNSPublished || self.dnsMutatedInSession else {
                     self.preferences[.tunEnabled] = false
@@ -367,20 +530,152 @@ public final class TakeoverCoordinator {
                 }
                 self.isTUNBusy = true
                 defer { self.isTUNBusy = false }
-
-                // Mandatory safe teardown order: clear ephemeral DNS BEFORE reloading core with TUN off.
-                await self.clearDNSBestEffort(context: "TUN disable")
-                self.isDNSPublished = false
-                self.isTUNActive = false
-                self.preferences[.tunEnabled] = false
-                if case .tunFailed = self.notice {
-                    self.notice = nil
+                await self.runUncancelledOnMainActor {
+                    await self.deactivateTUN(failure: nil)
                 }
-
-                guard !self.isStopping else { return }
-                await self.reloadCoreWithTUN(nil)
             }
         }
+    }
+
+    private func activateTUN(recoveredHelper: Bool) async {
+        if isTUNActive, !(await releaseDNSBeforeRestart()) { return }
+        if recoveredHelper, isSystemProxyActive { activeSystemProxyPort = nil }
+        await reloadCoreWithTUN(currentTUNSettings(enabled: true), !recoveredHelper)
+        guard !isStopping else { return }
+        if !Task.isCancelled, case .running(let info) = coreStateProvider(), info.tunEnabled {
+            if recoveredHelper, isSystemProxyActive {
+                await reconcileAfterCoreReload(showProxyBusySpinner: false)
+            }
+            await publishAndVerifyTUN(info)
+        } else {
+            await rollbackTUN(coreFailureSummary())
+        }
+    }
+
+    private func publishAndVerifyTUN(_ info: CoreRunningInfo) async {
+        guard !isStopping else { return }
+        if Task.isCancelled { return await rollbackTUN("") }
+        guard let address = info.tunConfiguration.flatMap(TUNHealthCheck.dnsAddress) else {
+            return await rollbackTUN(String(localized: "The core returned an invalid TUN address.", bundle: .module))
+        }
+        dnsMutatedInSession = true
+        do throws(HelperClientError) {
+            try await helperClient.publishDNS(serverAddresses: [address])
+            isDNSPublished = true
+        } catch {
+            Log.app.error("Publishing TUN DNS failed: \(Self.logDescription(error), privacy: .public)")
+            return await rollbackTUN(Self.errorSummary(error))
+        }
+        guard !isStopping else { return }
+        if Task.isCancelled { return await rollbackTUN("") }
+        let failure = await verifyTUN(info, address)
+        guard !isStopping else { return }
+        guard !Task.isCancelled, failure == nil, stillRunningTUN(info) else {
+            return await rollbackTUN(failure ?? coreFailureSummary())
+        }
+        isTUNActive = true
+        preferences[.tunEnabled] = true
+        if case .tunFailed = notice { notice = nil }
+    }
+
+    private func stillRunningTUN(_ expected: CoreRunningInfo) -> Bool {
+        guard case .running(let current) = coreStateProvider() else { return false }
+        return current.tunEnabled && current.ports == expected.ports && current.profile == expected.profile
+            && current.tunConfiguration == expected.tunConfiguration
+    }
+
+    private func rollbackTUN(_ failure: String) async {
+        let cancelled = Task.isCancelled
+        await runUncancelledOnMainActor {
+            await self.deactivateTUN(failure: cancelled ? nil : failure, rollingBack: true)
+        }
+    }
+
+    private func deactivateTUN(failure: String?, rollingBack: Bool = false) async {
+        guard !isStopping else { return }
+        // Keep the DNS destination reachable until macOS has released it.
+        do throws(HelperClientError) {
+            try await helperClient.clearDNS()
+            dnsMutatedInSession = false
+            isDNSPublished = false
+        } catch {
+            Log.app.error("Clearing TUN DNS failed: \(Self.logDescription(error), privacy: .public)")
+            notice = .tunFailed(String(localized: "Could not restore DNS. Try turning off TUN again.", bundle: .module))
+            guard rollingBack else { return }
+            isTUNActive = false
+            preferences[.tunEnabled] = false
+            if dnsMutatedInSession, case .running(let info) = coreStateProvider(), info.tunEnabled {
+                notice = .tunFailed(String(localized: "DNS cleanup is pending. Click TUN to retry.", bundle: .module))
+                return
+            }
+        }
+        isTUNActive = false
+        preferences[.tunEnabled] = false
+        guard !isStopping else { return }
+        let wasSwitching: Bool
+        if case .running(let info) = coreStateProvider() {
+            wasSwitching = info.isPrivileged && info.tunEnabled
+        } else {
+            wasSwitching = false
+        }
+        var failure = failure
+        await reloadCoreWithTUN(nil, true)
+        guard !isStopping else { return }
+        if wasSwitching, case .failed(.verificationFailed) = coreStateProvider() {
+            await reloadCoreWithTUN(nil, false)
+            guard !isStopping else { return }
+            failure = String(localized: "The live switch failed. Mew restarted the proxy core.", bundle: .module)
+        }
+        if case .running(let info) = coreStateProvider(), !info.tunEnabled {
+            if !dnsMutatedInSession {
+                if let failure { notice = .tunFailed(failure) } else if case .tunFailed = notice { notice = nil }
+            }
+        } else {
+            notice = .tunFailed(String(localized: "Could not restore the proxy core.", bundle: .module))
+        }
+        await reconcileAfterCoreReload(showProxyBusySpinner: false)
+    }
+
+    // Resolver priority and routes can change without a reachability or interface event.
+    private func updateTUNMonitoring() {
+        tunMonitor.withLock { $0.take() }?.cancel()
+        guard isTUNActive, !isStopping else { return }
+        let task = Task { @MainActor [weak self, clock] in
+            while !Task.isCancelled {
+                do {
+                    try await clock.sleep(for: .seconds(60))
+                } catch {
+                    return
+                }
+                guard let self, self.isTUNActive, !self.isStopping else { return }
+                await self.recheckTUN()
+            }
+        }
+        tunMonitor.withLock { $0 = task }
+    }
+
+    public func recheckTUN() async {
+        guard isTUNActive else { return }
+        await performSerialized {
+            guard self.isTUNActive, case .running(let info) = self.coreStateProvider() else { return }
+            guard let address = info.tunConfiguration.flatMap(TUNHealthCheck.dnsAddress) else { return }
+            let failure = await self.verifyTUN(info, address)
+            guard !Task.isCancelled, !self.isStopping, self.stillRunningTUN(info), let failure else { return }
+            self.isTUNBusy = true
+            defer { self.isTUNBusy = false }
+            await self.rollbackTUN(failure)
+        }
+    }
+
+    private func releaseDNSBeforeRestart() async -> Bool {
+        guard dnsMutatedInSession else { return true }
+        await clearDNSBestEffort(context: "before core restart")
+        guard !dnsMutatedInSession else {
+            notice = .tunFailed(String(localized: "Could not release DNS. Retry the change.", bundle: .module))
+            return false
+        }
+        isDNSPublished = false
+        return !isStopping
     }
 
     /// Serializes a core reload against TUN toggles, bypass re-applies, startup restore, and quit
@@ -389,9 +684,13 @@ public final class TakeoverCoordinator {
         await performSerialized {
             guard !Task.isCancelled, !self.isStopping else { return }
             let tunSettings = self.activeTUNSettings
+            self.isTUNBusy = tunSettings != nil
+            defer { self.isTUNBusy = false }
+            guard await self.releaseDNSBeforeRestart() else { return }
             await reload(tunSettings)
             guard !Task.isCancelled, !self.isStopping else { return }
             await self.reconcileAfterCoreReload()
+            await self.republishTUNDNSAfterRecoveryIfNeeded()
         }
     }
 
@@ -477,28 +776,7 @@ public final class TakeoverCoordinator {
             if self.isTUNActive {
                 self.isTUNBusy = true
                 defer { self.isTUNBusy = false }
-                let tunSettings = TUNSettings(
-                    enabled: true,
-                    routeExcludeAddresses: config.tunRouteExcludeAddresses
-                )
-                await self.reloadCoreWithTUN(tunSettings)
-                guard !self.isStopping else { return }
-                guard case .running(let info) = self.coreStateProvider(), info.tunEnabled else {
-                    Log.app.error("TUN reload after bypass change failed; rolling back TUN")
-                    let failureSummary = self.coreFailureSummary()
-                    await self.clearDNSBestEffort(context: "bypass TUN reload rollback")
-                    self.isDNSPublished = false
-                    await self.reloadCoreWithTUN(nil)
-                    self.isTUNActive = false
-                    self.preferences[.tunEnabled] = false
-                    self.notice = .tunFailed(failureSummary)
-                    if case .stopped = self.coreStateProvider() {
-                        await self.reconcileAfterCoreReload()
-                    } else if case .failed = self.coreStateProvider() {
-                        await self.reconcileAfterCoreReload()
-                    }
-                    return
-                }
+                await self.activateTUN(recoveredHelper: false)
             }
         }
     }
@@ -508,14 +786,55 @@ public final class TakeoverCoordinator {
         await helperClient.openLoginItemsSettings()
     }
 
-    /// Clears the current inline takeover notice.
-    public func dismissNotice() {
-        notice = nil
+    /// Cancels an active Login Items approval wait immediately, resetting `isAwaitingHelperApproval`
+    /// and clearing the inline waiting notice.
+    public func cancelHelperApproval() {
+        guard isAwaitingHelperApproval || notice == .awaitingHelperApproval else { return }
+        approvalGeneration &+= 1
+        cancelActiveReadiness()
+        cancelActiveSleep()
+        isAwaitingHelperApproval = false
+        if notice == .awaitingHelperApproval {
+            notice = nil
+        }
     }
 
-    /// Stops monitoring and cancels pending background re-apply tasks at the start of app quit.
+    /// Clears the current inline takeover notice (cancelling an active approval wait if shown).
+    public func dismissNotice() {
+        if isAwaitingHelperApproval || notice == .awaitingHelperApproval {
+            cancelHelperApproval()
+        } else {
+            notice = nil
+        }
+    }
+
+    /// Stops monitoring and cancels pending approval/polling sleeps and background tasks at app quit.
     public func beginStopping() {
         isStopping = true
+        tunMonitor.withLock { $0.take() }?.cancel()
+        approvalGeneration &+= 1
+        isAwaitingHelperApproval = false
+        cancelActiveReadiness()
+        cancelActiveSleep()
+
+        let cancelledWaiters = mutationQueue.withLock { state -> [CheckedContinuation<Bool, Never>] in
+            state.isStopping = true
+            var cancelled: [CheckedContinuation<Bool, Never>] = []
+            var remaining: [MutationQueueState.Waiter] = []
+            for waiter in state.waiters {
+                if waiter.allowDuringShutdown {
+                    remaining.append(waiter)
+                } else {
+                    cancelled.append(waiter.continuation)
+                }
+            }
+            state.waiters = remaining
+            return cancelled
+        }
+        for waiter in cancelledWaiters {
+            waiter.resume(returning: false)
+        }
+
         let activeMonitor = monitorTask.withLock { current -> Task<Void, Never>? in
             let task = current
             current = nil
@@ -537,7 +856,7 @@ public final class TakeoverCoordinator {
     /// without overwriting persisted takeover preferences so Q9 restores them on next launch.
     public func teardownOnQuit() async {
         beginStopping()
-        await performSerialized {
+        await performSerialized(allowDuringShutdown: true) {
             if self.isTUNActive || self.isDNSPublished || self.dnsMutatedInSession {
                 await self.clearDNSBestEffort(context: "quit teardown")
                 self.isDNSPublished = false
@@ -547,14 +866,7 @@ public final class TakeoverCoordinator {
             if self.isSystemProxyActive || self.systemProxyMutatedInSession {
                 self.isSystemProxyTransitioning = true
                 defer { self.isSystemProxyTransitioning = false }
-                do throws(HelperClientError) {
-                    try await self.helperClient.restoreSystemProxy()
-                    self.systemProxyMutatedInSession = false
-                } catch {
-                    Log.app.warning(
-                        "quit restoreSystemProxy failed: \(Self.logDescription(error), privacy: .public)"
-                    )
-                }
+                await self.restoreSystemProxyBestEffort(context: "quit teardown")
                 self.isSystemProxyActive = false
                 self.activeSystemProxyPort = nil
             }
@@ -563,39 +875,170 @@ public final class TakeoverCoordinator {
 
     // MARK: - Helpers
 
+    private enum TakeoverAction {
+        case systemProxy
+        case tun
+    }
+
+    private enum HelperReadiness {
+        case ready
+        case recovered
+        case unavailable
+    }
+
+    private enum ApprovalOutcome {
+        case approved
+        case declined
+        case unavailable
+        case cancelled
+    }
+
+    private enum PingAttempt {
+        case valid
+        case mismatch
+        case unreachable
+    }
+
+    private enum ReadinessOutcome {
+        case ready
+        case cancelled
+        case requiresApproval(needsStaleJobCleanup: Bool)
+        case mismatch
+        case unavailable
+    }
+
+    private enum ReplaceRegistrationOutcome {
+        case registered
+        case requiresApproval
+        case failed
+        case cancelled
+    }
+
+    @MainActor
+    private final class ApprovalPollSleepFlag {
+        var isWaitingInPollSleep = false
+    }
+
+    private enum ProxyAdoptionOutcome {
+        case adopted
+        case timedOut
+        case cancelled
+    }
+
     /// Must be called inside `performSerialized`.
-    private func reconcileAfterCoreReload() async {
+    private func reconcileAfterCoreReload(showProxyBusySpinner: Bool = true) async {
         guard !isStopping else { return }
         switch coreStateProvider() {
         case .running(let info):
             if isSystemProxyActive, activeSystemProxyPort != info.ports.mixed {
-                isSystemProxyBusy = true
+                let setProxyBusy = showProxyBusySpinner && !isSystemProxyBusy
+                if setProxyBusy {
+                    isSystemProxyBusy = true
+                }
                 isSystemProxyTransitioning = true
                 defer {
-                    isSystemProxyBusy = false
+                    if setProxyBusy {
+                        isSystemProxyBusy = false
+                    }
                     isSystemProxyTransitioning = false
                 }
                 let bypass = currentBypassConfig().systemProxyBypassEntries
                 systemProxyMutatedInSession = true
+                var appliedSuccessfully = false
                 do throws(HelperClientError) {
                     try await helperClient.setSystemProxy(
                         host: Self.loopbackHost,
                         mixedPort: info.ports.mixed,
                         bypassDomains: bypass
                     )
-                    activeSystemProxyPort = info.ports.mixed
+                    appliedSuccessfully = true
                 } catch {
                     Log.app.error(
                         "reapplying system proxy on port change failed: \(Self.logDescription(error), privacy: .public)"
                     )
                     isSystemProxyActive = false
                     activeSystemProxyPort = nil
-                    await compensateAmbiguousSystemProxyFailure(for: error)
+                    if Task.isCancelled {
+                        if !isStopping {
+                            await runUncancelledOnMainActor {
+                                await self.restoreSystemProxyBestEffort(
+                                    context: "cancelled port reapply error rollback"
+                                )
+                            }
+                        }
+                        return
+                    }
+                    guard !isStopping else { return }
+                    preferences[.systemProxyEnabled] = false
+                    await restoreSystemProxyBestEffort(context: "port reapply setSystemProxy failure rollback")
+                    guard !isStopping, !Task.isCancelled else { return }
                     notice = .systemProxyFailed(Self.errorSummary(error))
+                }
+
+                if appliedSuccessfully {
+                    if isStopping {
+                        isSystemProxyActive = false
+                        activeSystemProxyPort = nil
+                        return
+                    }
+                    if Task.isCancelled {
+                        isSystemProxyActive = false
+                        activeSystemProxyPort = nil
+                        await runUncancelledOnMainActor {
+                            await self.restoreSystemProxyBestEffort(
+                                context: "cancelled port reapply rollback"
+                            )
+                        }
+                        return
+                    }
+
+                    switch await waitForSystemProxyAdoption(port: info.ports.mixed) {
+                    case .adopted:
+                        if isStopping {
+                            isSystemProxyActive = false
+                            activeSystemProxyPort = nil
+                            return
+                        }
+                        if Task.isCancelled {
+                            isSystemProxyActive = false
+                            activeSystemProxyPort = nil
+                            await runUncancelledOnMainActor {
+                                await self.restoreSystemProxyBestEffort(
+                                    context: "cancelled port reapply post-adoption rollback"
+                                )
+                            }
+                            return
+                        }
+                        activeSystemProxyPort = info.ports.mixed
+                    case .timedOut:
+                        Log.app.error(
+                            "reapplied system proxy was not adopted by configd for port \(info.ports.mixed, privacy: .public); restoring"
+                        )
+                        isSystemProxyActive = false
+                        activeSystemProxyPort = nil
+                        await runUncancelledOnMainActor {
+                            await self.restoreSystemProxyBestEffort(context: "port reapply adoption timeout")
+                        }
+                        guard !isStopping, !Task.isCancelled else { return }
+                        preferences[.systemProxyEnabled] = false
+                        notice = .systemProxyFailed(
+                            String(localized: "System proxy was not applied.", bundle: .module)
+                        )
+                    case .cancelled:
+                        isSystemProxyActive = false
+                        activeSystemProxyPort = nil
+                        if !isStopping {
+                            await runUncancelledOnMainActor {
+                                await self.restoreSystemProxyBestEffort(
+                                    context: "cancelled port reapply adoption rollback"
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if isTUNActive, !info.tunEnabled {
-                await clearDNSBestEffort(context: "core running without TUN")
+                if dnsMutatedInSession { await clearDNSBestEffort(context: "core running without TUN") }
                 isDNSPublished = false
                 isTUNActive = false
                 preferences[.tunEnabled] = false
@@ -604,7 +1047,7 @@ public final class TakeoverCoordinator {
         case .stopped, .failed:
             let failureSummary = coreFailureSummary()
             if isTUNActive || isDNSPublished || dnsMutatedInSession {
-                await clearDNSBestEffort(context: "core stopped or failed")
+                if dnsMutatedInSession { await clearDNSBestEffort(context: "core stopped or failed") }
                 isDNSPublished = false
                 isTUNActive = false
                 preferences[.tunEnabled] = false
@@ -613,14 +1056,7 @@ public final class TakeoverCoordinator {
             if isSystemProxyActive || systemProxyMutatedInSession {
                 isSystemProxyTransitioning = true
                 defer { isSystemProxyTransitioning = false }
-                do throws(HelperClientError) {
-                    try await helperClient.restoreSystemProxy()
-                    systemProxyMutatedInSession = false
-                } catch {
-                    Log.app.warning(
-                        "restoreSystemProxy after core stop/failure failed: \(Self.logDescription(error), privacy: .public)"
-                    )
-                }
+                await restoreSystemProxyBestEffort(context: "core stop/failure")
                 isSystemProxyActive = false
                 activeSystemProxyPort = nil
                 preferences[.systemProxyEnabled] = false
@@ -664,25 +1100,23 @@ public final class TakeoverCoordinator {
             self.isSystemProxyActive = false
             self.activeSystemProxyPort = nil
             self.preferences[.systemProxyEnabled] = false
-            do throws(HelperClientError) {
-                try await self.helperClient.restoreSystemProxy()
-                self.systemProxyMutatedInSession = false
-            } catch {
-                Log.app.warning(
-                    "auto-off restoreSystemProxy failed: \(Self.logDescription(error), privacy: .public)"
-                )
-            }
+            self.externalSystemProxyDisableCount &+= 1
+            await self.restoreSystemProxyBestEffort(context: "auto-off")
         }
     }
 
     private func compensateAmbiguousSystemProxyFailure(for error: HelperClientError) async {
         guard Self.isAmbiguousXPCFailure(error) else { return }
+        await restoreSystemProxyBestEffort(context: "compensating ambiguous failure")
+    }
+
+    private func restoreSystemProxyBestEffort(context: String) async {
         do throws(HelperClientError) {
             try await helperClient.restoreSystemProxy()
             systemProxyMutatedInSession = false
         } catch {
             Log.app.warning(
-                "compensating restoreSystemProxy failed: \(Self.logDescription(error), privacy: .public)"
+                "restoreSystemProxy failed during \(context, privacy: .public): \(Self.logDescription(error), privacy: .public)"
             )
         }
     }
@@ -698,126 +1132,702 @@ public final class TakeoverCoordinator {
         }
     }
 
-    private enum HelperReadiness {
-        case ready
-        case recovered
-        case unavailable
+    /// Runs `mBar`-parity helper registration, approval polling, and post-register readiness verification
+    /// inside a tracked cancellable child task so quit or approval cancel aborts in-flight XPC calls immediately.
+    private func ensureHelperReady(interactive: Bool, action: TakeoverAction?) async -> HelperReadiness {
+        guard !isStopping, !Task.isCancelled else { return .unavailable }
+        let readinessTask = Task { @MainActor in
+            await self.performEnsureHelperReady(interactive: interactive, action: action)
+        }
+        let previous = activeReadinessTask.withLock { current -> Task<HelperReadiness, Never>? in
+            let old = current
+            current = readinessTask
+            return old
+        }
+        previous?.cancel()
+        if isStopping || Task.isCancelled {
+            readinessTask.cancel()
+        }
+
+        defer {
+            activeReadinessTask.withLock { current in
+                if current == readinessTask {
+                    current = nil
+                }
+            }
+            readinessTask.cancel()
+        }
+
+        return await withTaskCancellationHandler {
+            await readinessTask.value
+        } onCancel: {
+            readinessTask.cancel()
+        }
     }
 
-    private func ensureHelperReadyForUserToggle() async -> HelperReadiness {
+    private func performEnsureHelperReady(interactive: Bool, action: TakeoverAction?) async -> HelperReadiness {
         guard !isStopping, !Task.isCancelled else { return .unavailable }
-        let status = await helperClient.registrationStatus()
+
+        // Step 1: Check SMAppService status BEFORE pinging so `.notRegistered`, `.notFound`, and
+        // `.requiresApproval` skip the doomed 800 ms initial XPC ping timeout.
+        let initialStatus = await helperClient.registrationStatus()
         guard !isStopping, !Task.isCancelled else { return .unavailable }
         Log.app.info(
-            "helper registrationStatus for user toggle: \(String(describing: status), privacy: .public)"
+            "helper registrationStatus (interactive=\(interactive, privacy: .public)): \(String(describing: initialStatus), privacy: .public)"
         )
-        switch status {
-        case .enabled:
-            if await verifyHelperPing() {
-                return .ready
+
+        if !interactive {
+            switch initialStatus {
+            case .requiresApproval:
+                return .unavailable
+            case .notRegistered, .notFound:
+                notice = .helperUnavailable
+                return .unavailable
+            case .enabled:
+                break
             }
-            guard !isStopping, !Task.isCancelled else { return .unavailable }
-            Log.app.warning(
-                "helper ping failed with status=enabled; attempting unregister and re-register recovery"
+        }
+
+        var expectedGeneration: UInt64?
+        if interactive {
+            approvalGeneration &+= 1
+            expectedGeneration = approvalGeneration
+        }
+        var didUnregister = false
+
+        func isCurrentFlow() -> Bool {
+            guard !isStopping, !Task.isCancelled else { return false }
+            if let expectedGeneration, approvalGeneration != expectedGeneration {
+                return false
+            }
+            return true
+        }
+
+        func abortRecovery() -> HelperReadiness {
+            if interactive {
+                isAwaitingHelperApproval = false
+                if notice == .awaitingHelperApproval { notice = nil }
+            }
+            if didUnregister, !isStopping { reconcileTakeoverStateAfterFailedHelperRecovery() }
+            return .unavailable
+        }
+
+        // Step 2: When already `.enabled`, do a single fast ping before touching registration.
+        // If healthy and matching this build's protocol/bundle path/CDHash, return immediately.
+        // Otherwise fall through to `replaceRegistration`: on macOS, `unregister()` disables the
+        // existing BTM item while preserving `allowed = true`, so re-registering refreshes the
+        // helper for a rebuilt/updated app without prompting the user again.
+        let unregisterBeforeRegister: Bool
+        switch initialStatus {
+        case .enabled:
+            switch await tryPingHelper() {
+            case .valid:
+                guard isCurrentFlow() else { return abortRecovery() }
+                let confirmedStatus = await helperClient.registrationStatus()
+                guard isCurrentFlow() else { return abortRecovery() }
+                switch confirmedStatus {
+                case .enabled:
+                    clearHelperNoticeIfNeeded()
+                    return .ready
+                case .requiresApproval:
+                    if !interactive { return .unavailable }
+                    unregisterBeforeRegister = true
+                case .notRegistered, .notFound:
+                    if !interactive {
+                        notice = .helperUnavailable
+                        return .unavailable
+                    }
+                    unregisterBeforeRegister = false
+                }
+            case .mismatch, .unreachable:
+                guard isCurrentFlow() else { return abortRecovery() }
+                let recheckedStatus = await helperClient.registrationStatus()
+                guard isCurrentFlow() else { return abortRecovery() }
+                switch recheckedStatus {
+                case .enabled:
+                    unregisterBeforeRegister = true
+                case .requiresApproval:
+                    if !interactive { return .unavailable }
+                    unregisterBeforeRegister = true
+                case .notRegistered, .notFound:
+                    if !interactive {
+                        notice = .helperUnavailable
+                        return .unavailable
+                    }
+                    unregisterBeforeRegister = false
+                }
+            }
+        case .requiresApproval:
+            // On macOS 15, `SMAppService.register()` while an already-enabled `.requiresApproval`
+            // BTM entry exists returns `kSMErrorAlreadyRegistered` without re-submitting the
+            // current build to launchd. Unregistering first sets `enabled = false` cleanly.
+            unregisterBeforeRegister = true
+        case .notRegistered, .notFound:
+            unregisterBeforeRegister = false
+        }
+
+        // Step 3: Register (preceded by `unregister()` when replacing a stale `.enabled` or
+        // `.requiresApproval` entry), retrying `register()` up to 5s unless `.notApproved`.
+        let replaceOutcome = await replaceRegistration(
+            unregisterFirst: unregisterBeforeRegister,
+            repairIfInterruptedAfterUnregister: initialStatus == .enabled,
+            approvalGeneration: expectedGeneration,
+            onUnregistered: { didUnregister = true }
+        )
+        guard isCurrentFlow() else { return abortRecovery() }
+        switch replaceOutcome {
+        case .registered, .requiresApproval:
+            break
+        case .cancelled:
+            return abortRecovery()
+        case .failed:
+            if interactive { isAwaitingHelperApproval = false }
+            if didUnregister { reconcileTakeoverStateAfterFailedHelperRecovery() }
+            notice = .helperUnavailable
+            return .unavailable
+        }
+
+        // Steps 4 & 5: Wait for approval if needed (interactive only), then verify readiness.
+        // On macOS 15 with ad-hoc signing + SIP, replacing an already-`.enabled` helper whose
+        // binary CDHash changed can initially report `.enabled`, then fail with Launch Constraint
+        // Violation so BTM invalidates the old item and creates a fresh `.requiresApproval` item
+        // with the new CDHash's LWCR. Handle that transition in-place (at most once) so
+        // interactive toggles unload the crashing old job and open Login Items immediately, and
+        // non-interactive startup unloads the crashing old job quietly instead of leaving launchd
+        // in an EX_CONFIG crash loop.
+        var didAwaitApproval = false
+        var didHandleReadinessRequiresApproval = false
+        while true {
+            let postRegisterStatus = await helperClient.registrationStatus()
+            guard isCurrentFlow() else { return abortRecovery() }
+            Log.app.info(
+                "helper registrationStatus after replaceRegistration: \(String(describing: postRegisterStatus), privacy: .public)"
             )
+
+            switch postRegisterStatus {
+            case .enabled:
+                break
+            case .requiresApproval:
+                guard interactive, !didAwaitApproval, let myGen = expectedGeneration else {
+                    if interactive { isAwaitingHelperApproval = false }
+                    if didUnregister { reconcileTakeoverStateAfterFailedHelperRecovery() }
+                    if interactive { notice = .helperUnavailable }
+                    return .unavailable
+                }
+                didAwaitApproval = true
+                switch await awaitHelperApproval(generation: myGen) {
+                case .approved:
+                    break
+                case .declined:
+                    isAwaitingHelperApproval = false
+                    if didUnregister { reconcileTakeoverStateAfterFailedHelperRecovery() }
+                    notice = action == .systemProxy ? .systemProxyApprovalDeclined : .tunApprovalDeclined
+                    return .unavailable
+                case .unavailable:
+                    isAwaitingHelperApproval = false
+                    if didUnregister { reconcileTakeoverStateAfterFailedHelperRecovery() }
+                    notice = .helperUnavailable
+                    return .unavailable
+                case .cancelled:
+                    return abortRecovery()
+                }
+            case .notRegistered, .notFound:
+                Log.app.warning(
+                    "helper registration finished with unexpected status: \(String(describing: postRegisterStatus), privacy: .public)"
+                )
+                if interactive { isAwaitingHelperApproval = false }
+                if didUnregister { reconcileTakeoverStateAfterFailedHelperRecovery() }
+                notice = .helperUnavailable
+                return .unavailable
+            }
+
+            // Step 5: Wait up to `readinessTimeout` for the helper to answer ping. Like mBar, launchd
+            // can spawn a newly rebuilt job once before updating its signature and drop it; if status
+            // is still `.enabled` after the first window, replace the registration once more and wait
+            // a second window. Never retry when Login Items approval is no longer `.enabled`.
+            let readinessOutcome = await awaitReadinessWithSingleReplaceRetry(
+                approvalGeneration: expectedGeneration,
+                recheckEnabledAfterPing: !interactive,
+                onUnregistered: { didUnregister = true }
+            )
+            switch readinessOutcome {
+            case .ready:
+                guard isCurrentFlow() else { return abortRecovery() }
+                clearHelperNoticeIfNeeded()
+                Log.app.notice("helper registered and ready")
+                return .recovered
+            case .cancelled:
+                return abortRecovery()
+            case .requiresApproval(let needsStaleJobCleanup):
+                if !didHandleReadinessRequiresApproval {
+                    didHandleReadinessRequiresApproval = true
+                    if needsStaleJobCleanup {
+                        Log.app.info(
+                            "helper registration flipped to requiresApproval during readiness; replacing stale launchd job"
+                        )
+                        let cleanupOutcome = await replaceRegistration(
+                            unregisterFirst: true,
+                            repairIfInterruptedAfterUnregister: false,
+                            approvalGeneration: expectedGeneration,
+                            onUnregistered: { didUnregister = true }
+                        )
+                        guard isCurrentFlow() else { return abortRecovery() }
+                        switch cleanupOutcome {
+                        case .registered, .requiresApproval:
+                            break
+                        case .cancelled:
+                            return abortRecovery()
+                        case .failed:
+                            if interactive { isAwaitingHelperApproval = false }
+                            if didUnregister { reconcileTakeoverStateAfterFailedHelperRecovery() }
+                            if interactive { notice = .helperUnavailable }
+                            return .unavailable
+                        }
+                    }
+                    if interactive, !didAwaitApproval {
+                        continue
+                    }
+                }
+                if interactive { isAwaitingHelperApproval = false }
+                if didUnregister { reconcileTakeoverStateAfterFailedHelperRecovery() }
+                if interactive { notice = .helperUnavailable }
+                return .unavailable
+            case .mismatch, .unavailable:
+                if interactive { isAwaitingHelperApproval = false }
+                if didUnregister { reconcileTakeoverStateAfterFailedHelperRecovery() }
+                notice = .helperUnavailable
+                return .unavailable
+            }
+        }
+    }
+
+    private func awaitReadinessWithSingleReplaceRetry(
+        approvalGeneration expectedGeneration: UInt64?,
+        recheckEnabledAfterPing: Bool,
+        onUnregistered: () -> Void
+    ) async -> ReadinessOutcome {
+        var didReplaceOnce = false
+        while true {
+            let outcome = await awaitHelperReadiness(
+                timeout: readinessTimeout,
+                approvalGeneration: expectedGeneration,
+                recheckEnabledAfterPing: recheckEnabledAfterPing
+            )
+            switch outcome {
+            case .ready, .cancelled, .requiresApproval:
+                return outcome
+            case .mismatch, .unavailable:
+                guard !didReplaceOnce else { return outcome }
+                guard !isStopping, !Task.isCancelled else { return .cancelled }
+                if let expectedGeneration, approvalGeneration != expectedGeneration {
+                    return .cancelled
+                }
+                let currentStatus = await helperClient.registrationStatus()
+                guard currentStatus == .enabled else {
+                    return currentStatus == .requiresApproval
+                        ? .requiresApproval(needsStaleJobCleanup: true)
+                        : .unavailable
+                }
+                didReplaceOnce = true
+                Log.app.error("registered network helper did not start; replacing registration once")
+                let retryReplace = await replaceRegistration(
+                    unregisterFirst: true,
+                    repairIfInterruptedAfterUnregister: true,
+                    approvalGeneration: expectedGeneration,
+                    onUnregistered: onUnregistered
+                )
+                switch retryReplace {
+                case .registered:
+                    let postRetryStatus = await helperClient.registrationStatus()
+                    guard postRetryStatus == .enabled else {
+                        return postRetryStatus == .requiresApproval
+                            ? .requiresApproval(needsStaleJobCleanup: false)
+                            : .unavailable
+                    }
+                case .requiresApproval:
+                    return .requiresApproval(needsStaleJobCleanup: false)
+                case .cancelled:
+                    return .cancelled
+                case .failed:
+                    return .unavailable
+                }
+            }
+        }
+    }
+
+    private func awaitHelperReadiness(
+        timeout: Duration,
+        approvalGeneration expectedGeneration: UInt64?,
+        recheckEnabledAfterPing: Bool
+    ) async -> ReadinessOutcome {
+        await withDeadline(timeout: timeout) { hasTimeRemaining in
+            while true {
+                guard !self.isStopping, !Task.isCancelled else { return .cancelled }
+                if let expectedGeneration, self.approvalGeneration != expectedGeneration {
+                    return .cancelled
+                }
+                switch await self.tryPingHelper() {
+                case .valid:
+                    guard !self.isStopping, !Task.isCancelled else { return .cancelled }
+                    if let expectedGeneration, self.approvalGeneration != expectedGeneration {
+                        return .cancelled
+                    }
+                    if recheckEnabledAfterPing {
+                        let confirmedStatus = await self.helperClient.registrationStatus()
+                        guard !self.isStopping, !Task.isCancelled else { return .cancelled }
+                        if let expectedGeneration, self.approvalGeneration != expectedGeneration {
+                            return .cancelled
+                        }
+                        switch confirmedStatus {
+                        case .enabled:
+                            return .ready
+                        case .requiresApproval:
+                            return .requiresApproval(needsStaleJobCleanup: false)
+                        case .notRegistered, .notFound:
+                            return .unavailable
+                        }
+                    }
+                    return .ready
+                case .mismatch:
+                    return .mismatch
+                case .unreachable:
+                    guard !self.isStopping, !Task.isCancelled else { return .cancelled }
+                    if let expectedGeneration, self.approvalGeneration != expectedGeneration {
+                        return .cancelled
+                    }
+                    let currentStatus = await self.helperClient.registrationStatus()
+                    guard !self.isStopping, !Task.isCancelled else { return .cancelled }
+                    if let expectedGeneration, self.approvalGeneration != expectedGeneration {
+                        return .cancelled
+                    }
+                    switch currentStatus {
+                    case .enabled:
+                        break
+                    case .requiresApproval:
+                        return .requiresApproval(needsStaleJobCleanup: true)
+                    case .notRegistered, .notFound:
+                        return .unavailable
+                    }
+                    guard hasTimeRemaining() else { return .unavailable }
+                    let slept = await self.sleepCancelably(
+                        for: self.readinessPollInterval,
+                        approvalGeneration: expectedGeneration
+                    )
+                    guard slept else { return .cancelled }
+                }
+            }
+        }
+    }
+
+    private func replaceRegistration(
+        unregisterFirst: Bool,
+        repairIfInterruptedAfterUnregister: Bool,
+        approvalGeneration expectedGeneration: UInt64?,
+        onUnregistered: () -> Void = {}
+    ) async -> ReplaceRegistrationOutcome {
+        func isInterrupted() -> Bool {
+            if isStopping || Task.isCancelled { return true }
+            if let expectedGeneration, approvalGeneration != expectedGeneration { return true }
+            return false
+        }
+
+        guard !isInterrupted() else { return .cancelled }
+
+        var didUnregister = false
+        if unregisterFirst {
+            didUnregister = true
+            onUnregistered()
             do throws(HelperClientError) {
                 try await helperClient.unregister()
             } catch {
                 Log.app.warning(
-                    "helper unregister during recovery failed (continuing to register): \(Self.logDescription(error), privacy: .public)"
+                    "helper unregister during registration replace failed (continuing): \(Self.logDescription(error), privacy: .public)"
                 )
             }
-            guard !isStopping, !Task.isCancelled else { return .unavailable }
-            if await registerAndVerifyHelper() {
-                return .recovered
+            if isInterrupted() {
+                if repairIfInterruptedAfterUnregister {
+                    await repairRegistrationAfterInterruptedUnregister()
+                }
+                return .cancelled
             }
-            reconcileTakeoverStateAfterFailedHelperRecovery()
-            return .unavailable
-        case .notRegistered, .notFound:
-            return await registerAndVerifyHelper() ? .recovered : .unavailable
-        case .requiresApproval:
-            notice = .requiresHelperApproval
-            await helperClient.openLoginItemsSettings()
-            return .unavailable
+        }
+
+        let outcome: ReplaceRegistrationOutcome = await withDeadline(timeout: registerRetryTimeout) {
+            hasTimeRemaining in
+            while true {
+                if isInterrupted() {
+                    return .cancelled
+                }
+                do throws(HelperClientError) {
+                    try await self.helperClient.register()
+                    return .registered
+                } catch .notApproved {
+                    return .requiresApproval
+                } catch {
+                    if isInterrupted() {
+                        return .cancelled
+                    }
+                    let currentStatus = await self.helperClient.registrationStatus()
+                    if isInterrupted() {
+                        return .cancelled
+                    }
+                    guard hasTimeRemaining() else {
+                        Log.app.error(
+                            "helper registration failed with status \(String(describing: currentStatus), privacy: .public): \(Self.logDescription(error), privacy: .public)"
+                        )
+                        return .failed
+                    }
+                    let slept = await self.sleepCancelably(
+                        for: self.registerRetryInterval,
+                        approvalGeneration: expectedGeneration
+                    )
+                    guard slept else { return .cancelled }
+                }
+            }
+        }
+
+        if outcome == .cancelled, didUnregister, repairIfInterruptedAfterUnregister {
+            await repairRegistrationAfterInterruptedUnregister()
+        }
+        return outcome
+    }
+
+    /// Bounded uncancelled repair invoked only if cancellation/shutdown interrupts `replaceRegistration`
+    /// AFTER `unregister()` has already run on a previously `.enabled` helper, so the approved daemon
+    /// is not orphaned in `.notRegistered` across the next launch.
+    private func repairRegistrationAfterInterruptedUnregister() async {
+        let repairBudget = min(registerRetryTimeout, .seconds(2))
+        await runUncancelledOnMainActor {
+            let remainingDuration = self.clock.makeRemainingDurationProvider(timeout: repairBudget)
+            var attempt = 0
+            while true {
+                if attempt > 0, remainingDuration() <= .zero {
+                    Log.app.warning("interrupted helper re-registration repair exhausted budget before retry")
+                    return
+                }
+                attempt += 1
+                do throws(HelperClientError) {
+                    try await self.helperClient.register()
+                    return
+                } catch .notApproved {
+                    return
+                } catch {
+                    let remaining = remainingDuration()
+                    guard remaining > .zero else {
+                        Log.app.warning(
+                            "interrupted helper re-registration repair exhausted budget: \(Self.logDescription(error), privacy: .public)"
+                        )
+                        return
+                    }
+                    let sleepDuration = min(self.registerRetryInterval, remaining)
+                    do {
+                        try await self.clock.sleep(for: sleepDuration)
+                    } catch {
+                        return
+                    }
+                }
+            }
         }
     }
 
-    private func registerAndVerifyHelper() async -> Bool {
-        guard !isStopping, !Task.isCancelled else { return false }
-        do throws(HelperClientError) {
-            try await helperClient.register()
-        } catch .notApproved {
-            guard !isStopping, !Task.isCancelled else { return false }
-            notice = .requiresHelperApproval
-            await helperClient.openLoginItemsSettings()
-            return false
-        } catch {
-            guard !isStopping, !Task.isCancelled else { return false }
-            Log.app.error(
-                "helper registration failed: \(Self.logDescription(error), privacy: .public)"
-            )
-            notice = .helperUnavailable
-            return false
+    private func awaitHelperApproval(generation myGen: UInt64) async -> ApprovalOutcome {
+        isAwaitingHelperApproval = true
+        notice = .awaitingHelperApproval
+
+        // Subscribe BEFORE opening Login Items so we never miss a fast System Settings close.
+        // Only wake the 500 ms polling sleep (never the 200 ms post-close settle sleep).
+        let terminations = systemSettingsMonitor.systemSettingsTerminations
+        let didObserveTermination = OSAllocatedUnfairLock(initialState: false)
+        let pollSleepFlag = ApprovalPollSleepFlag()
+        let terminationTask = Task { @MainActor [weak self] in
+            for await _ in terminations {
+                didObserveTermination.withLock { $0 = true }
+                if let self, !self.isStopping, self.approvalGeneration == myGen,
+                    pollSleepFlag.isWaitingInPollSleep
+                {
+                    self.cancelActiveSleep()
+                }
+                break
+            }
         }
-        guard !isStopping, !Task.isCancelled else { return false }
-        let updatedStatus = await helperClient.registrationStatus()
-        guard !isStopping, !Task.isCancelled else { return false }
-        Log.app.info(
-            "helper registrationStatus after register(): \(String(describing: updatedStatus), privacy: .public)"
-        )
-        switch updatedStatus {
-        case .enabled:
-            return await verifyHelperPing()
-        case .requiresApproval:
-            notice = .requiresHelperApproval
-            await helperClient.openLoginItemsSettings()
-            return false
-        case .notRegistered, .notFound:
+        defer { terminationTask.cancel() }
+
+        Log.app.info("waiting for helper approval in System Settings › Login Items")
+        await helperClient.openLoginItemsSettings()
+        guard !isStopping, !Task.isCancelled, approvalGeneration == myGen else {
+            if notice == .awaitingHelperApproval { notice = nil }
+            return .cancelled
+        }
+
+        var sawSystemSettingsRunning =
+            systemSettingsMonitor.isSystemSettingsRunning || didObserveTermination.withLock { $0 }
+
+        return await withDeadline(timeout: approvalTimeout) { hasTimeRemaining in
+            while true {
+                guard !self.isStopping, !Task.isCancelled, self.approvalGeneration == myGen else {
+                    if self.notice == .awaitingHelperApproval { self.notice = nil }
+                    return .cancelled
+                }
+                let currentStatus = await self.helperClient.registrationStatus()
+                guard !self.isStopping, !Task.isCancelled, self.approvalGeneration == myGen else {
+                    if self.notice == .awaitingHelperApproval { self.notice = nil }
+                    return .cancelled
+                }
+                switch currentStatus {
+                case .enabled:
+                    return .approved
+                case .requiresApproval:
+                    let currentlyRunning = self.systemSettingsMonitor.isSystemSettingsRunning
+                    let terminated = didObserveTermination.withLock { $0 }
+                    if currentlyRunning || terminated {
+                        sawSystemSettingsRunning = true
+                    }
+
+                    if terminated || (sawSystemSettingsRunning && !currentlyRunning) {
+                        // Stop the termination observer before the 200 ms settle sleep so a delayed
+                        // `didTerminateApplicationNotification` can never cancel our final status check.
+                        terminationTask.cancel()
+                        let graceSlept = await self.sleepCancelably(
+                            for: self.approvalCloseGraceInterval,
+                            approvalGeneration: myGen
+                        )
+                        guard graceSlept else {
+                            if self.notice == .awaitingHelperApproval { self.notice = nil }
+                            return .cancelled
+                        }
+                        let finalStatus = await self.helperClient.registrationStatus()
+                        guard !self.isStopping, !Task.isCancelled, self.approvalGeneration == myGen else {
+                            if self.notice == .awaitingHelperApproval { self.notice = nil }
+                            return .cancelled
+                        }
+                        switch finalStatus {
+                        case .enabled:
+                            return .approved
+                        case .requiresApproval:
+                            Log.app.info(
+                                "System Settings closed without enabling helper; stopping approval wait"
+                            )
+                            return .declined
+                        case .notFound, .notRegistered:
+                            return .unavailable
+                        }
+                    }
+
+                    guard hasTimeRemaining() else {
+                        return .declined
+                    }
+                    pollSleepFlag.isWaitingInPollSleep = true
+                    let slept = await self.sleepCancelably(
+                        for: self.approvalPollInterval,
+                        approvalGeneration: myGen
+                    )
+                    pollSleepFlag.isWaitingInPollSleep = false
+                    if !slept {
+                        // Distinguish wake-up caused by System Settings termination from user cancel/quit.
+                        if !self.isStopping, !Task.isCancelled, self.approvalGeneration == myGen,
+                            didObserveTermination.withLock({ $0 })
+                        {
+                            sawSystemSettingsRunning = true
+                            continue
+                        }
+                        if self.notice == .awaitingHelperApproval { self.notice = nil }
+                        return .cancelled
+                    }
+                case .notFound, .notRegistered:
+                    return .unavailable
+                }
+            }
+        }
+    }
+
+    private func waitForSystemProxyAdoption(port: UInt16) async -> ProxyAdoptionOutcome {
+        guard !isStopping, !Task.isCancelled else { return .cancelled }
+        // Subscribe BEFORE checking currentSnapshot() so a configd update cannot slip between them.
+        let changes = systemProxyMonitor.changes
+        let host = Self.loopbackHost
+        if let snapshot = systemProxyMonitor.currentSnapshot(),
+            snapshot.matchesApplied(host: host, port: port)
+        {
+            return .adopted
+        }
+        let monitor = systemProxyMonitor
+        let timeout = proxyAdoptionTimeout
+        let timeoutTask = Task { @MainActor [weak self] () -> ProxyAdoptionOutcome in
+            guard let self else { return .cancelled }
+            let slept = await self.sleepCancelably(for: timeout)
+            guard slept, !self.isStopping, !Task.isCancelled else {
+                return .cancelled
+            }
+            if let snapshot = monitor.currentSnapshot(),
+                snapshot.matchesApplied(host: host, port: port)
+            {
+                return .adopted
+            }
+            return .timedOut
+        }
+        defer { timeoutTask.cancel() }
+
+        return await withTaskGroup(of: ProxyAdoptionOutcome?.self) { group in
+            group.addTask {
+                for await snapshot in changes {
+                    if Task.isCancelled {
+                        return .cancelled
+                    }
+                    if let snapshot, snapshot.matchesApplied(host: host, port: port) {
+                        return .adopted
+                    }
+                }
+                return nil
+            }
+            group.addTask {
+                await withTaskCancellationHandler {
+                    await timeoutTask.value
+                } onCancel: {
+                    timeoutTask.cancel()
+                }
+            }
+            while let outcome = await group.next() {
+                if let outcome {
+                    group.cancelAll()
+                    return outcome
+                }
+            }
+            return .cancelled
+        }
+    }
+
+    private func tryPingHelper() async -> PingAttempt {
+        guard !isStopping, !Task.isCancelled else { return .unreachable }
+        do throws(HelperClientError) {
+            let info = try await helperClient.ping()
+            if info.matches(
+                expectedProtocolVersion: HelperPingInfo.expectedProtocolVersion,
+                expectedHostAppBundlePath: expectedHostAppBundlePath
+            ) {
+                return .valid
+            }
             Log.app.warning(
-                "helper registration finished with unexpected status: \(String(describing: updatedStatus), privacy: .public)"
+                "helper ping mismatch (version=\(info.protocolVersion, privacy: .public), hostApp=\(info.hostAppBundlePath ?? "<nil>", privacy: .public), expected=\(self.expectedHostAppBundlePath ?? "<any>", privacy: .public))"
             )
-            notice = .helperUnavailable
-            return false
-        }
-    }
-
-    private func verifyHelperPing() async -> Bool {
-        guard !isStopping, !Task.isCancelled else { return false }
-        do throws(HelperClientError) {
-            _ = try await helperClient.ping()
-            guard !isStopping, !Task.isCancelled else { return false }
-            if notice == .helperUnavailable || notice == .requiresHelperApproval {
-                notice = nil
-            }
-            return true
+            return .mismatch
         } catch {
-            guard !isStopping, !Task.isCancelled else { return false }
-            Log.app.error("helper ping failed: \(Self.logDescription(error), privacy: .public)")
-            notice = .helperUnavailable
-            return false
+            Log.app.debug("helper ping failed: \(Self.logDescription(error), privacy: .public)")
+            return .unreachable
         }
     }
 
-    /// Republishes ephemeral TUN DNS after helper recovery if TUN remained active on the reloaded core.
-    /// Must be called inside `performSerialized`.
+    private func clearHelperNoticeIfNeeded() {
+        switch notice {
+        case .awaitingHelperApproval, .helperUnavailable, .systemProxyApprovalDeclined, .tunApprovalDeclined:
+            notice = nil
+        case .coreNotRunning, .systemProxyFailed, .tunFailed, nil:
+            break
+        }
+    }
+
     private func republishTUNDNSAfterRecoveryIfNeeded() async {
-        guard !isStopping, !Task.isCancelled, isTUNActive else { return }
-        guard case .running(let info) = coreStateProvider(), info.tunEnabled else { return }
-        dnsMutatedInSession = true
-        do throws(HelperClientError) {
-            try await helperClient.publishDNS(serverAddresses: [Self.tunDNSServerAddress])
-            isDNSPublished = true
-        } catch {
-            Log.app.error(
-                "republishing TUN DNS after helper recovery failed: \(Self.logDescription(error), privacy: .public); rolling back TUN"
-            )
-            await clearDNSBestEffort(context: "TUN recovery publishDNS rollback")
-            isDNSPublished = false
-            isTUNActive = false
-            preferences[.tunEnabled] = false
-            await reloadCoreWithTUN(nil)
-            notice = .tunFailed(Self.errorSummary(error))
-        }
+        guard !isStopping, isTUNActive, case .running(let info) = coreStateProvider(), info.tunEnabled else { return }
+        await publishAndVerifyTUN(info)
     }
 
     /// Reconciles local takeover flags after an unregister + re-register recovery failed or awaits
@@ -843,6 +1853,81 @@ public final class TakeoverCoordinator {
         }
     }
 
+    private func sleepCancelably(
+        for duration: Duration,
+        approvalGeneration expectedGeneration: UInt64? = nil
+    ) async -> Bool {
+        guard !isStopping, !Task.isCancelled else { return false }
+        if let expectedGeneration, approvalGeneration != expectedGeneration { return false }
+        guard duration > .zero else { return true }
+
+        let clock = self.clock
+        let sleepTask = Task {
+            try await clock.sleep(for: duration)
+        }
+        let previous = activeSleepTask.withLock { current -> Task<Void, any Error>? in
+            let old = current
+            current = sleepTask
+            return old
+        }
+        previous?.cancel()
+
+        defer {
+            activeSleepTask.withLock { current in
+                if current == sleepTask {
+                    current = nil
+                }
+            }
+            sleepTask.cancel()
+        }
+
+        return await withTaskCancellationHandler {
+            do {
+                try await sleepTask.value
+            } catch {
+                return false
+            }
+            guard !self.isStopping, !Task.isCancelled else { return false }
+            if let expectedGeneration, self.approvalGeneration != expectedGeneration { return false }
+            return true
+        } onCancel: {
+            sleepTask.cancel()
+        }
+    }
+
+    private func cancelActiveReadiness() {
+        let task = activeReadinessTask.withLock { current -> Task<HelperReadiness, Never>? in
+            let old = current
+            current = nil
+            return old
+        }
+        task?.cancel()
+    }
+
+    private func cancelActiveSleep() {
+        let task = activeSleepTask.withLock { current -> Task<Void, any Error>? in
+            let old = current
+            current = nil
+            return old
+        }
+        task?.cancel()
+    }
+
+    private func withDeadline<R>(
+        timeout: Duration,
+        body: @MainActor (_ hasTimeRemaining: @MainActor () -> Bool) async -> R
+    ) async -> R {
+        let hasTimeRemaining = clock.makeRemainingTimeChecker(timeout: timeout)
+        return await body { hasTimeRemaining() }
+    }
+
+    private func runUncancelledOnMainActor(_ operation: @escaping @MainActor () async -> Void) async {
+        let task = Task { @MainActor in
+            await operation()
+        }
+        await task.value
+    }
+
     private func currentBypassConfig() -> BypassNetworkConfig {
         BypassNetworkConfig.decodeJSON(preferences[.bypassNetworksJSON])
     }
@@ -854,18 +1939,61 @@ public final class TakeoverCoordinator {
         )
     }
 
-    private func performSerialized(_ operation: @MainActor () async -> Void) async {
-        if isMutating {
-            await withCheckedContinuation { mutationWaiters.append($0) }
-        }
-        isMutating = true
-        defer {
-            if mutationWaiters.isEmpty {
-                isMutating = false
-            } else {
-                mutationWaiters.removeFirst().resume()
+    private func performSerialized(
+        allowDuringShutdown: Bool = false,
+        _ operation: @MainActor () async -> Void
+    ) async {
+        let waiterID = UUID()
+        let queueLock = mutationQueue
+        let acquired = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                let immediate: Bool? = queueLock.withLock { state in
+                    if state.isDeallocated || (!allowDuringShutdown && (state.isStopping || Task.isCancelled)) {
+                        return false
+                    }
+                    if !state.isMutating {
+                        state.isMutating = true
+                        return true
+                    }
+                    state.waiters.append(
+                        MutationQueueState.Waiter(
+                            id: waiterID,
+                            allowDuringShutdown: allowDuringShutdown,
+                            continuation: continuation
+                        )
+                    )
+                    return nil
+                }
+                if let immediate {
+                    continuation.resume(returning: immediate)
+                }
             }
+        } onCancel: {
+            guard !allowDuringShutdown else { return }
+            let cancelled = queueLock.withLock { state -> CheckedContinuation<Bool, Never>? in
+                guard let index = state.waiters.firstIndex(where: { $0.id == waiterID }) else {
+                    return nil
+                }
+                return state.waiters.remove(at: index).continuation
+            }
+            cancelled?.resume(returning: false)
         }
+        guard acquired else { return }
+        defer {
+            let nextWaiter = queueLock.withLock { state -> CheckedContinuation<Bool, Never>? in
+                if state.isDeallocated {
+                    state.isMutating = false
+                    return nil
+                }
+                if state.waiters.isEmpty {
+                    state.isMutating = false
+                    return nil
+                }
+                return state.waiters.removeFirst().continuation
+            }
+            nextWaiter?.resume(returning: true)
+        }
+        guard allowDuringShutdown || (!isStopping && !Task.isCancelled) else { return }
         await operation()
     }
 
@@ -874,6 +2002,8 @@ public final class TakeoverCoordinator {
             switch failure {
             case .process(.launchFailed(let detail)):
                 return detail
+            case .process(.helperUnavailable(let error)):
+                return Self.logDescription(error)
             case .verificationFailed(let detail):
                 return detail
             default:
@@ -919,6 +2049,21 @@ public final class TakeoverCoordinator {
             "helper not approved"
         case .unavailable:
             "helper unavailable"
+        }
+    }
+}
+
+extension Clock where Duration == Swift.Duration {
+    fileprivate func makeRemainingTimeChecker(timeout: Swift.Duration) -> @Sendable () -> Bool {
+        let deadline = now.advanced(by: timeout)
+        return { self.now < deadline }
+    }
+
+    fileprivate func makeRemainingDurationProvider(timeout: Swift.Duration) -> @Sendable () -> Swift.Duration {
+        let deadline = now.advanced(by: timeout)
+        return {
+            let current = self.now
+            return current < deadline ? current.duration(to: deadline) : .zero
         }
     }
 }

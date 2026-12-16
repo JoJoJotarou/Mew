@@ -177,7 +177,40 @@ final class HelperCoreProcessTests {
         coreSHA256 = SHA256.hash(data: scriptData).map { String(format: "%02x", $0) }.joined()
     }
 
-    @Test func usesHelperPathWhenEnabledAndPingSucceeds() async throws {
+    @Test(arguments: [HelperRegistrationStatus.enabled, .notRegistered, .requiresApproval, .notFound])
+    func usesFallbackWithoutTouchingHelperWhenPrivilegedCoreIsNotRequired(_ status: HelperRegistrationStatus)
+        async throws
+    {
+        let helper = MockHelperClient(status: status, pingHandler: { .failure(.connectionInterrupted) })
+        let fallback = MockCoreProcess()
+        let process = HelperCoreProcess(
+            helperClient: helper,
+            fallback: fallback,
+            coreBinaryURL: coreBinary,
+            expectedVersion: "v1.19.34",
+            readyTimeout: .seconds(2),
+            makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
+            portTakenCheck: { _ in false },
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
+        )
+
+        let ports = CorePorts(mixed: 27889, controller: 29089)
+        _ = try await process.start(configuration: "mixed-port: 27889\nmode: rule\n", ports: ports)
+
+        #expect(helper.pingCount == 0)
+        #expect(helper.startCoreCalls.isEmpty)
+        #expect(fallback.startCalls.count == 1)
+        #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.fallback)
+        #expect(!process.isUsingHelperBackend)
+
+        await process.stop()
+        #expect(fallback.stopCount == 1)
+        #expect(helper.stopCoreCount == 0)
+        #expect(!process.isUsingHelperBackend)
+    }
+
+    @Test func usesHelperPathWhenPrivilegedCoreRequiredAndPingMatches() async throws {
         let helper = MockHelperClient(status: .enabled)
         let fallback = MockCoreProcess()
         let capturedSecret = OSAllocatedUnfairLock<String?>(initialState: nil)
@@ -201,7 +234,7 @@ final class HelperCoreProcessTests {
 
         let ports = CorePorts(mixed: 27890, controller: 29090)
         let yaml = "mixed-port: 27890\nmode: rule\n"
-        let client = try await process.start(configuration: yaml, ports: ports)
+        let client = try await process.start(configuration: yaml, ports: ports, requiresPrivilegedCore: true)
 
         let version = try await client.version()
         #expect(version.version == "v1.19.34")
@@ -209,6 +242,7 @@ final class HelperCoreProcessTests {
         #expect(helper.startCoreCalls.count == 1)
         #expect(fallback.startCalls.isEmpty)
         #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.helper(pid: 9001))
+        #expect(process.isUsingHelperBackend)
 
         let call = try #require(helper.startCoreCalls.first)
         #expect(call.binarySHA256 == coreSHA256)
@@ -222,6 +256,113 @@ final class HelperCoreProcessTests {
         #expect(helper.stopCoreCount == 1)
         #expect(fallback.stopCount == 0)
         #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.none)
+        #expect(!process.isUsingHelperBackend)
+    }
+
+    @Test func userCoreImplementationRejectsPrivilegedStartBeforeLaunching() async {
+        let process = LiveCoreProcess(
+            core: coreBinary,
+            supervisor: scratch.url.appending(path: "missing-supervisor"),
+            geoData: scratch.url.appending(path: "missing-geo"),
+            version: "v1.19.34",
+            home: scratch.url.appending(path: "unused-home"),
+            makeClient: { _, _ in MockMihomoClient() }
+        )
+
+        await #expect(throws: CoreProcessError.helperUnavailable(.unavailable)) {
+            try await process.start(
+                configuration: "tun:\n  enable: true\n",
+                ports: CorePorts(mixed: 27890, controller: 29090),
+                requiresPrivilegedCore: true
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: scratch.url.appending(path: "unused-home").path))
+    }
+
+    @Test func rejectsPrivilegedStartWhenHelperPingHostBundleOrProtocolVersionMismatches() async throws {
+        let wrongBundleHelper = MockHelperClient(
+            status: .enabled,
+            pingHandler: {
+                .success(
+                    HelperPingInfo(
+                        protocolVersion: HelperIdentity.protocolVersion,
+                        helperPID: 4242,
+                        bundleIdentifier: HelperIdentity.appBundleIdentifier,
+                        hostAppBundlePath: "/Other/Worktree/Mew.app"
+                    )
+                )
+            }
+        )
+        let fallback1 = MockCoreProcess()
+        let process1 = HelperCoreProcess(
+            helperClient: wrongBundleHelper,
+            fallback: fallback1,
+            coreBinaryURL: coreBinary,
+            expectedHostAppBundlePath: "/Applications/Mew.app",
+            expectedVersion: "v1.19.34",
+            makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
+            portTakenCheck: { _ in false },
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
+        )
+        await #expect(
+            throws: CoreProcessError.helperUnavailable(
+                .invalidResponse("helper belongs to /Other/Worktree/Mew.app, expected /Applications/Mew.app"))
+        ) {
+            try await process1.start(
+                configuration: "mode: rule\n",
+                ports: CorePorts(mixed: 27888, controller: 29088),
+                requiresPrivilegedCore: true
+            )
+        }
+        #expect(wrongBundleHelper.pingCount == 1)
+        #expect(wrongBundleHelper.startCoreCalls.isEmpty)
+        #expect(fallback1.startCalls.isEmpty)
+        #expect(await process1.activeBackend == .none)
+        await process1.stop()
+
+        let wrongVersionHelper = MockHelperClient(
+            status: .enabled,
+            pingHandler: {
+                .success(
+                    HelperPingInfo(
+                        protocolVersion: HelperIdentity.protocolVersion + 1,
+                        helperPID: 4242,
+                        bundleIdentifier: HelperIdentity.appBundleIdentifier,
+                        hostAppBundlePath: "/Applications/Mew.app"
+                    )
+                )
+            }
+        )
+        let fallback2 = MockCoreProcess()
+        let process2 = HelperCoreProcess(
+            helperClient: wrongVersionHelper,
+            fallback: fallback2,
+            coreBinaryURL: coreBinary,
+            expectedHostAppBundlePath: "/Applications/Mew.app",
+            expectedVersion: "v1.19.34",
+            makeClient: { _, _ in MockMihomoClient(version: CoreVersion(version: "v1.19.34", meta: true)) },
+            portTakenCheck: { _ in false },
+            socks5HandshakeCheck: { _, _ in true },
+            controllerPortReadyCheck: { _ in true }
+        )
+        await #expect(
+            throws: CoreProcessError.helperUnavailable(
+                .invalidResponse(
+                    "helper protocol version \(HelperIdentity.protocolVersion + 1), expected \(HelperIdentity.protocolVersion)"
+                ))
+        ) {
+            try await process2.start(
+                configuration: "mode: rule\n",
+                ports: CorePorts(mixed: 27888, controller: 29088),
+                requiresPrivilegedCore: true
+            )
+        }
+        #expect(wrongVersionHelper.pingCount == 1)
+        #expect(wrongVersionHelper.startCoreCalls.isEmpty)
+        #expect(fallback2.startCalls.isEmpty)
+        #expect(await process2.activeBackend == .none)
+        await process2.stop()
     }
 
     @Test func callsBestEffortStopCoreWhenStartCoreThrows() async {
@@ -243,15 +384,16 @@ final class HelperCoreProcessTests {
             controllerPortReadyCheck: { _ in true }
         )
 
-        let error = await #expect(throws: CoreProcessError.self) {
-            try await process.start(configuration: "mode: rule\n", ports: CorePorts(mixed: 27890, controller: 29090))
-        }
-        guard case .launchFailed = error else {
-            Issue.record("Expected .launchFailed, got \(String(describing: error))")
-            return
+        await #expect(throws: CoreProcessError.helperUnavailable(.connectionInterrupted)) {
+            try await process.start(
+                configuration: "mode: rule\n",
+                ports: CorePorts(mixed: 27890, controller: 29090),
+                requiresPrivilegedCore: true
+            )
         }
         #expect(helper.startCoreCalls.count == 1)
         #expect(helper.stopCoreCount == 1)
+        #expect(fallback.startCalls.isEmpty)
         #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.none)
     }
 
@@ -280,7 +422,8 @@ final class HelperCoreProcessTests {
         let missingError = await #expect(throws: CoreProcessError.self) {
             try await missingMarkerProcess.start(
                 configuration: "mode: rule\n",
-                ports: CorePorts(mixed: 27894, controller: 29094)
+                ports: CorePorts(mixed: 27894, controller: 29094),
+                requiresPrivilegedCore: true
             )
         }
         guard case .notReady(let reason, _) = missingError else {
@@ -316,7 +459,8 @@ final class HelperCoreProcessTests {
         )
         _ = try await delayedMarkerProcess.start(
             configuration: "mode: rule\n",
-            ports: CorePorts(mixed: 27894, controller: 29094)
+            ports: CorePorts(mixed: 27894, controller: 29094),
+            requiresPrivilegedCore: true
         )
         #expect(handshakeAttempts.withLock { $0 } >= 2)
         #expect(await delayedMarkerProcess.activeBackend == HelperCoreProcess.ActiveBackend.helper(pid: 9100))
@@ -330,7 +474,7 @@ final class HelperCoreProcessTests {
         .requiresApproval,
         .notFound,
     ])
-    func fallsBackToUnprivilegedCoreWhenHelperNotEnabled(_ status: HelperRegistrationStatus) async throws {
+    func rejectsPrivilegedStartWhenHelperNotEnabled(_ status: HelperRegistrationStatus) async throws {
         let helper = MockHelperClient(status: status)
         let fallback = MockCoreProcess()
 
@@ -346,23 +490,33 @@ final class HelperCoreProcessTests {
         )
 
         let ports = CorePorts(mixed: 27891, controller: 29091)
-        _ = try await process.start(configuration: "mode: rule\n", ports: ports)
+        let helperError: HelperClientError = status == .requiresApproval ? .notApproved : .unavailable
+        await #expect(throws: CoreProcessError.helperUnavailable(helperError)) {
+            try await process.start(configuration: "mode: rule\n", ports: ports, requiresPrivilegedCore: true)
+        }
 
         #expect(helper.pingCount == 0)
         #expect(helper.startCoreCalls.isEmpty)
-        #expect(fallback.startCalls.count == 1)
-        #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.fallback)
+        #expect(fallback.startCalls.isEmpty)
+        #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.none)
 
         await process.stop()
         #expect(helper.stopCoreCount == 0)
-        #expect(fallback.stopCount == 1)
+        #expect(fallback.stopCount == 0)
         #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.none)
     }
 
-    @Test func fallsBackCleanlyWhenEnabledHelperPingFails() async throws {
+    @Test(arguments: [
+        HelperClientError.connectionInterrupted,
+        .unavailable,
+        .notApproved,
+        .invalidResponse("malformed ping"),
+        .remoteError(code: "ping_failed", message: "cannot answer"),
+    ])
+    func rejectsPrivilegedStartWhenEnabledHelperPingFails(_ error: HelperClientError) async throws {
         let helper = MockHelperClient(
             status: .enabled,
-            pingHandler: { .failure(.connectionInterrupted) }
+            pingHandler: { .failure(error) }
         )
         let fallback = MockCoreProcess()
 
@@ -378,15 +532,17 @@ final class HelperCoreProcessTests {
         )
 
         let ports = CorePorts(mixed: 27892, controller: 29092)
-        _ = try await process.start(configuration: "mode: global\n", ports: ports)
+        await #expect(throws: CoreProcessError.helperUnavailable(error)) {
+            try await process.start(configuration: "mode: global\n", ports: ports, requiresPrivilegedCore: true)
+        }
 
         #expect(helper.pingCount == 1)
         #expect(helper.startCoreCalls.isEmpty)
-        #expect(fallback.startCalls.count == 1)
-        #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.fallback)
+        #expect(fallback.startCalls.isEmpty)
+        #expect(await process.activeBackend == HelperCoreProcess.ActiveBackend.none)
 
         await process.stop()
-        #expect(fallback.stopCount == 1)
+        #expect(fallback.stopCount == 0)
         #expect(helper.stopCoreCount == 0)
     }
 
@@ -410,7 +566,7 @@ final class HelperCoreProcessTests {
 
         let ports = CorePorts(mixed: 27893, controller: 29093)
         let error = await #expect(throws: CoreProcessError.self) {
-            try await failingProcess.start(configuration: "mode: rule\n", ports: ports)
+            try await failingProcess.start(configuration: "mode: rule\n", ports: ports, requiresPrivilegedCore: true)
         }
         guard case .notReady = error else {
             Issue.record("Expected .notReady, got \(String(describing: error))")
@@ -419,7 +575,7 @@ final class HelperCoreProcessTests {
         #expect(helper.stopCoreCount == 1)
         #expect(await failingProcess.activeBackend == HelperCoreProcess.ActiveBackend.none)
 
-        // Now start via helper, then switch to fallback on next start -> previous helper core is stopped first.
+        // Losing the helper stops the old core and rejects a privileged restart.
         let switchingProcess = HelperCoreProcess(
             helperClient: helper,
             fallback: fallback,
@@ -432,12 +588,25 @@ final class HelperCoreProcessTests {
             controllerPortReadyCheck: { _ in true }
         )
 
-        _ = try await switchingProcess.start(configuration: "mode: rule\n", ports: ports)
+        _ = try await switchingProcess.start(configuration: "mode: rule\n", ports: ports, requiresPrivilegedCore: true)
         #expect(await switchingProcess.activeBackend == HelperCoreProcess.ActiveBackend.helper(pid: 9001))
 
         helper.status = .notRegistered
-        _ = try await switchingProcess.start(configuration: "mode: rule\n", ports: ports)
+        await #expect(throws: CoreProcessError.helperUnavailable(.unavailable)) {
+            try await switchingProcess.start(configuration: "mode: rule\n", ports: ports, requiresPrivilegedCore: true)
+        }
         #expect(helper.stopCoreCount == 2)
+        #expect(fallback.startCalls.isEmpty)
+        #expect(await switchingProcess.activeBackend == HelperCoreProcess.ActiveBackend.none)
+        #expect(!switchingProcess.isUsingHelperBackend)
+
+        helper.status = .enabled
+        _ = try await switchingProcess.start(configuration: "mode: rule\n", ports: ports, requiresPrivilegedCore: true)
+        #expect(switchingProcess.isUsingHelperBackend)
+
+        helper.status = .notRegistered
+        _ = try await switchingProcess.start(configuration: "mode: rule\n", ports: ports, requiresPrivilegedCore: false)
+        #expect(helper.stopCoreCount == 3)
         #expect(fallback.startCalls.count == 1)
         #expect(await switchingProcess.activeBackend == HelperCoreProcess.ActiveBackend.fallback)
 
@@ -474,7 +643,8 @@ final class HelperCoreProcessTests {
         let blockedError = await #expect(throws: CoreProcessError.self) {
             try await blockedProcess.start(
                 configuration: "mode: rule\n",
-                ports: CorePorts(mixed: 27896, controller: 29096)
+                ports: CorePorts(mixed: 27896, controller: 29096),
+                requiresPrivilegedCore: true
             )
         }
         guard case .notReady = blockedError else {
@@ -511,7 +681,8 @@ final class HelperCoreProcessTests {
 
         _ = try await delayedProcess.start(
             configuration: "mode: rule\n",
-            ports: CorePorts(mixed: 27896, controller: 29096)
+            ports: CorePorts(mixed: 27896, controller: 29096),
+            requiresPrivilegedCore: true
         )
         #expect(delayedProbeCalls.withLock { $0 } >= 2)
         #expect(delayedVersionCalls.withLock { $0 } == 1)
@@ -544,7 +715,8 @@ final class HelperCoreProcessTests {
         await #expect(throws: CoreProcessError.portInUse(port: 29097, use: .controller)) {
             try await controllerProcess.start(
                 configuration: "mode: rule\n",
-                ports: CorePorts(mixed: 27897, controller: 29097)
+                ports: CorePorts(mixed: 27897, controller: 29097),
+                requiresPrivilegedCore: true
             )
         }
         #expect(controllerConflictHelper.stopCoreCount == 0)
@@ -568,7 +740,8 @@ final class HelperCoreProcessTests {
         await #expect(throws: CoreProcessError.portInUse(port: 27897, use: .mixed)) {
             try await mixedProcess.start(
                 configuration: "mode: rule\n",
-                ports: CorePorts(mixed: 27897, controller: 29097)
+                ports: CorePorts(mixed: 27897, controller: 29097),
+                requiresPrivilegedCore: true
             )
         }
         #expect(mixedConflictHelper.stopCoreCount == 0)
@@ -585,10 +758,22 @@ final class HelperCoreProcessTests {
         #expect(notRegisteredManager.registerCalls == 1)
         #expect(await client1.registrationStatus() == .enabled)
 
-        let approvalManager = FakeDaemonManager(status: .requiresApproval, registerError: FakeDaemonError.denied)
+        let approvalManager = FakeDaemonManager(
+            status: .requiresApproval,
+            registerError: NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+        )
         let client2 = LiveHelperClient(endpoint: listener.endpoint, daemonManager: approvalManager)
         await #expect(throws: HelperClientError.notApproved) {
             try await client2.register()
+        }
+
+        let genericFailureWhileApprovalPending = FakeDaemonManager(
+            status: .requiresApproval,
+            registerError: FakeDaemonError.denied
+        )
+        let client2b = LiveHelperClient(endpoint: listener.endpoint, daemonManager: genericFailureWhileApprovalPending)
+        await #expect(throws: HelperClientError.unavailable) {
+            try await client2b.register()
         }
 
         let unavailableManager = FakeDaemonManager(status: .notFound, registerError: FakeDaemonError.denied)
@@ -678,10 +863,8 @@ final class HelperCoreProcessTests {
                 router.noteClientConnected()
             },
             onConnectionInvalidated: { shouldContinue in
-                Task {
-                    await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
-                    shutdownDone.signal()
-                }
+                await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
+                shutdownDone.signal()
             }
         )
         server.resume()
@@ -691,7 +874,8 @@ final class HelperCoreProcessTests {
         let client = LiveHelperClient(
             endpoint: server.endpoint,
             daemonManager: daemonManager,
-            requestTimeout: .seconds(5)
+            requestTimeout: .seconds(5),
+            pingTimeout: .seconds(5)
         )
 
         // 1. Ping round-trip.
@@ -777,7 +961,8 @@ final class HelperCoreProcessTests {
         let client = LiveHelperClient(
             endpoint: server.endpoint,
             daemonManager: daemonManager,
-            requestTimeout: .seconds(5)
+            requestTimeout: .seconds(5),
+            pingTimeout: .seconds(5)
         )
 
         try await client.setSystemProxy(host: "127.0.0.1", mixedPort: 7890, bypassDomains: ["localhost", "*.local"])

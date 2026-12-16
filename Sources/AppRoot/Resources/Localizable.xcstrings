@@ -1,6 +1,198 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The core has no active TUN interface." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The core has no active TUN interface."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核没有可用的 TUN 网卡。"
+          }
+        }
+      }
+    },
+    "The core's TUN interface changed or stopped." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The core's TUN interface changed or stopped."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核的 TUN 网卡已变更或停止运行。"
+          }
+        }
+      }
+    },
+    "The TUN interface is unavailable." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The TUN interface is unavailable."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TUN 虚拟网卡不可用。"
+          }
+        }
+      }
+    },
+    "Traffic is bypassing Mew's TUN interface." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traffic is bypassing Mew's TUN interface."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统流量绕过了 Mew 的 TUN 网卡。"
+          }
+        }
+      }
+    },
+    "macOS did not adopt Mew's DNS settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS did not adopt Mew's DNS settings."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 没有采用 Mew 的 DNS 设置。"
+          }
+        }
+      }
+    },
+    "Could not verify TUN routing and DNS." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not verify TUN routing and DNS."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确认 TUN 的路由和 DNS 是否生效。"
+          }
+        }
+      }
+    },
+    "Could not restore DNS. Try turning off TUN again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not restore DNS. Try turning off TUN again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法恢复系统 DNS，请再次尝试关闭 TUN。"
+          }
+        }
+      }
+    },
+    "Could not restore the proxy core." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not restore the proxy core."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法恢复代理内核，请检查端口和日志。"
+          }
+        }
+      }
+    },
+    "The core returned an invalid TUN address." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The core returned an invalid TUN address."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核返回的 TUN 地址无效。"
+          }
+        }
+      }
+    },
+    "DNS cleanup is pending. Click TUN to retry." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DNS cleanup is pending. Click TUN to retry."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统 DNS 尚未恢复，请点击 TUN 开关重试。"
+          }
+        }
+      }
+    },
+    "The live switch failed. Mew restarted the proxy core." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The live switch failed. Mew restarted the proxy core."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换失败，Mew 已重新启动代理内核。"
+          }
+        }
+      }
+    },
+    "Could not release DNS. Retry the change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not release DNS. Retry the change."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法恢复系统 DNS，请重试刚才的操作。"
+          }
+        }
+      }
+    },
     "%@ expires in %lld days." : {
       "localizations" : {
         "en" : {
@@ -213,6 +405,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "订阅加载失败"
+          }
+        }
+      }
+    },
+    "System Proxy turned off" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统代理已关闭"
+          }
+        }
+      }
+    },
+    "System Proxy was turned off after an external change." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统代理被外部修改，已自动关闭。"
+          }
+        }
+      }
+    },
+    "System proxy was not applied." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统代理未能生效。"
           }
         }
       }

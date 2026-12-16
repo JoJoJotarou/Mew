@@ -384,6 +384,55 @@ struct SubscriptionMenuBarTests {
         #expect(model.isPanelOpen)
     }
 
+    @Test func clipboardImportInOpenFlyoutNotifiesLayoutChangeOnSuccessOnly() async {
+        final class Box {
+            var subs: [Subscription] = []
+            var nextError: String? = "HTTP 502"
+            var layoutNotifications = 0
+        }
+        let box = Box()
+        let first = makeSubscription(id: "a", name: "Tokyo")
+        let second = makeSubscription(id: "b", name: "Osaka")
+        box.subs = [first]
+
+        let model = MenuBarModel(
+            subscriptions: { box.subs },
+            activeSubscriptionID: { first.id },
+            clipboardText: { "https://osaka.example.com/sub" },
+            onImportSubscriptionFromClipboard: { _ in
+                if let error = box.nextError {
+                    return error
+                }
+                box.subs.append(second)
+                return nil
+            }
+        )
+        model.onFlyoutLayoutChange = {
+            box.layoutNotifications += 1
+        }
+
+        model.panelDidOpen()
+        model.openFlyout(.subscriptions, anchorOffset: 80, focusFirst: true)
+
+        // Failed import does not trigger flyout layout resize.
+        model.importSubscriptionFromClipboard()
+        while model.isImportingFromClipboard {
+            await Task.yield()
+        }
+        #expect(model.clipboardImportError == "HTTP 502")
+        #expect(box.layoutNotifications == 0)
+
+        // Successful import notifies flyout layout change and updates keyboard rows.
+        box.nextError = nil
+        model.importSubscriptionFromClipboard()
+        while model.isImportingFromClipboard {
+            await Task.yield()
+        }
+        #expect(model.clipboardImportError == nil)
+        #expect(box.layoutNotifications == 1)
+        #expect(model.flyoutRows(for: .subscriptions).map(\.id).contains(PanelRowID.subscriptionItem("b")))
+    }
+
     @Test func entryTrailingSlotShowsSpinnerCheckHeldCheckOrUpdateButton() {
         // Spinner wins above everything.
         #expect(

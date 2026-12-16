@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Mihomo
 import MihomoLive
@@ -46,6 +47,52 @@ struct LiveMihomoClientTests {
         #expect(try await client.configs().mode == "global")
         try await client.setMode("direct")
         #expect(try await client.configs().mode == "direct")
+    }
+
+    @Test func acceptsTUNSwitchWithInvalidDeviceWithoutReplacingConfigurationOrConnections() async throws {
+        try #require(geteuid() != 0, "the TUN contract must run as an unprivileged user")
+        let environment = try #require(ContractEnvironment.current)
+        let server = try await LocalHTTPServer()
+        let (controllerPort, mixedPort) = (try BoundPort(), try BoundPort())
+        // An invalid macOS device prevents opening a TUN.
+        // Routing and DNS capture are disabled as well, so the contract stays on loopback.
+        let configuration =
+            Self.configuration(controller: controllerPort.port, mixed: mixedPort.port, mode: "direct")
+                + """
+                tun:
+                  enable: false
+                  device: invalid
+                  auto-route: false
+                  auto-detect-interface: false
+                  dns-hijack: []
+
+                """
+        try CoreProcess.reapOrphans()
+        let core = try await CoreProcess(
+            executable: environment.core, version: environment.version, controllerPort: controllerPort,
+            mixedPort: mixedPort, configuration: configuration)
+        defer { core.stop() }
+        let client = LiveMihomoClient(port: core.controller.port, secret: core.controller.secret)
+        try await client.select(Self.awkwardName, in: "Select")
+        let held = try await ProxiedConnection(mixedPort: core.mixedPort, to: server.port)
+        defer { held.close() }
+        let before = try await client.configs()
+        #expect(!before.tun.enable)
+        let connection = try #require(try await client.connections().connections.first)
+
+        for enabled in [true, false] {
+            try await client.setTUNEnabled(enabled)
+            let configs = try await client.configs()
+            // The controller accepts enable, but reports disabled when the device cannot open.
+            #expect(!configs.tun.enable)
+            #expect(configs.tun.device == "invalid")
+            #expect(configs.mixedPort == before.mixedPort)
+            #expect(configs.mode == before.mode)
+            #expect(try await client.proxy(named: "Select").now == Self.awkwardName)
+            #expect(try await client.connections().connections.map(\.id) == [connection.id])
+        }
+        let newConnection = try await ProxiedConnection(mixedPort: core.mixedPort, to: server.port)
+        newConnection.close()
     }
 
     @Test func readsEveryListedEndpoint() async throws {

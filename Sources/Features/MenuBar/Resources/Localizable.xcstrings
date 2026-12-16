@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@'s latest latency test timed out. Retry or choose another node." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 最近一次延迟测试超时。请重试或选择其他节点。"
+          }
+        }
+      }
+    },
     "%@ left" : {
       "localizations" : {
         "zh-Hans" : {
@@ -139,22 +149,32 @@
         }
       }
     },
-    "Allow Mew's helper in Login Items to enable traffic takeover." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请在“登录项”中允许 Mew 的辅助程序以开启流量接管。"
-          }
-        }
-      }
-    },
     "Back to Proxy Groups" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回代理组"
+          }
+        }
+      }
+    },
+    "Cancel helper approval" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消辅助程序授权"
+          }
+        }
+      }
+    },
+    "Cancel waiting for Login Items approval." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消等待“登录项”授权。"
           }
         }
       }
@@ -737,6 +757,26 @@
         }
       }
     },
+    "Mew was not allowed in Login Items, so System Proxy is off." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在“登录项”中允许 Mew，系统代理保持关闭。"
+          }
+        }
+      }
+    },
+    "Mew was not allowed in Login Items, so TUN Mode is off." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未在“登录项”中允许 Mew，TUN 模式保持关闭。"
+          }
+        }
+      }
+    },
     "No Subscriptions" : {
       "localizations" : {
         "zh-Hans" : {
@@ -953,6 +993,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "出站模式"
+          }
+        }
+      }
+    },
+    "Selected node test timed out" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选节点测试超时"
           }
         }
       }
@@ -1543,6 +1593,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "流量直连出站"
+          }
+        }
+      }
+    },
+    "Turn on Mew in System Settings › Login Items to finish." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“系统设置 › 登录项”中允许 Mew 以继续。"
           }
         }
       }

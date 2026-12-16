@@ -121,11 +121,28 @@ public actor RootCoreExecutor {
         var callbackFired = false
     }
 
+    private struct SourceBinaryFingerprint: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+    }
+
+    private struct ReusableStagedBinary: Sendable {
+        let sourceBinaryPath: String
+        let sourceFingerprint: SourceBinaryFingerprint
+        let verifiedBinary: VerifiedBinary
+    }
+
     private struct RunningCore {
         let process: Process
         let pid: pid_t
         let executablePath: String
         let stagedBinaryPath: String
+        let sourceBinaryPath: String
+        let sourceFingerprint: SourceBinaryFingerprint?
+        let verifiedBinary: VerifiedBinary
         let mixedPort: UInt16
         let controllerPort: UInt16
         let exitWaiter: ProcessExitWaiter
@@ -247,48 +264,103 @@ public actor RootCoreExecutor {
         await takeTurn()
         defer { endTurn() }
 
-        let stopResult = await stopRunningCore()
+        let reusableCandidate: ReusableStagedBinary? =
+            if let active = running,
+                let fingerprint = active.sourceFingerprint,
+                active.sourceBinaryPath == resolvedBinaryPath,
+                Self.constantTimeEqual(active.verifiedBinary.sha256, request.coreBinarySHA256.lowercased()),
+                Self.statRegularFileNoFollow(atPath: resolvedBinaryPath) == fingerprint
+            {
+                ReusableStagedBinary(
+                    sourceBinaryPath: active.sourceBinaryPath,
+                    sourceFingerprint: fingerprint,
+                    verifiedBinary: active.verifiedBinary
+                )
+            } else {
+                nil
+            }
+
+        let stopResult = await stopRunningCore(preserveStagedBinary: reusableCandidate != nil)
         guard stopResult.isSuccess else {
+            if running == nil, let reusableCandidate {
+                removeStagedBinary(atPath: reusableCandidate.verifiedBinary.path)
+            }
             return .failure(
                 code: .coreFailed,
                 message: stopResult.error?.message ?? "Previous core process failed to terminate"
             )
         }
         await cleanupOrphanedCore()
-        cleanupStagedBinaries()
+
+        let preservedVerified: VerifiedBinary? =
+            if let reusableCandidate,
+                Self.canReuseStagedBinary(
+                    reusableCandidate,
+                    forSourcePath: resolvedBinaryPath,
+                    expectedSHA256: request.coreBinarySHA256
+                )
+            {
+                reusableCandidate.verifiedBinary
+            } else {
+                nil
+            }
+
+        if let preservedVerified {
+            cleanupStagedBinaries(preservingPath: preservedVerified.path)
+        } else {
+            if let reusableCandidate {
+                removeStagedBinary(atPath: reusableCandidate.verifiedBinary.path)
+            }
+            cleanupStagedBinaries()
+        }
 
         guard let mixedPort = UInt16(exactly: request.mixedPort),
             let controllerPort = UInt16(exactly: request.controllerPort)
         else {
+            if let preservedVerified {
+                removeStagedBinary(atPath: preservedVerified.path)
+            }
             return .failure(code: .invalidRequest, message: "Ports out of UInt16 range")
         }
 
         do {
             try prepareStagingDirectory()
         } catch {
+            if let preservedVerified {
+                removeStagedBinary(atPath: preservedVerified.path)
+            }
             Log.helper.error("Failed to prepare helper staging directory: \(error, privacy: .public)")
             return .failure(code: .coreFailed, message: "Failed to prepare helper staging directory: \(error)")
         }
 
-        let verifier = self.verifier
-        let stagingDir = self.layout.runtimeDirectory
-        let verification = await Self.runOffActor {
-            verifier.verify(
-                path: resolvedBinaryPath,
-                expectedSHA256: request.coreBinarySHA256,
-                stagingDirectory: stagingDir
-            )
-        }
-
         let verified: VerifiedBinary
-        switch verification {
-        case .success(let binary):
-            verified = binary
-        case .failure(let error):
-            Log.helper.error(
-                "Binary verification failed for \(resolvedBinaryPath, privacy: .public): \(String(describing: error), privacy: .public)"
-            )
-            return .failure(code: .coreFailed, message: "Binary verification failed: \(error)")
+        let sourceFingerprint: SourceBinaryFingerprint?
+        if let preservedVerified {
+            verified = preservedVerified
+            sourceFingerprint = reusableCandidate?.sourceFingerprint
+        } else {
+            let capturedFingerprint = Self.statRegularFileNoFollow(atPath: resolvedBinaryPath)
+            let verifier = self.verifier
+            let stagingDir = self.layout.runtimeDirectory
+            let verification = await Self.runOffActor {
+                verifier.verify(
+                    path: resolvedBinaryPath,
+                    expectedSHA256: request.coreBinarySHA256,
+                    stagingDirectory: stagingDir
+                )
+            }
+
+            switch verification {
+            case .success(let binary):
+                verified = binary
+                let afterFingerprint = Self.statRegularFileNoFollow(atPath: resolvedBinaryPath)
+                sourceFingerprint = capturedFingerprint == afterFingerprint ? capturedFingerprint : nil
+            case .failure(let error):
+                Log.helper.error(
+                    "Binary verification failed for \(resolvedBinaryPath, privacy: .public): \(String(describing: error), privacy: .public)"
+                )
+                return .failure(code: .coreFailed, message: "Binary verification failed: \(error)")
+            }
         }
 
         var stagedBinaryOwnedByRunning = false
@@ -386,6 +458,9 @@ public actor RootCoreExecutor {
             pid: pid,
             executablePath: verified.path,
             stagedBinaryPath: verified.path,
+            sourceBinaryPath: resolvedBinaryPath,
+            sourceFingerprint: sourceFingerprint,
+            verifiedBinary: verified,
             mixedPort: mixedPort,
             controllerPort: controllerPort,
             exitWaiter: exitWaiter,
@@ -543,7 +618,7 @@ public actor RootCoreExecutor {
         }
     }
 
-    private func stopRunningCore() async -> HelperResponse<HelperAck> {
+    private func stopRunningCore(preserveStagedBinary: Bool = false) async -> HelperResponse<HelperAck> {
         guard let active = running else {
             return .ok(HelperAck())
         }
@@ -569,7 +644,9 @@ public actor RootCoreExecutor {
             running = nil
             removePIDRecord()
             removeForwardingMarker()
-            removeStagedBinary(atPath: active.stagedBinaryPath)
+            if !preserveStagedBinary {
+                removeStagedBinary(atPath: active.stagedBinaryPath)
+            }
         } else {
             // Keep `running` populated so subsequent startCore/stopCore calls still track this process.
             Log.helper.error("Root core pid=\(active.pid, privacy: .public) still alive after SIGKILL")
@@ -781,15 +858,86 @@ public actor RootCoreExecutor {
         _ = Darwin.unlink(path)
     }
 
-    private func cleanupStagedBinaries() {
+    private func cleanupStagedBinaries(preservingPath: String? = nil) {
         guard running == nil, readPIDRecord() == nil else { return }
         guard let entries = try? FileManager.default.contentsOfDirectory(atPath: layout.runtimeDirectory.path) else {
             return
         }
+        let preservedCanonical = preservingPath.flatMap { path -> String? in
+            guard let resolved = Darwin.realpath(path, nil) else { return path }
+            defer { Darwin.free(resolved) }
+            return String(cString: resolved)
+        }
         for entry in entries where entry.hasPrefix(BinaryIntegrityVerifier.stagedBinaryPrefix) {
             let fullPath = layout.runtimeDirectory.appendingPathComponent(entry, isDirectory: false).path
+            if let preservedCanonical {
+                let candidateCanonical: String =
+                    if let resolved = Darwin.realpath(fullPath, nil) {
+                        {
+                            defer { Darwin.free(resolved) }
+                            return String(cString: resolved)
+                        }()
+                    } else {
+                        fullPath
+                    }
+                if candidateCanonical == preservedCanonical {
+                    continue
+                }
+            }
             _ = Darwin.unlink(fullPath)
         }
+    }
+
+    private static func statRegularFileNoFollow(atPath path: String) -> SourceBinaryFingerprint? {
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            return nil
+        }
+        return SourceBinaryFingerprint(
+            device: st.st_dev,
+            inode: st.st_ino,
+            size: st.st_size,
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec
+        )
+    }
+
+    private static func canReuseStagedBinary(
+        _ candidate: ReusableStagedBinary,
+        forSourcePath resolvedBinaryPath: String,
+        expectedSHA256: String
+    ) -> Bool {
+        guard resolvedBinaryPath == candidate.sourceBinaryPath,
+            constantTimeEqual(candidate.verifiedBinary.sha256, expectedSHA256.lowercased()),
+            statRegularFileNoFollow(atPath: resolvedBinaryPath) == candidate.sourceFingerprint
+        else {
+            return false
+        }
+        let fd = Darwin.open(candidate.verifiedBinary.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFREG
+            && st.st_uid == Darwin.geteuid()
+            && (st.st_mode & 0o777) == 0o700
+            && st.st_nlink == 1
+            && st.st_dev == candidate.verifiedBinary.device
+            && st.st_ino == candidate.verifiedBinary.inode
+    }
+
+    private static func constantTimeEqual(_ lhs: String, _ rhs: String) -> Bool {
+        let left = Array(lhs.utf8)
+        let right = Array(rhs.utf8)
+        guard left.count == right.count else { return false }
+        var diff: UInt8 = 0
+        for index in 0..<left.count {
+            diff |= left[index] ^ right[index]
+        }
+        return diff == 0
     }
 
     private func removeForwardingMarker() {
@@ -948,43 +1096,47 @@ public actor RootCoreExecutor {
         return await Self.runOffActor { probe(port) }
     }
 
-    @concurrent
-    private static func runOffActor<T: Sendable>(_ work: @Sendable () -> T) async -> T {
-        work()
+    private static func runOffActor<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: work())
+            }
+        }
     }
 
-    @concurrent
     private static func waitForExternalExit(pid: pid_t, timeout: Duration) async -> Bool {
-        let queue = Darwin.kqueue()
-        guard queue >= 0 else { return !isAlive(pid) }
-        defer { Darwin.close(queue) }
+        await runOffActor {
+            let queue = Darwin.kqueue()
+            guard queue >= 0 else { return !isAlive(pid) }
+            defer { Darwin.close(queue) }
 
-        var change = kevent(
-            ident: UInt(pid),
-            filter: Int16(EVFILT_PROC),
-            flags: UInt16(EV_ADD | EV_ONESHOT | EV_RECEIPT),
-            fflags: UInt32(NOTE_EXIT),
-            data: 0,
-            udata: nil
-        )
-        var receipt = kevent()
-        guard kevent(queue, &change, 1, &receipt, 1, nil) == 1 else {
-            return !isAlive(pid)
-        }
-        if receipt.data == Int(ESRCH) {
-            return true
-        }
-        guard receipt.data == 0 else {
-            return !isAlive(pid)
-        }
+            var change = kevent(
+                ident: UInt(pid),
+                filter: Int16(EVFILT_PROC),
+                flags: UInt16(EV_ADD | EV_ONESHOT | EV_RECEIPT),
+                fflags: UInt32(NOTE_EXIT),
+                data: 0,
+                udata: nil
+            )
+            var receipt = kevent()
+            guard kevent(queue, &change, 1, &receipt, 1, nil) == 1 else {
+                return !isAlive(pid)
+            }
+            if receipt.data == Int(ESRCH) {
+                return true
+            }
+            guard receipt.data == 0 else {
+                return !isAlive(pid)
+            }
 
-        let (seconds, attoseconds) = timeout.components
-        var spec = timespec(
-            tv_sec: max(0, Int(seconds)),
-            tv_nsec: max(0, Int(attoseconds / 1_000_000_000))
-        )
-        var event = kevent()
-        return kevent(queue, nil, 0, &event, 1, &spec) == 1
+            let (seconds, attoseconds) = timeout.components
+            var spec = timespec(
+                tv_sec: max(0, Int(seconds)),
+                tv_nsec: max(0, Int(attoseconds / 1_000_000_000))
+            )
+            var event = kevent()
+            return kevent(queue, nil, 0, &event, 1, &spec) == 1
+        }
     }
 
     private static func shellQuoted(_ text: String) -> String {

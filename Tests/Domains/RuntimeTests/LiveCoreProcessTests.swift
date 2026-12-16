@@ -131,7 +131,7 @@ final class LiveCoreProcessTests {
     @Test func runsOneStartAtATime() async throws {
         let core = try scratch.script(
             "core", #"[ "$1" = --warm-up ] && exit 0; echo $$ >> "$0.pids"; cat >/dev/null; exec /bin/sleep 69"#)
-        try Support.warmUp([core])
+        try await Support.runBlocking { try Support.warmUp([core]) }
         let ports = try CorePorts(mixed: Support.freePort(), controller: Support.freePort())
         let process = process(core: core, readyTimeout: .seconds(1))
 
@@ -158,7 +158,7 @@ final class LiveCoreProcessTests {
 
     @Test func givesUpOnAControllerThatNeverAnswers() async throws {
         let core = try scratch.script("core", #"[ "$1" = --warm-up ] && exit 0; cat >/dev/null; exec /bin/sleep 68"#)
-        try Support.warmUp([core])
+        try await Support.runBlocking { try Support.warmUp([core]) }
         let ports = try CorePorts(mixed: Support.freePort(), controller: Support.freePort())
         let process = LiveCoreProcess(
             core: core, supervisor: Support.supervisor, geoData: geo, version: "v0", home: home,
@@ -183,7 +183,7 @@ final class LiveCoreProcessTests {
         let core = try scratch.script(
             "core",
             #"[ "$1" = --warm-up ] && exit 0; /bin/sleep 66 & echo holder $!; cat >/dev/null; exec /bin/sleep 67"#)
-        try Support.warmUp([core])
+        try await Support.runBlocking { try Support.warmUp([core]) }
         let ports = try CorePorts(mixed: Support.freePort(), controller: Support.freePort())
 
         let error = await #expect(throws: CoreProcessError.self) {
@@ -228,7 +228,7 @@ final class LiveCoreProcessTests {
         // Prints its PID, then ignores TERM, so the supervisor has to kill it.
         let core = try scratch.script(
             "core", #"[ "$1" = --warm-up ] && exit 0; echo pid $$; trap '' TERM; cat >/dev/null; exec /bin/sleep 62"#)
-        try Support.warmUp([core])
+        try await Support.runBlocking { try Support.warmUp([core]) }
         let ports = try CorePorts(mixed: Support.freePort(), controller: Support.freePort())
 
         // The 1 s timeout is what this test exercises, so it is a fixed time. The assertions
@@ -305,7 +305,7 @@ final class LiveCoreProcessTests {
 
     @Test func endsACoreAPreviousRunLeftBehind() async throws {
         // Recorded with its own path, as a copy of the app elsewhere would have written it.
-        let orphan = try Support.adoptedSleep(63)
+        let orphan = try await Support.runBlocking { try Support.adoptedSleep(63) }
         #expect(Support.isAlive(orphan))
         #expect(Support.parent(of: orphan) == 1)
         try Support.record(orphan, running: "/bin/sleep", as: "core.pid", in: home)
@@ -316,12 +316,12 @@ final class LiveCoreProcessTests {
             try await self.process(core: core).start(configuration: "", ports: ports)
         }
 
-        #expect(Support.exits(orphan, within: 2))
+        #expect(await Support.runBlocking { Support.exits(orphan, within: 2) })
     }
 
     @Test func leavesAnAdoptedProcessOfAnotherExecutableAlone() async throws {
         // Its PID was recorded for another executable: the PID has been reused since.
-        let stranger = try Support.adoptedSleep(64)
+        let stranger = try await Support.runBlocking { try Support.adoptedSleep(64) }
         defer { kill(stranger, SIGKILL) }
         #expect(Support.parent(of: stranger) == 1)
         try Support.record(stranger, running: "/bin/cat", as: "core.pid", in: home)
@@ -372,7 +372,7 @@ final class LiveCoreProcessTests {
 
     @Test func quietTCPProbeSkipsClientVersionCallsWhenControllerPortIsClosed() async throws {
         let core = try scratch.script("core", #"[ "$1" = --warm-up ] && exit 0; cat >/dev/null; exec /bin/sleep 65"#)
-        try Support.warmUp([core])
+        try await Support.runBlocking { try Support.warmUp([core]) }
         let ports = try CorePorts(mixed: Support.freePort(), controller: Support.freePort())
         let versionCalls = OSAllocatedUnfairLock(initialState: 0)
         let process = self.process(core: core, readyTimeout: .milliseconds(250)) { _, _ in

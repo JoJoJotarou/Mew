@@ -28,7 +28,7 @@ struct GatedClient: MihomoClient {
         }
         if first {
             let (go, marker) = (go, marker)
-            await Self.onItsOwnThread {
+            await Support.runBlocking {
                 let fd = open(go.path, O_WRONLY)
                 guard fd >= 0 else {
                     Issue.record("cannot open \(go.path): errno \(errno)")
@@ -49,6 +49,7 @@ struct GatedClient: MihomoClient {
     }
     func configs() async throws(MihomoError) -> CoreConfigs { try await inner.configs() }
     func setMode(_ mode: String) async throws(MihomoError) { try await inner.setMode(mode) }
+    func setTUNEnabled(_ enabled: Bool) async throws(MihomoError) { try await inner.setTUNEnabled(enabled) }
     func proxies() async throws(MihomoError) -> ProxySnapshot { try await inner.proxies() }
     func proxy(named name: String) async throws(MihomoError) -> ProxyNode { try await inner.proxy(named: name) }
     func rules() async throws(MihomoError) -> RuleList { try await inner.rules() }
@@ -74,15 +75,4 @@ struct GatedClient: MihomoClient {
     }
     func flushDNSCache() async throws(MihomoError) { try await inner.flushDNSCache() }
     func flushFakeIPCache() async throws(MihomoError) { try await inner.flushFakeIPCache() }
-
-    /// Runs `work`, which blocks, on a thread of its own rather than one of the concurrency
-    /// pool's.
-    private static func onItsOwnThread(_ work: @escaping @Sendable () -> Void) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            Thread.detachNewThread {
-                work()
-                continuation.resume()
-            }
-        }
-    }
 }

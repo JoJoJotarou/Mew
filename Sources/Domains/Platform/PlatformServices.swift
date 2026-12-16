@@ -9,8 +9,10 @@ public struct PlatformServices {
     public let launchAtLogin: any LaunchAtLoginService
     public let notifications: any NotificationService
     public let lifecycle: any SystemLifecycleMonitor
+    public let systemSettings: any SystemSettingsMonitor
     public let clock: any Clock<Duration>
     public let now: @Sendable () -> Date
+    public let tunVerifier: any TUNVerifying
     public let networkDetector: any NetworkInterfaceDetector
 
     public init(
@@ -20,8 +22,10 @@ public struct PlatformServices {
         launchAtLogin: any LaunchAtLoginService,
         notifications: any NotificationService,
         lifecycle: any SystemLifecycleMonitor,
+        systemSettings: any SystemSettingsMonitor,
         clock: any Clock<Duration>,
         now: @escaping @Sendable () -> Date,
+        tunVerifier: any TUNVerifying,
         networkDetector: any NetworkInterfaceDetector
     ) {
         self.updater = updater
@@ -30,8 +34,10 @@ public struct PlatformServices {
         self.launchAtLogin = launchAtLogin
         self.notifications = notifications
         self.lifecycle = lifecycle
+        self.systemSettings = systemSettings
         self.clock = clock
         self.now = now
+        self.tunVerifier = tunVerifier
         self.networkDetector = networkDetector
     }
 
@@ -43,8 +49,10 @@ public struct PlatformServices {
             launchAtLogin: any LaunchAtLoginService = MockLaunchAtLoginService(),
             notifications: any NotificationService = MockNotificationService(),
             lifecycle: any SystemLifecycleMonitor = MockSystemLifecycleMonitor(),
+            systemSettings: any SystemSettingsMonitor = MockSystemSettingsMonitor(),
             clock: any Clock<Duration> = MockClock(),
             now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) },
+            tunVerifier: any TUNVerifying = MockTUNVerifier(),
             networkDetector: any NetworkInterfaceDetector = MockNetworkInterfaceDetector()
         ) -> Self {
             Self(
@@ -54,8 +62,10 @@ public struct PlatformServices {
                 launchAtLogin: launchAtLogin,
                 notifications: notifications,
                 lifecycle: lifecycle,
+                systemSettings: systemSettings,
                 clock: clock,
                 now: now,
+                tunVerifier: tunVerifier,
                 networkDetector: networkDetector
             )
         }

@@ -80,7 +80,7 @@ public final class HelperXPCServer {
         hostAppBundlePath: String? = nil,
         resolveBinarySymlinks: Bool = true,
         onConnectionAccepted: (@Sendable () -> Void)? = nil,
-        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)? = nil
+        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) async -> Void)? = nil
     ) {
         self.listener = NSXPCListener(machServiceName: machServiceName)
         self.delegate = ListenerDelegate(
@@ -101,7 +101,7 @@ public final class HelperXPCServer {
         hostAppBundlePath: String? = nil,
         resolveBinarySymlinks: Bool = true,
         onConnectionAccepted: (@Sendable () -> Void)? = nil,
-        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)? = nil
+        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) async -> Void)? = nil
     ) {
         self.listener = listener
         self.delegate = ListenerDelegate(
@@ -140,10 +140,15 @@ public final class HelperXPCServer {
 }
 
 private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable {
+    private struct TrackedConnection {
+        let connection: NSXPCConnection
+        let isActive: OSAllocatedUnfairLock<Bool>
+    }
+
     private struct ConnectionState {
         var activeCount = 0
         var epoch: UInt64 = 0
-        var activeConnections: [UUID: NSXPCConnection] = [:]
+        var activeConnections: [UUID: TrackedConnection] = [:]
     }
 
     let authorizer: any ConnectionAuthorizing
@@ -151,7 +156,8 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     let hostAppBundlePath: String?
     let resolveBinarySymlinks: Bool
     let onConnectionAccepted: (@Sendable () -> Void)?
-    let onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)?
+    let onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) async -> Void)?
+    private let commandSerializer = CommandSerializer()
     // `NSXPCConnection` is not `Sendable`; every access to `ConnectionState` is serialized by this lock.
     private let connectionState = OSAllocatedUnfairLock<ConnectionState>(uncheckedState: ConnectionState())
 
@@ -161,7 +167,7 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
         hostAppBundlePath: String?,
         resolveBinarySymlinks: Bool,
         onConnectionAccepted: (@Sendable () -> Void)?,
-        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) -> Void)?
+        onConnectionInvalidated: (@Sendable (@escaping @Sendable () -> Bool) async -> Void)?
     ) {
         self.authorizer = authorizer
         self.handler = handler
@@ -180,13 +186,14 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     }
 
     func invalidateAllConnections() {
-        let connections = connectionState.withLockUnchecked { state -> [NSXPCConnection] in
+        let tracked = connectionState.withLockUnchecked { state -> [TrackedConnection] in
             let active = Array(state.activeConnections.values)
             state.activeConnections.removeAll()
             return active
         }
-        for connection in connections {
-            connection.invalidate()
+        for entry in tracked {
+            entry.isActive.withLock { $0 = false }
+            entry.connection.invalidate()
         }
     }
 
@@ -197,46 +204,65 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
         switch authorizer.authorize(newConnection) {
         case .success:
             let connectionID = UUID()
+            let isActive = OSAllocatedUnfairLock(initialState: true)
             connectionState.withLockUnchecked { state in
                 state.activeCount += 1
                 state.epoch &+= 1
-                state.activeConnections[connectionID] = newConnection
+                state.activeConnections[connectionID] = TrackedConnection(
+                    connection: newConnection,
+                    isActive: isActive
+                )
             }
             onConnectionAccepted?()
             newConnection.exportedInterface = HelperXPCInterface.make()
             newConnection.exportedObject = ExportedHandler(
                 handler: handler,
                 hostAppBundlePath: hostAppBundlePath,
-                resolveBinarySymlinks: resolveBinarySymlinks
+                resolveBinarySymlinks: resolveBinarySymlinks,
+                serializer: commandSerializer,
+                isConnectionActive: { isActive.withLock { $0 } }
             )
             let onInvalidated = onConnectionInvalidated
+            let serializer = commandSerializer
             let stateLock = connectionState
             let invalidatedOnce = OSAllocatedUnfairLock(initialState: false)
             newConnection.interruptionHandler = {
+                isActive.withLock { $0 = false }
                 Log.helper.notice("XPC connection interrupted")
             }
             newConnection.invalidationHandler = {
+                isActive.withLock { $0 = false }
                 let shouldProcess = invalidatedOnce.withLock { already -> Bool in
                     guard !already else { return false }
                     already = true
                     return true
                 }
                 guard shouldProcess else { return }
-                let (remaining, invalidatedEpoch) = stateLock.withLockUnchecked { state -> (Int, UInt64) in
+                let (remaining, invalidatedEpoch, shouldStartDrain) = stateLock.withLockUnchecked {
+                    state -> (Int, UInt64, Bool) in
                     state.activeConnections.removeValue(forKey: connectionID)
                     state.activeCount = max(0, state.activeCount - 1)
                     state.epoch &+= 1
-                    return (state.activeCount, state.epoch)
+                    let currentRemaining = state.activeCount
+                    let currentEpoch = state.epoch
+                    var startDrain = false
+                    if currentRemaining == 0, let onInvalidated {
+                        let shouldContinue: @Sendable () -> Bool = {
+                            stateLock.withLockUnchecked { $0.activeCount == 0 && $0.epoch == currentEpoch }
+                        }
+                        startDrain = serializer.enqueueReturningShouldStart {
+                            guard shouldContinue() else { return }
+                            await onInvalidated(shouldContinue)
+                        }
+                    }
+                    return (currentRemaining, currentEpoch, startDrain)
+                }
+                if shouldStartDrain {
+                    serializer.startDrain()
                 }
                 Log.helper.notice(
                     "XPC connection invalidated (remaining active: \(remaining, privacy: .public), epoch: \(invalidatedEpoch, privacy: .public))"
                 )
-                if remaining == 0 {
-                    let shouldContinue: @Sendable () -> Bool = {
-                        stateLock.withLockUnchecked { $0.activeCount == 0 && $0.epoch == invalidatedEpoch }
-                    }
-                    onInvalidated?(shouldContinue)
-                }
             }
             newConnection.resume()
             return true
@@ -250,19 +276,70 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     }
 }
 
+/// Shared lock-backed FIFO command queue serializing all privileged XPC commands across connections.
+private final class CommandSerializer: Sendable {
+    private struct State {
+        var isRunning = false
+        var queue: [@Sendable () async -> Void] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func enqueue(_ operation: @escaping @Sendable () async -> Void) {
+        if enqueueReturningShouldStart(operation) {
+            startDrain()
+        }
+    }
+
+    func enqueueReturningShouldStart(_ operation: @escaping @Sendable () async -> Void) -> Bool {
+        state.withLock { current -> Bool in
+            current.queue.append(operation)
+            guard !current.isRunning else { return false }
+            current.isRunning = true
+            return true
+        }
+    }
+
+    func startDrain() {
+        Task {
+            await self.drain()
+        }
+    }
+
+    private func drain() async {
+        while true {
+            let next = state.withLock { current -> (@Sendable () async -> Void)? in
+                if current.queue.isEmpty {
+                    current.isRunning = false
+                    return nil
+                }
+                return current.queue.removeFirst()
+            }
+            guard let next else { return }
+            await next()
+        }
+    }
+}
+
 private final class ExportedHandler: NSObject, HelperXPCProtocol, Sendable {
     let handler: any HelperCommandHandler
     let hostAppBundlePath: String?
     let resolveBinarySymlinks: Bool
+    let serializer: CommandSerializer
+    let isConnectionActive: @Sendable () -> Bool
 
     init(
         handler: any HelperCommandHandler,
         hostAppBundlePath: String?,
-        resolveBinarySymlinks: Bool
+        resolveBinarySymlinks: Bool,
+        serializer: CommandSerializer,
+        isConnectionActive: @escaping @Sendable () -> Bool
     ) {
         self.handler = handler
         self.hostAppBundlePath = hostAppBundlePath
         self.resolveBinarySymlinks = resolveBinarySymlinks
+        self.serializer = serializer
+        self.isConnectionActive = isConnectionActive
     }
 
     func ping(reply: @escaping @Sendable (Data) -> Void) {
@@ -310,7 +387,16 @@ private final class ExportedHandler: NSObject, HelperXPCProtocol, Sendable {
         }
 
         let handler = self.handler
-        Task {
+        let isConnectionActive = self.isConnectionActive
+        serializer.enqueue {
+            guard isConnectionActive() else {
+                let response = HelperResponse<StartCoreReply>.failure(
+                    code: .unauthorized,
+                    message: "XPC connection invalidated"
+                )
+                reply(HelperWireCodec.encodeResponse(response))
+                return
+            }
             let response = await handler.startCore(request, resolvedBinaryPath: resolvedBinaryPath)
             reply(HelperWireCodec.encodeResponse(response))
         }
@@ -318,7 +404,7 @@ private final class ExportedHandler: NSObject, HelperXPCProtocol, Sendable {
 
     func stopCore(reply: @escaping @Sendable (Data) -> Void) {
         let handler = self.handler
-        Task {
+        serializer.enqueue {
             let response = await handler.stopCore()
             reply(HelperWireCodec.encodeResponse(response))
         }
@@ -351,7 +437,16 @@ private final class ExportedHandler: NSObject, HelperXPCProtocol, Sendable {
         }
 
         let handler = self.handler
-        Task {
+        let isConnectionActive = self.isConnectionActive
+        serializer.enqueue {
+            guard isConnectionActive() else {
+                let response = HelperResponse<HelperAck>.failure(
+                    code: .unauthorized,
+                    message: "XPC connection invalidated"
+                )
+                reply(HelperWireCodec.encodeResponse(response))
+                return
+            }
             let response = await handler.setSystemProxy(request)
             reply(HelperWireCodec.encodeResponse(response))
         }
@@ -359,7 +454,7 @@ private final class ExportedHandler: NSObject, HelperXPCProtocol, Sendable {
 
     func restoreSystemProxy(reply: @escaping @Sendable (Data) -> Void) {
         let handler = self.handler
-        Task {
+        serializer.enqueue {
             let response = await handler.restoreSystemProxy()
             reply(HelperWireCodec.encodeResponse(response))
         }
@@ -392,7 +487,16 @@ private final class ExportedHandler: NSObject, HelperXPCProtocol, Sendable {
         }
 
         let handler = self.handler
-        Task {
+        let isConnectionActive = self.isConnectionActive
+        serializer.enqueue {
+            guard isConnectionActive() else {
+                let response = HelperResponse<HelperAck>.failure(
+                    code: .unauthorized,
+                    message: "XPC connection invalidated"
+                )
+                reply(HelperWireCodec.encodeResponse(response))
+                return
+            }
             let response = await handler.publishDNS(request)
             reply(HelperWireCodec.encodeResponse(response))
         }
@@ -400,7 +504,7 @@ private final class ExportedHandler: NSObject, HelperXPCProtocol, Sendable {
 
     func clearDNS(reply: @escaping @Sendable (Data) -> Void) {
         let handler = self.handler
-        Task {
+        serializer.enqueue {
             let response = await handler.clearDNS()
             reply(HelperWireCodec.encodeResponse(response))
         }

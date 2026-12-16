@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Mihomo
 import Profiles
@@ -360,9 +361,7 @@ struct CoreControllerTests {
                 settings: CoreSettings(mixedPort: 7895, controllerPort: 9095, mode: .global)
             )
         }
-        while controller.lastProfile != sub {
-            await Task.yield()
-        }
+        #expect(await Self.waitUntil { controller.lastProfile == sub })
 
         // Now resolve the stale first start with a client: it must NOT overwrite latest state or stop the core.
         gate.withLock { $0.take() }?.resume(returning: .success(staleClient))
@@ -409,9 +408,7 @@ struct CoreControllerTests {
         let stopTask = Task {
             await controller.stop()
         }
-        while controller.state != .stopped {
-            await Task.yield()
-        }
+        #expect(await Self.waitUntil { controller.state == .stopped })
         #expect(controller.state == .stopped)
         #expect(controller.client == nil)
 
@@ -451,9 +448,7 @@ struct CoreControllerTests {
         let stopTask = Task {
             await controller.stop()
         }
-        while controller.state != .stopped {
-            await Task.yield()
-        }
+        #expect(await Self.waitUntil { controller.state == .stopped })
 
         gate.withLock { $0.take() }?.resume(returning: .success(MockMihomoClient()))
         await stopTask.value
@@ -817,9 +812,7 @@ struct CoreControllerTests {
         let stopTask = Task {
             await controller.stop()
         }
-        while controller.state != .stopped {
-            await Task.yield()
-        }
+        #expect(await Self.waitUntil { controller.state == .stopped })
         gate.withLock { $0.take() }?.resume(returning: .success(()))
         await stopTask.value
 
@@ -1161,6 +1154,24 @@ struct CoreControllerTests {
         #expect(alwaysInUseProcess.startCalls.count == 3)
         #expect(fixedController.state == .failed(.process(.portInUse(port: 9099, use: .controller))))
     }
+
+    private static func waitUntil(
+        withinSeconds seconds: Int = 5,
+        condition: () -> Bool
+    ) async -> Bool {
+        if condition() { return true }
+        await Task.yield()
+        if condition() { return true }
+        let deadline = DispatchTime.now() + .seconds(seconds)
+        while !condition(), DispatchTime.now() < deadline {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(5)) {
+                    continuation.resume()
+                }
+            }
+        }
+        return condition()
+    }
 }
 
 private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
@@ -1172,6 +1183,7 @@ private final class StreamingMockClient: MihomoClient, MihomoStreams, Sendable {
     func unpin(group: String) async throws(MihomoError) { try await base.unpin(group: group) }
     func configs() async throws(MihomoError) -> CoreConfigs { try await base.configs() }
     func setMode(_ mode: String) async throws(MihomoError) { try await base.setMode(mode) }
+    func setTUNEnabled(_ enabled: Bool) async throws(MihomoError) { try await base.setTUNEnabled(enabled) }
     func proxies() async throws(MihomoError) -> ProxySnapshot { try await base.proxies() }
     func proxy(named name: String) async throws(MihomoError) -> ProxyNode { try await base.proxy(named: name) }
     func rules() async throws(MihomoError) -> RuleList { try await base.rules() }

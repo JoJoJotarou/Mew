@@ -34,13 +34,29 @@ struct MenuBarViewRenderTests {
         try renderPanel(model, appearance: .darkAqua)
     }
 
-    @Test func panelHelperApprovalNotice() async throws {
-        let model = await makeSessionModel(takeoverNotice: .requiresHelperApproval)
+    @Test func panelAwaitingHelperApprovalNotice() async throws {
+        let model = await makeSessionModel(
+            isSystemProxyBusy: true,
+            takeoverNotice: .awaitingHelperApproval
+        )
         try renderPanel(model, appearance: .aqua)
     }
 
-    @Test func panelHelperApprovalNoticeDark() async throws {
-        let model = await makeSessionModel(takeoverNotice: .requiresHelperApproval)
+    @Test func panelAwaitingHelperApprovalNoticeDark() async throws {
+        let model = await makeSessionModel(
+            isSystemProxyBusy: true,
+            takeoverNotice: .awaitingHelperApproval
+        )
+        try renderPanel(model, appearance: .darkAqua)
+    }
+
+    @Test func panelSystemProxyApprovalDeclinedNotice() async throws {
+        let model = await makeSessionModel(takeoverNotice: .systemProxyApprovalDeclined)
+        try renderPanel(model, appearance: .aqua)
+    }
+
+    @Test func panelSystemProxyApprovalDeclinedNoticeDark() async throws {
+        let model = await makeSessionModel(takeoverNotice: .systemProxyApprovalDeclined)
         try renderPanel(model, appearance: .darkAqua)
     }
 
@@ -522,7 +538,9 @@ struct MenuBarViewRenderTests {
         subscriptions customSubscriptions: [Subscription]? = nil,
         activeID customActiveID: String? = nil,
         isSystemProxyOn: Bool = false,
+        isSystemProxyBusy: Bool = false,
         isTUNOn: Bool = false,
+        isTUNBusy: Bool = false,
         takeoverNotice: TakeoverNotice? = nil
     ) async -> MenuBarModel {
         let snapshot = ProxySnapshot(proxies: [
@@ -669,7 +687,9 @@ struct MenuBarViewRenderTests {
             subscriptions: { activeSub },
             activeSubscriptionID: { resolvedActiveID },
             isSystemProxyOn: { isSystemProxyOn },
+            isSystemProxyBusy: { isSystemProxyBusy },
             isTUNOn: { isTUNOn },
+            isTUNBusy: { isTUNBusy },
             takeoverNotice: { takeoverNotice },
             now: { Self.now }
         )

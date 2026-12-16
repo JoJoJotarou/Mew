@@ -37,39 +37,59 @@ struct SubscriptionsFlyoutLayout {
 struct SubscriptionFlyoutView: View {
     let model: MenuBarModel
     let maxHeight: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let layout = SubscriptionsFlyoutLayout(subscriptionCount: model.subscriptions.count)
+        let subscriptions = model.subscriptions
+        let layout = SubscriptionsFlyoutLayout(subscriptionCount: subscriptions.count)
         let cappedHeight = layout.height(cappedAt: maxHeight)
         let currentID = model.activeSubscriptionID
         let updatingIDs = model.updatingSubscriptionIDs
         let now = model.now
 
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    if model.subscriptions.isEmpty {
-                        emptyRow
-                    } else {
-                        ForEach(model.subscriptions) { subscription in
-                            let rowID = PanelRowID.subscriptionItem(subscription.id)
-                            let isFocused =
-                                model.keyboard.isFlyoutOpen && model.keyboard.flyoutFocusedRowID == rowID
-                            SubscriptionEntry(
-                                subscription: subscription,
-                                isCurrent: subscription.id == currentID,
-                                isUpdating: updatingIDs.contains(subscription.id),
-                                isKeyboardFocused: isFocused,
-                                now: now,
-                                onSelect: { model.selectSubscription(subscription.id) },
-                                onUpdate: { model.updateSubscription(subscription.id) }
-                            )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if subscriptions.isEmpty {
+                            emptyRow
+                        } else {
+                            ForEach(subscriptions) { subscription in
+                                let rowID = PanelRowID.subscriptionItem(subscription.id)
+                                let isFocused =
+                                    model.keyboard.isFlyoutOpen && model.keyboard.flyoutFocusedRowID == rowID
+                                SubscriptionEntry(
+                                    subscription: subscription,
+                                    isCurrent: subscription.id == currentID,
+                                    isUpdating: updatingIDs.contains(subscription.id),
+                                    isKeyboardFocused: isFocused,
+                                    now: now,
+                                    onSelect: { model.selectSubscription(subscription.id) },
+                                    onUpdate: { model.updateSubscription(subscription.id) }
+                                )
+                                .id(subscription.id)
+                            }
+                        }
+                    }
+                    .padding(.top, SubscriptionsFlyoutLayout.topPadding)
+                    .padding(.bottom, SubscriptionsFlyoutLayout.scrollBottomPadding)
+                    .scrollBarWithoutTrack()
+                }
+                .onChange(of: subscriptions.map(\.id)) { oldIDs, newIDs in
+                    if oldIDs.count != newIDs.count {
+                        model.notifySubscriptionsFlyoutLayoutChanged()
+                    }
+                    let oldSet = Set(oldIDs)
+                    if let addedID = newIDs.last(where: { !oldSet.contains($0) }) {
+                        if reduceMotion {
+                            proxy.scrollTo(addedID, anchor: .bottom)
+                        } else {
+                            withAnimation(Motion.expand) {
+                                proxy.scrollTo(addedID, anchor: .bottom)
+                            }
                         }
                     }
                 }
-                .padding(.top, SubscriptionsFlyoutLayout.topPadding)
-                .padding(.bottom, SubscriptionsFlyoutLayout.scrollBottomPadding)
-                .scrollBarWithoutTrack()
             }
 
             Hairline()
@@ -84,7 +104,7 @@ struct SubscriptionFlyoutView: View {
                 ) {
                     model.updateAllSubscriptions()
                 }
-                .disabled(model.isUpdatingAllSubscriptions || model.subscriptions.isEmpty)
+                .disabled(model.isUpdatingAllSubscriptions || subscriptions.isEmpty)
 
                 importFromClipboardRow
 

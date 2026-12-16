@@ -229,6 +229,14 @@ final class HelperCoreLog: Sendable {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         _ = Darwin.chmod(directory.path, 0o750)
+        if Darwin.geteuid() == 0, let adminGID = adminGroupID() {
+            _ = Darwin.lchown(directory.path, 0, adminGID)
+        }
+    }
+
+    private static func adminGroupID() -> gid_t? {
+        guard let group = Darwin.getgrnam("admin") else { return nil }
+        return group.pointee.gr_gid
     }
 
     private static func statRegularNoFollow(atPath path: String) throws -> stat? {
@@ -266,6 +274,9 @@ final class HelperCoreLog: Sendable {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
                 _ = Darwin.chmod(previous.path, 0o640)
+                if Darwin.geteuid() == 0, let adminGID = adminGroupID() {
+                    _ = Darwin.lchown(previous.path, 0, adminGID)
+                }
             }
         }
 
@@ -288,6 +299,9 @@ final class HelperCoreLog: Sendable {
             let code = errno
             Darwin.close(fd)
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        if Darwin.geteuid() == 0, let adminGID = adminGroupID() {
+            _ = Darwin.fchown(fd, 0, adminGID)
         }
 
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

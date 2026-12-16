@@ -53,6 +53,8 @@ extension CoreIssue {
             return String(localized: "Subscriptions failed to load", bundle: .module)
         case .activeGroupAllTimedOut:
             return String(localized: "All nodes timed out", bundle: .module)
+        case .selectedNodeTimedOut:
+            return String(localized: "Selected node test timed out", bundle: .module)
         }
     }
 
@@ -73,6 +75,10 @@ extension CoreIssue {
             return String(localized: "Open Subscriptions to inspect the error.", bundle: .module)
         case .activeGroupAllTimedOut(let groupName):
             return String(localized: "No node in \(groupName) responded.", bundle: .module)
+        case .selectedNodeTimedOut(let nodeName):
+            return String(
+                localized: "\(nodeName)'s latest latency test timed out. Retry or choose another node.", bundle: .module
+            )
         }
     }
 }

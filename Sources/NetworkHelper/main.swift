@@ -86,9 +86,7 @@ private func run() -> Never {
         },
         onConnectionInvalidated: { shouldContinue in
             logger.notice("Last XPC client disconnected; cleaning up DNS, system proxy, and root core")
-            Task {
-                await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
-            }
+            await router.cleanupAfterClientDisconnect(shouldContinue: shouldContinue)
         }
     )
 

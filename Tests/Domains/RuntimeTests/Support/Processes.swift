@@ -1,9 +1,36 @@
 import Darwin
+import Dispatch
 import Foundation
 import Testing
 import os
 
 enum Support {
+    /// Runs blocking subprocess, kqueue, or pipe work off Swift's cooperative thread pool.
+    static func runBlocking<T: Sendable>(
+        _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    continuation.resume(returning: try work())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Non-throwing variant of `runBlocking(_:)` for non-throwing or typed-throws async contexts.
+    static func runBlocking<T: Sendable>(
+        _ work: @escaping @Sendable () -> T
+    ) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: work())
+            }
+        }
+    }
+
     /// The `CoreSupervisor` SwiftPM builds beside this test bundle
     /// (`<bin>/AppPackagePackageTests.xctest/Contents/MacOS/<binary>`).
     static let supervisor: URL = {

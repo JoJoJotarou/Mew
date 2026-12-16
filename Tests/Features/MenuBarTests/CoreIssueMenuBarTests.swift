@@ -138,7 +138,7 @@ struct CoreIssueMenuBarTests {
     }
 
     @Test func allTimedOutRequiresRunningCoreAndEveryTestableNodeTimedOut() async {
-        // Group with 1 timed-out and 1 untested node does NOT trigger warning.
+        // A selected timeout has its own warning while another node remains untested.
         let mixedSnapshot = ProxySnapshot(proxies: [
             "GLOBAL": ProxyNode(
                 name: "GLOBAL", type: "Selector", history: [], now: "Proxy",
@@ -151,7 +151,7 @@ struct CoreIssueMenuBarTests {
         ])
         let mixedSession = await makeSession(snapshot: mixedSnapshot)
         let mixedModel = MenuBarModel(session: mixedSession, coreState: { .running(Self.runningInfo) })
-        #expect(mixedModel.issues.isEmpty)
+        #expect(mixedModel.issues.map(\.id) == ["proxyGroup.selectedNodeTimedOut.Dead-01"])
 
         // Global mode checks GLOBAL directly when all its testable nodes timed out.
         let globalDeadSnapshot = ProxySnapshot(proxies: [
@@ -181,6 +181,88 @@ struct CoreIssueMenuBarTests {
         )
         let directModel = MenuBarModel(session: globalSession, coreState: { .running(directInfo) })
         #expect(directModel.issues.isEmpty)
+    }
+
+    @Test func selectedGlobalNodeTimeoutKeepsTUNOnAndClearsAfterSuccessfulRetest() async {
+        let snapshot = ProxySnapshot(proxies: [
+            "GLOBAL": ProxyNode(
+                name: "GLOBAL", type: "Selector", history: [], now: "Chosen",
+                all: ["Chosen", "Other"], fixed: nil),
+            "Chosen": makeNode("Chosen", delay: 40),
+            "Other": makeNode("Other", delay: 60),
+        ])
+        let client = MockMihomoClient(proxies: snapshot)
+        let session = CoreSession(clock: MockClock())
+        session.attach(client: client, streams: MockMihomoStreams())
+        while session.proxies == nil { await Task.yield() }
+        let info = CoreRunningInfo(
+            profile: .standby, ports: CorePorts(mixed: 7890, controller: 9090),
+            mode: .global, overrides: [])
+        var tunOn = true
+        let model = MenuBarModel(
+            session: session, coreState: { .running(info) }, isTUNOn: { tunOn },
+            onToggleTUN: { tunOn = $0 })
+        #expect(model.issues.isEmpty)
+
+        client.delayHandler = { _, _, _ in .failure(.timedOut) }
+        model.testNode("Chosen")
+        while model.isTesting("Chosen") { await Task.yield() }
+        #expect(model.issues.map(\.kind) == [.selectedNodeTimedOut(nodeName: "Chosen")])
+        #expect(model.issues.first?.severity == .warning)
+        #expect(!model.hasBlockingIssue)
+        #expect(model.isTUNOn)
+        #expect(tunOn)
+
+        client.delayHandler = { _, _, _ in .success(ProxyDelay(delay: 50)) }
+        model.testNode("Chosen")
+        while model.isTesting("Chosen") { await Task.yield() }
+        #expect(model.issues.isEmpty)
+        #expect(model.isTUNOn)
+    }
+
+    @Test(arguments: ["Selector", "URLTest", "Fallback", "LoadBalance"])
+    func selectedNodeTimeoutRequiresExplicitPick(type: String) async {
+        for pinned in [false, true] {
+            let snapshot = ProxySnapshot(proxies: [
+                "GLOBAL": ProxyNode(
+                    name: "GLOBAL", type: "Selector", history: [], now: "Proxy",
+                    all: ["Proxy"], fixed: nil),
+                "Proxy": ProxyNode(
+                    name: "Proxy", type: type, history: [], now: "Chosen",
+                    all: ["Chosen", "Other"], fixed: pinned ? "Chosen" : nil),
+                "Chosen": makeNode("Chosen", delay: 0),
+                "Other": makeNode("Other", delay: 80),
+            ])
+            let session = await makeSession(snapshot: snapshot)
+            let model = MenuBarModel(session: session, coreState: { .running(Self.runningInfo) })
+            let expectsWarning = type == "Selector" || (pinned && type != "LoadBalance")
+            #expect(model.issues.isEmpty == !expectsWarning)
+        }
+    }
+
+    @Test func selectedNodeTimeoutUsesLatestHistoryAndIgnoresUnselectedTimeouts() async {
+        for latestDelay in [50, 0] {
+            let snapshot = ProxySnapshot(proxies: [
+                "GLOBAL": ProxyNode(
+                    name: "GLOBAL", type: "Selector", history: [], now: "Proxy",
+                    all: ["Proxy"], fixed: nil),
+                "Proxy": ProxyNode(
+                    name: "Proxy", type: "Selector", history: [], now: "Chosen",
+                    all: ["Chosen", "Other"], fixed: nil),
+                "Chosen": ProxyNode(
+                    name: "Chosen", type: "Shadowsocks",
+                    history: [DelayPoint(time: "earlier", delay: 0), DelayPoint(time: "latest", delay: latestDelay)],
+                    now: nil, all: nil, fixed: nil),
+                "Other": makeNode("Other", delay: 0),
+            ])
+            let session = await makeSession(snapshot: snapshot)
+            let model = MenuBarModel(session: session, coreState: { .running(Self.runningInfo) })
+            if latestDelay == 0 {
+                #expect(model.issues.map(\.kind) == [.activeGroupAllTimedOut(groupName: "Proxy")])
+            } else {
+                #expect(model.issues.isEmpty)
+            }
+        }
     }
 
     @Test func performIssueActionRoutesAllActionKinds() async {

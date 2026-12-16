@@ -14,6 +14,7 @@ import os
 @MainActor
 public final class MenuBarController: NSObject {
     private let model: MenuBarModel
+    private weak var takeover: TakeoverCoordinator?
     private let workspaceNotificationCenter: NotificationCenter
     private let defaultNotificationCenter: NotificationCenter
     private let currentApplication: NSRunningApplication
@@ -83,12 +84,19 @@ public final class MenuBarController: NSObject {
     }
 
     public convenience init(model: AppModel) {
-        self.init(model: model.menuBar)
+        self.init(
+            model: model.menuBar,
+            takeover: model.takeover,
+            workspaceNotificationCenter: NSWorkspace.shared.notificationCenter,
+            defaultNotificationCenter: .default,
+            currentApplication: .current
+        )
     }
 
     public convenience init(model: MenuBarModel) {
         self.init(
             model: model,
+            takeover: nil,
             workspaceNotificationCenter: NSWorkspace.shared.notificationCenter,
             defaultNotificationCenter: .default,
             currentApplication: .current
@@ -97,11 +105,13 @@ public final class MenuBarController: NSObject {
 
     init(
         model: MenuBarModel,
+        takeover: TakeoverCoordinator? = nil,
         workspaceNotificationCenter: NotificationCenter,
         defaultNotificationCenter: NotificationCenter,
         currentApplication: NSRunningApplication = .current
     ) {
         self.model = model
+        self.takeover = takeover
         self.workspaceNotificationCenter = workspaceNotificationCenter
         self.defaultNotificationCenter = defaultNotificationCenter
         self.currentApplication = currentApplication
@@ -456,7 +466,14 @@ public final class MenuBarController: NSObject {
         if let global = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown],
             handler: { [weak self] _ in
-                MainActor.assumeIsolated { self?.closePanel() }
+                // Login Items is another process's window, and the panel must remain open beside it
+                // while waiting for approval. Read synchronously before any async hop so clicking
+                // Allow in System Settings cannot race with dismissal.
+                let awaitingApproval = MainActor.assumeIsolated {
+                    self?.takeover?.isAwaitingHelperApproval == true
+                }
+                guard !awaitingApproval else { return }
+                MainActor.assumeIsolated { _ = self?.handleGlobalMouseDown() }
             }
         ) {
             monitors.append(global)
@@ -539,10 +556,20 @@ public final class MenuBarController: NSObject {
     }
 
     @objc private func handleWorkspaceDidActivate(_ notification: Notification) {
+        guard takeover?.isAwaitingHelperApproval != true else { return }
         let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         if activated?.processIdentifier != currentApplication.processIdentifier {
             closePanel()
         }
+    }
+
+    /// Handles a global mouse-down outside the app. Keeps the panel open while Mew is actively
+    /// waiting for Login Items approval so clicking Allow in System Settings leaves the panel visible.
+    @discardableResult
+    func handleGlobalMouseDown() -> Bool {
+        guard takeover?.isAwaitingHelperApproval != true else { return false }
+        closePanel()
+        return true
     }
 
     @objc private func handleSpaceDidChange(_ notification: Notification) {

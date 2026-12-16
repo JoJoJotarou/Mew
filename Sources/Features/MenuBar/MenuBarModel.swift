@@ -586,9 +586,12 @@ public final class MenuBarModel {
         }
     }
 
-    /// Dismisses the panel and opens System Settings › Login Items.
+    /// Opens System Settings › Login Items, dismissing the panel unless Mew is actively
+    /// waiting for Login Items approval in place.
     public func requestOpenLoginItemsSettings() {
-        dismissPanel()
+        if takeoverNotice != .awaitingHelperApproval {
+            dismissPanel()
+        }
         guard let onOpenLoginItemsSettings else { return }
         Task { @MainActor in
             await onOpenLoginItemsSettings()
@@ -664,6 +667,15 @@ public final class MenuBarModel {
                     action: nil
                 )
             )
+        } else if isCoreRunning, let nodeName = selectedNodeWithLatestTestTimedOut() {
+            collected.append(
+                CoreIssue(
+                    severity: .warning,
+                    source: .proxyGroup,
+                    kind: .selectedNodeTimedOut(nodeName: nodeName),
+                    action: nil
+                )
+            )
         }
 
         return CoreIssue.sorted(collected)
@@ -731,6 +743,23 @@ public final class MenuBarModel {
             }
             return root.name
         }
+    }
+
+    private func selectedNodeWithLatestTestTimedOut() -> String? {
+        guard let root = primaryActiveProxyGroupName() else { return nil }
+        let path = pickPath(of: root)
+        guard let nodeName = path.last,
+            nodesByName[nodeName] != nil,
+            isTestableNode(nodeName),
+            latency(of: nodeName) == .timeout,
+            let parent = group(named: path.dropLast().last ?? root),
+            let kind = ProxyGroupKind(mihomoType: parent.type),
+            kind == .select || (kind.canPin && parent.pinnedMember == nodeName),
+            uniqueMembers(ofGroup: parent.name).contains(where: {
+                $0 != nodeName && nodesByName[$0] != nil && isTestableNode($0)
+            })
+        else { return nil }
+        return nodeName
     }
 
     /// Active outbound routing mode: optimistic selection or live `CoreRunningInfo.mode`
@@ -851,6 +880,8 @@ public final class MenuBarModel {
                 self.isImportingFromClipboard = false
                 if let error {
                     self.clipboardImportError = error
+                } else if self.activeFlyout?.kind == .subscriptions {
+                    self.notifySubscriptionsFlyoutLayoutChanged()
                 } else {
                     self.syncKeyboardRowsIfOpen()
                 }
@@ -1786,6 +1817,13 @@ public final class MenuBarModel {
     /// Notifies `MenuBarController` to re-measure the issues flyout when the issue count changes.
     func notifyIssuesFlyoutLayoutChanged() {
         guard activeFlyout?.kind == .issues else { return }
+        syncKeyboardRows()
+        onFlyoutLayoutChange?()
+    }
+
+    /// Notifies `MenuBarController` to re-measure the subscriptions flyout when the subscription count changes.
+    func notifySubscriptionsFlyoutLayoutChanged() {
+        guard activeFlyout?.kind == .subscriptions else { return }
         syncKeyboardRows()
         onFlyoutLayoutChange?()
     }

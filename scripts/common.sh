@@ -8,9 +8,11 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-# Identity.xcconfig and Runtime.xcconfig (the pinned core and GEO data) are plain
-# KEY = value lines; Xcode reads the same files.
-for xcconfig in App/Configs/Identity.xcconfig App/Configs/Runtime.xcconfig; do
+# Identity.xcconfig, optional gitignored Local.xcconfig (e.g. local TEAM_ID), and
+# Runtime.xcconfig (the pinned core and GEO data) are plain KEY = value lines; Xcode
+# reads the same files.
+for xcconfig in App/Configs/Identity.xcconfig App/Configs/Local.xcconfig App/Configs/Runtime.xcconfig; do
+    [[ -f $xcconfig ]] || continue
     while IFS= read -r line; do
         if [[ $line =~ ^([A-Z_][A-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*$ ]]; then
             export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"

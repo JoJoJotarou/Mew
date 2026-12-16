@@ -9,7 +9,10 @@
             public let configuration: String
             public let ports: CorePorts
 
-            public init(configuration: String, ports: CorePorts) {
+            public let requiresPrivilegedCore: Bool
+
+            public init(configuration: String, ports: CorePorts, requiresPrivilegedCore: Bool = false) {
+                self.requiresPrivilegedCore = requiresPrivilegedCore
                 self.configuration = configuration
                 self.ports = ports
             }
@@ -76,8 +79,16 @@
         }
 
         public func start(configuration: String, ports: CorePorts) async throws(CoreProcessError) -> any MihomoClient {
+            try await start(configuration: configuration, ports: ports, requiresPrivilegedCore: false)
+        }
+
+        public func start(
+            configuration: String, ports: CorePorts, requiresPrivilegedCore: Bool
+        ) async throws(CoreProcessError) -> any MihomoClient {
             let (handler, fixedClient) = state.withLock { state in
-                state.startCalls.append(StartCall(configuration: configuration, ports: ports))
+                state.startCalls.append(
+                    StartCall(
+                        configuration: configuration, ports: ports, requiresPrivilegedCore: requiresPrivilegedCore))
                 return (state.startHandler, state.defaultClient)
             }
             if Task.isCancelled { throw .cancelled }
@@ -87,17 +98,20 @@
             if let fixedClient {
                 return fixedClient
             }
+            return MockMihomoClient(configs: Self.configs(for: configuration, ports: ports))
+        }
+
+        package static func configs(for configuration: String, ports: CorePorts) -> CoreConfigs {
             let mode = Self.extractMode(from: configuration) ?? "rule"
             let tunEnabled = Self.extractTUNEnabled(from: configuration)
-            return MockMihomoClient(
-                configs: CoreConfigs(
-                    mixedPort: Int(ports.mixed),
-                    mode: mode,
-                    logLevel: "warning",
-                    allowLan: false,
-                    bindAddress: "127.0.0.1",
-                    tun: .init(enable: tunEnabled)
-                ))
+            return CoreConfigs(
+                mixedPort: Int(ports.mixed),
+                mode: mode,
+                logLevel: "warning",
+                allowLan: false,
+                bindAddress: "127.0.0.1",
+                tun: .init(enable: tunEnabled, device: tunEnabled ? "utun7" : "", ipv4Addresses: ["198.18.0.1/30"])
+            )
         }
 
         public func stop() async {

@@ -1,6 +1,8 @@
+import Dispatch
 import Foundation
 import Helper
 import Testing
+import os
 
 struct CallerVerificationTests {
     private let sampleCDHash = Data(repeating: 0xAB, count: 20)
@@ -159,7 +161,7 @@ struct CallerVerificationTests {
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
 
-    @Test func realAdHocSignedHostBundleInspectsEnforcesBundleIDAndRevalidatesCDHash() throws {
+    @Test func realAdHocSignedHostBundleInspectsEnforcesBundleIDAndRevalidatesCDHash() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("mew-sign-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempRoot) }
@@ -189,17 +191,27 @@ struct CallerVerificationTests {
         let helperExec = helpersDir.appendingPathComponent("network-helper")
         try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: helperExec)
 
-        func runCodesign(identifier: String) throws {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-            proc.arguments = ["--force", "--sign", "-", "--identifier", identifier, appURL.path]
-            try proc.run()
-            proc.waitUntilExit()
-            #expect(proc.terminationStatus == 0)
+        func runCodesign(identifier: String) async throws {
+            let targetPath = appURL.path
+            let terminationStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let proc = Process()
+                        proc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+                        proc.arguments = ["--force", "--sign", "-", "--identifier", identifier, targetPath]
+                        try proc.run()
+                        proc.waitUntilExit()
+                        continuation.resume(returning: proc.terminationStatus)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+            #expect(terminationStatus == 0)
         }
 
         // Wrong bundle identifier on host app must fail closed even when validly signed.
-        try runCodesign(identifier: "com.evil.spoof")
+        try await runCodesign(identifier: "com.evil.spoof")
         let rejectedVerifier = AuditTokenCallerVerifier.forHelperExecutable(
             at: helperExec,
             consoleUIDProvider: { 501 }
@@ -208,29 +220,63 @@ struct CallerVerificationTests {
         #expect(rejectedVerifier.expectedCDHash == nil)
 
         // Matching bundle identifier succeeds and extracts a real non-empty CDHash.
-        try runCodesign(identifier: HelperIdentity.appBundleIdentifier)
+        try await runCodesign(identifier: HelperIdentity.appBundleIdentifier)
         let info1 = try #require(AuditTokenCallerVerifier.inspectHostAppBundle(at: appURL))
         #expect(info1.isValidSignature)
         #expect(info1.bundleIdentifier == HelperIdentity.appBundleIdentifier)
         let cdhash1 = try #require(info1.cdhash)
         #expect(!cdhash1.isEmpty)
 
+        let inspectCount = OSAllocatedUnfairLock(initialState: 0)
         let verifier = AuditTokenCallerVerifier.forHelperExecutable(
             at: helperExec,
+            hostBundleInspector: { url in
+                inspectCount.withLock { $0 += 1 }
+                return AuditTokenCallerVerifier.inspectHostAppBundle(at: url)
+            },
             consoleUIDProvider: { 501 }
         )
         #expect(verifier.hostAppBundlePath == appURL.resolvingSymlinksInPath().path)
+        #expect(inspectCount.withLock { $0 } == 1)
+        // Unchanged bundle hits stat-fingerprint cache without re-running SecStaticCodeCheckValidity.
         #expect(verifier.resolveExpectedCaller(consoleUID: 501).expectedCDHash == cdhash1)
+        #expect(verifier.resolveExpectedCaller(consoleUID: 501).expectedCDHash == cdhash1)
+        #expect(inspectCount.withLock { $0 } == 1)
 
         // Simulate a Sparkle in-place update modifying a resource and re-signing the app bundle:
-        // per-connection revalidation picks up the new CDHash without restarting the helper.
+        // stat-fingerprint invalidates and picks up the new CDHash without restarting the helper.
         let resourcesDir = appURL.appendingPathComponent("Contents/Resources", isDirectory: true)
         try FileManager.default.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
         try Data("v2".utf8).write(to: resourcesDir.appendingPathComponent("v2.txt"))
-        try runCodesign(identifier: HelperIdentity.appBundleIdentifier)
+        try await runCodesign(identifier: HelperIdentity.appBundleIdentifier)
         let info2 = try #require(AuditTokenCallerVerifier.inspectHostAppBundle(at: appURL))
         let cdhash2 = try #require(info2.cdhash)
         #expect(cdhash2 != cdhash1)
         #expect(verifier.resolveExpectedCaller(consoleUID: 501).expectedCDHash == cdhash2)
+        #expect(inspectCount.withLock { $0 } == 2)
+        // Subsequent connections hit the updated cache.
+        #expect(verifier.resolveExpectedCaller(consoleUID: 501).expectedCDHash == cdhash2)
+        #expect(inspectCount.withLock { $0 } == 2)
+
+        // Team-signed bundles never re-inspect the host app bundle on disk per connection.
+        let teamInspectCount = OSAllocatedUnfairLock(initialState: 0)
+        let teamVerifier = AuditTokenCallerVerifier.forHelperExecutable(
+            at: helperExec,
+            hostBundleInspector: { url in
+                teamInspectCount.withLock { $0 += 1 }
+                return HostBundleSigningInfo(
+                    bundlePath: url.path,
+                    bundleIdentifier: HelperIdentity.appBundleIdentifier,
+                    teamIdentifier: "TEAM123456",
+                    cdhash: cdhash2,
+                    isValidSignature: true
+                )
+            },
+            consoleUIDProvider: { 501 }
+        )
+        #expect(teamInspectCount.withLock { $0 } == 1)
+        #expect(teamVerifier.resolveExpectedCaller(consoleUID: 501).teamIdentifier == "TEAM123456")
+        #expect(teamVerifier.resolveExpectedCaller(consoleUID: 501).teamIdentifier == "TEAM123456")
+        #expect(teamInspectCount.withLock { $0 } == 1)
     }
 }

@@ -13,9 +13,17 @@
 	</dict>
 	<key>ProcessType</key>
 	<string>Interactive</string>
-	<key>AssociatedBundleIdentifiers</key>
-	<array>
-		<string>io.github.jojojotarou.mew</string>
-	</array>
+	<!-- At boot, so a journal left by a crash restores the system proxy. -->
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>ExitTimeOut</key>
+	<integer>10</integer>
 </dict>
 </plist>

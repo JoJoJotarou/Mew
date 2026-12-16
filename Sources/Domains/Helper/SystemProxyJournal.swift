@@ -25,19 +25,48 @@ public struct ServiceProxyState: Codable, Sendable, Equatable {
     public var bypassDomains: [String]?
     /// Preserves the original `kSCPropNetProxiesExcludeSimpleHostnames` key presence and value.
     public var excludeSimpleHostnames: Bool?
+    /// Preserves the original `kSCPropNetProxiesProxyAutoConfigEnable` key presence and value.
+    public var autoConfigEnabled: Bool?
+    /// Preserves the original `kSCPropNetProxiesProxyAutoDiscoveryEnable` key presence and value.
+    public var autoDiscoveryEnabled: Bool?
 
     public init(
         http: ProtocolProxySetting = .disabled,
         https: ProtocolProxySetting = .disabled,
         socks: ProtocolProxySetting = .disabled,
         bypassDomains: [String]? = nil,
-        excludeSimpleHostnames: Bool? = nil
+        excludeSimpleHostnames: Bool? = nil,
+        autoConfigEnabled: Bool? = nil,
+        autoDiscoveryEnabled: Bool? = nil
     ) {
         self.http = http
         self.https = https
         self.socks = socks
         self.bypassDomains = bypassDomains
         self.excludeSimpleHostnames = excludeSimpleHostnames
+        self.autoConfigEnabled = autoConfigEnabled
+        self.autoDiscoveryEnabled = autoDiscoveryEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case http
+        case https
+        case socks
+        case bypassDomains
+        case excludeSimpleHostnames
+        case autoConfigEnabled
+        case autoDiscoveryEnabled
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.http = try container.decode(ProtocolProxySetting.self, forKey: .http)
+        self.https = try container.decode(ProtocolProxySetting.self, forKey: .https)
+        self.socks = try container.decode(ProtocolProxySetting.self, forKey: .socks)
+        self.bypassDomains = try container.decodeIfPresent([String].self, forKey: .bypassDomains)
+        self.excludeSimpleHostnames = try container.decodeIfPresent(Bool.self, forKey: .excludeSimpleHostnames)
+        self.autoConfigEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoConfigEnabled)
+        self.autoDiscoveryEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoDiscoveryEnabled)
     }
 }
 
@@ -121,7 +150,17 @@ public struct SystemProxyJournal: Codable, Sendable, Equatable {
                 current.excludeSimpleHostnames == $0.excludeSimpleHostnames
             }
                 ? entry.original.excludeSimpleHostnames
-                : current.excludeSimpleHostnames
+                : current.excludeSimpleHostnames,
+            autoConfigEnabled: appliedStates.contains {
+                current.autoConfigEnabled == $0.autoConfigEnabled
+            }
+                ? entry.original.autoConfigEnabled
+                : current.autoConfigEnabled,
+            autoDiscoveryEnabled: appliedStates.contains {
+                current.autoDiscoveryEnabled == $0.autoDiscoveryEnabled
+            }
+                ? entry.original.autoDiscoveryEnabled
+                : current.autoDiscoveryEnabled
         )
     }
 

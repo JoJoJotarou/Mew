@@ -39,6 +39,7 @@ public struct CoreIssue: Identifiable, Equatable, Hashable, Sendable {
         case coreStartFailed
         case subscriptionLoadFailed
         case activeGroupAllTimedOut(groupName: String)
+        case selectedNodeTimedOut(nodeName: String)
 
         /// Deterministic identifier for SwiftUI `ForEach`, keyboard focus, and test assertions.
         public var defaultID: String {
@@ -57,6 +58,8 @@ public struct CoreIssue: Identifiable, Equatable, Hashable, Sendable {
                 "subscription.loadFailed"
             case .activeGroupAllTimedOut(let groupName):
                 "proxyGroup.allTimedOut.\(groupName)"
+            case .selectedNodeTimedOut(let nodeName):
+                "proxyGroup.selectedNodeTimedOut.\(nodeName)"
             }
         }
     }
